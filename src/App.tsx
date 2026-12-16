@@ -636,7 +636,7 @@ export default function App() {
       process_poll_secs: patch.process_poll_secs ?? settings.process_poll_secs ?? 3,
       language: patch.language ?? settings.language ?? detectSystemLanguage(),
       auto_update: patch.auto_update ?? settings.auto_update ?? true,
-      update_channel: patch.update_channel ?? settings.update_channel ?? "stable",
+      update_channel: patch.update_channel ?? settings.update_channel,
     };
     const updated = await api.updatePreferences(nextPrefs);
     setSettings(updated);
@@ -1059,7 +1059,7 @@ export default function App() {
       .getRunningGames()
       .then((ids) => ids.length > 0)
       .catch(() => runningGameIdsRef.current.size > 0);
-    if (autoUpdateRef.current && !gameRunning) {
+    if (autoUpdateRef.current && !gameRunning && !update.downgrade) {
       showToast(
         pickText(
           getActiveLanguage(),
