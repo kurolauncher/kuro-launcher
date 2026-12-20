@@ -2473,7 +2473,10 @@ pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
 
 #[tauri::command]
 pub async fn download_and_install_update(url: String, filename: String) -> Result<String, String> {
-    let allowed = url.starts_with("https://github.com/Kurolauncher/kuro-launcher/")
+    // GitHub returns the org name in lower case; compare without case.
+    let allowed = url
+        .to_ascii_lowercase()
+        .starts_with("https://github.com/kurolauncher/kuro-launcher/")
         || url.starts_with("https://objects.githubusercontent.com/")
         || url.starts_with("https://release-assets.githubusercontent.com/");
     if !allowed {
@@ -2559,7 +2562,10 @@ pub fn open_link(url: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_release_page(url: String) -> Result<(), String> {
-    if !url.starts_with("https://github.com/Kurolauncher/kuro-launcher/") {
+    if !url
+        .to_ascii_lowercase()
+        .starts_with("https://github.com/kurolauncher/kuro-launcher/")
+    {
         return Err(crate::tr!("URL non autorisée.", "URL not allowed."));
     }
     crate::platform::open_uri(&url)
