@@ -37,7 +37,8 @@ export function getPrerenderRoutes(): PrerenderRoute[] {
     {
       outFile: "index.html",
       pathname: BASE_PATH,
-      lastmod: latest,
+      // The home page changes with every deploy (FAQ, features), not only with new articles
+      lastmod: new Date().toISOString().slice(0, 10),
       priority: "1.0",
       changefreq: "weekly",
       seo: getPageSeo({ kind: "home" }),

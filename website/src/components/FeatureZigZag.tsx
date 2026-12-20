@@ -124,7 +124,18 @@ export function FeatureZigZag({
                   className="font-semibold text-[34px] sm:text-[44px] lg:text-[52px] leading-[1.0] tracking-[-0.05em] text-[#f5f5f5]"
                   style={{ textWrap: "balance" }}
                 >
-                  {feat.title}
+                  {/* Visitors click these headings, so they lead to the guide like the CTA below */}
+                  <a
+                    href={getArticleHref(feat.articleId)}
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                      e.preventDefault();
+                      onOpenArticle(feat.articleId);
+                    }}
+                    className="hover:text-white hover:underline decoration-white/25 underline-offset-[6px] transition-colors"
+                  >
+                    {feat.title}
+                  </a>
                 </h2>
 
                 {feat.paragraphs.map((p, idx) => (

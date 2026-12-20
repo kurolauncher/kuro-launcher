@@ -11,6 +11,11 @@ export const HOME_FAQ: FaqItem[] = [
       "Yes. Kuro is free to download and use. It runs locally on your PC, is distributed through GitHub releases and updates itself silently in the background.",
   },
   {
+    question: "Is Kuro Launcher safe? Why does Windows show a warning?",
+    answer:
+      "Kuro is open source: its full code is public on GitHub and every installer is built from it by GitHub Actions. The Windows installer isn't code-signed yet, and Windows SmartScreen shows “Windows protected your PC” for any new unsigned app. Click More info, then Run anyway. Updates are verified with a signature before they install.",
+  },
+  {
     question: "Which game launchers and stores does Kuro support?",
     answer:
       "Steam, Epic Games, Riot Games (VALORANT, League of Legends, TFT), Battle.net, Ubisoft Connect, EA App, GOG, Xbox / Microsoft Store, Rockstar Games Launcher, RecompLauncher and Prism Launcher. You can also add any local .exe game by hand.",
