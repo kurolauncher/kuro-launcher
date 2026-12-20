@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memoStable } from "../stores/memoStable";
 import { AnimatePresence, motion } from "framer-motion";
 import { Download, Gamepad2, ImagePlus, LayoutGrid, List, Play, Plus, RotateCcw, RotateCw, Rows3, Search, Square, Star } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -398,7 +399,7 @@ function LibraryCardInner({
   );
 }
 
-export function LibraryGrid({
+function LibraryGridView({
   games,
   uninstalledGames = [],
   showUninstalled = false,
@@ -1145,3 +1146,6 @@ export function LibraryGrid({
     </motion.section>
   );
 }
+
+/** Memoized with stable callbacks: re-renders only when its data changes (src/stores/memoStable.tsx). */
+export const LibraryGrid = memoStable(LibraryGridView);

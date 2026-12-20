@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { memoStable } from "../stores/memoStable";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -185,7 +186,7 @@ function Kbd({ children, dark = false }: { children: React.ReactNode; dark?: boo
   );
 }
 
-export function CapturesView({
+function CapturesViewView({
   captures,
   togglingReplay,
   savingClip,
@@ -844,3 +845,6 @@ function CaptureCard({
     </div>
   );
 }
+
+/** Memoized with stable callbacks: re-renders only when its data changes (src/stores/memoStable.tsx). */
+export const CapturesView = memoStable(CapturesViewView);
