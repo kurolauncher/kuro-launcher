@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Users } from "lucide-react";
 import type { SteamProfile, ViewMode } from "../types";
@@ -6,8 +6,11 @@ import { personaStateLabel, resolveImageSrc } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 import { BrandLogo } from "./BrandLogo";
 
-/** Top navigation shared by every page, like the fullscreen mode's header. */
-export function NavBar({
+/**
+ * Top navigation shared by every page, like the fullscreen mode's header.
+ * Memoized: it only re-renders when the page, badges or tabs change.
+ */
+export const NavBar = memo(function NavBar({
   activeView,
   onSelectView,
   onLogoTap,
@@ -81,7 +84,7 @@ export function NavBar({
       </div>
     </nav>
   );
-}
+});
 
 function initials(name: string) {
   return name.trim().slice(0, 2).toUpperCase();

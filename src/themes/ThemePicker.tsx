@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { useI18n } from "../lib/i18n";
@@ -15,7 +15,10 @@ export function useLogoTaps(onSequence: () => void) {
   const [glitch, setGlitch] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  const tap = () => {
+  // Same `tap` on every render (the nav it's given to is memoized).
+  const sequence = useRef(onSequence);
+  sequence.current = onSequence;
+  const tap = useCallback(() => {
     const now = performance.now();
     times.current = [...times.current.filter((t) => now - t < WINDOW_MS), now];
     if (times.current.length < TAPS) return;
@@ -23,8 +26,8 @@ export function useLogoTaps(onSequence: () => void) {
     setGlitch(true);
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setGlitch(false), GLITCH_MS);
-    onSequence();
-  };
+    sequence.current();
+  }, []);
   return { tap, glitch };
 }
 

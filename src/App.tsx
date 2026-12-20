@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import type {
   AppSettings,
+  GameCollection,
   BoostPreset,
   BoostSettings,
   CaptureItem,
@@ -37,7 +38,9 @@ import type { SettingsTab } from "./components/SettingsView";
 import { GameDossier } from "./components/GameDossier";
 import { BrandLogo } from "./components/BrandLogo";
 import { Download, X } from "lucide-react";
-import { Toast, toastKind, type ToastMessage } from "./components/Toast";
+import { ToastHost } from "./stores/ToastHost";
+import { useToastStore } from "./stores/toastStore";
+import { useReplayStore } from "./stores/replayStore";
 import { dlog, watchFrames } from "./lib/debug";
 import { refreshPlatformInfo } from "./lib/platformInfo";
 import { DevThemeProvider, useDevThemeController } from "./themes/DevThemeContext";
@@ -66,6 +69,9 @@ const accentRgb = (palette: string): string => {
   }
   return ACCENT_RGB[palette] ?? ACCENT_RGB.mono;
 };
+
+// Same empty list every render: a new [] each time defeats the memoized cards.
+const NO_COLLECTIONS: GameCollection[] = [];
 
 // Settings (charts, plugins…) and Captures (video editor) are most of the UI
 // code: split out so startup only parses the home screen, then preloaded once idle.
@@ -209,27 +215,12 @@ export default function App() {
   const [stopping, setStopping] = useState(false);
   const [justLaunched, setJustLaunched] = useState(false);
   const [themeLaunch, setThemeLaunch] = useState<ThemeLaunch | null>(null);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [bootMessage, setBootMessage] = useState("");
   const [captures, setCaptures] = useState<CaptureItem[]>([]);
-  const [replayStatus, setReplayStatus] = useState<ReplayStatus>({
-    active: false,
-    encoder: "",
-    ffmpeg_available: true,
-    replay_duration: 30,
-    fps: 60,
-    clip_hotkey: "F9",
-    screenshot_hotkey: "F8",
-    bookmark_hotkey: "F10",
-    buffered_secs: 0,
-    audio_active: false,
-    mic_active: false,
-    audio_device: "",
-    active_game: null,
-    last_error: null,
-    last_event: null,
-  });
+  // Replay status and the toast live in their own stores (src/stores): their
+  // frequent updates only re-render the views that show them, not all of App.
+  const setReplayStatus = useReplayStore((s) => s.set);
   const [togglingReplay, setTogglingReplay] = useState(false);
   const [savingClip, setSavingClip] = useState(false);
   const [takingScreen, setTakingScreen] = useState(false);
@@ -263,16 +254,7 @@ export default function App() {
   const pick = (fr: string, en: string, es?: string, de?: string, pl?: string) =>
     pickText(lang, fr, en, es, de, pl);
 
-  const showToast = useCallback((message: string) => {
-    const kind = toastKind(message);
-    // Errors stay a bit longer: they usually need reading.
-    const durationMs = kind === "error" ? 5500 : Math.min(6000, 2800 + message.length * 25);
-    const id = Date.now() + Math.random();
-    setToast({ id, text: message, kind, durationMs });
-    setTimeout(() => {
-      setToast((prev) => (prev?.id === id ? null : prev));
-    }, durationMs);
-  }, []);
+  const showToast = useToastStore((s) => s.show);
 
   const loadLibrary = useCallback(async () => {
     setRefreshingLibrary(true);
@@ -1047,6 +1029,7 @@ export default function App() {
     setTogglingReplay(true);
     try {
       // Turned off in Settings: switching it back on goes through the setting.
+      const replayStatus = useReplayStore.getState().status;
       if (!replayStatus.active && settings.capture.clips_enabled === false) {
         setSettings(await api.updateCaptureSettings({ ...settings.capture, clips_enabled: true }));
         setReplayStatus(await api.getReplayStatus());
@@ -1481,6 +1464,13 @@ export default function App() {
   const pluginTabs = usePluginRegistry().tabs;
   const activePluginTab = pluginTabs.find((t) => t.view === viewMode);
   const navTabs = useMemo(() => pluginTabs.map(({ view, label }) => ({ view, label })), [pluginTabs]);
+  // Stable, so the memoized nav doesn't re-render with every App render.
+  const selectView = useCallback((mode: ViewMode) => {
+    setDetailsGameId(null);
+    if (mode === "library") setLibraryFilter("all");
+    if (mode === "settings") setSettingsTab("activity");
+    setViewMode(mode);
+  }, []);
 
   useEffect(() => {
     void syncPlugins();
@@ -1632,12 +1622,7 @@ export default function App() {
           <ThemeNav
             activeView={viewMode}
             activeDownloads={activeDownloads}
-            onSelectView={(mode) => {
-              setDetailsGameId(null);
-              if (mode === "library") setLibraryFilter("all");
-              if (mode === "settings") setSettingsTab("activity");
-              setViewMode(mode);
-            }}
+            onSelectView={selectView}
             onLogoTap={logoTaps.tap}
             logoGlitch={logoTaps.glitch}
             pluginTabs={navTabs}
@@ -1835,7 +1820,7 @@ export default function App() {
               onPlayGame={(g) => void handlePlay(g)}
               onStopGame={(g) => void handleStop(g)}
               onToggleFavorite={(g) => void handleToggleFavorite(g)}
-              collections={settings.collections ?? []}
+              collections={settings.collections ?? NO_COLLECTIONS}
               onChangeCollections={(next) => {
                 setSettings((prev) => ({ ...prev, collections: next }));
                 void api.saveCollections(next).then(setSettings).catch(() => {});
@@ -1880,7 +1865,6 @@ export default function App() {
             <Suspense key="captures" fallback={null}>
               <CapturesView
                 captures={captures}
-                replayStatus={replayStatus}
                 togglingReplay={togglingReplay}
                 savingClip={savingClip}
                 takingScreen={takingScreen}
@@ -2083,7 +2067,7 @@ export default function App() {
               game={detailsGame}
               customizeOnOpen={customizeOnOpen}
               running={runningGameIds.has(detailsGame.id)}
-              collections={settings.collections ?? []}
+              collections={settings.collections ?? NO_COLLECTIONS}
               onChangeCollections={(next) => {
                 setSettings((prev) => ({ ...prev, collections: next }));
                 void api.saveCollections(next).then(setSettings).catch(() => {});
@@ -2107,7 +2091,7 @@ export default function App() {
               <BigScreenView
                 hoverSelect={settings.hover_select ?? false}
                 games={sortedGames}
-                collections={settings.collections ?? []}
+                collections={settings.collections ?? NO_COLLECTIONS}
                 runningGameIds={runningGameIds}
                 profile={social?.profile ?? null}
                 onPlay={(g) => void handlePlay(g)}
@@ -2141,7 +2125,7 @@ export default function App() {
         <ThemePicker />
 
         {/* Notification */}
-        <Toast toast={toast} onDismiss={() => setToast(null)} />
+        <ToastHost />
       </div>
     </MotionConfig>
     </DevThemeProvider>

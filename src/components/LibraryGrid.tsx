@@ -428,6 +428,13 @@ export function LibraryGrid({
   }, []);
   const { pick } = useI18n();
   const [search, setSearch] = useState("");
+  // The box follows every key; the grid filters once typing pauses (150 ms),
+  // instead of re-rendering the whole library on each letter.
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    const t = window.setTimeout(() => setQuery(search), 150);
+    return () => window.clearTimeout(t);
+  }, [search]);
   const [filter, setFilter] = useState<FilterKind>(initialFilter);
   const [sort, setSort] = useState<LibrarySortMode>(defaultSort);
   const [activeCollection, setActiveCollection] = useState<string | null>(null);
@@ -481,7 +488,7 @@ export function LibraryGrid({
   }, [games, uninstalledGames, showUninstalled]);
 
   const filteredGames = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = query.trim().toLowerCase();
     const list = combinedGames.filter((g) => {
       if (filter === "favorites" && !g.is_favorite) return false;
       if (activeCollection && !collections.find((c) => c.id === activeCollection)?.game_ids.includes(g.id)) {
@@ -505,7 +512,7 @@ export function LibraryGrid({
       return b.last_played - a.last_played || a.name.localeCompare(b.name);
     });
     return list;
-  }, [combinedGames, search, filter, sort, activeCollection, collections]);
+  }, [combinedGames, query, filter, sort, activeCollection, collections]);
 
   // Grouped view: one section per collection, then the rest (like Steam's).
   const sections = useMemo(() => {
@@ -519,19 +526,19 @@ export function LibraryGrid({
         return { id: c.id, name: c.name, games };
       })
       // Empty collections stay listed (drop targets) unless a search narrows the list.
-      .filter((sec) => sec.games.length > 0 || !search.trim());
+      .filter((sec) => sec.games.length > 0 || !query.trim());
     const rest = filteredGames.filter((g) => !placed.has(g.id));
     if (rest.length > 0) {
       out.push({ id: "__rest", name: pick("Sans catégorie", "Uncategorized", "Sin categoría", "Ohne Kategorie", "Bez kategorii"), games: rest });
     }
     return out;
-  }, [grouped, filteredGames, collections, activeCollection, search, pick]);
+  }, [grouped, filteredGames, collections, activeCollection, query, pick]);
 
   // Big libraries: first screenful at once, the rest in idle chunks (below).
   const scroller = useRef<HTMLDivElement>(null);
   // List view: rows mount in idle chunks (the grid is virtualized instead).
   const [limit, setLimit] = useState(PAGE);
-  useEffect(() => setLimit(PAGE), [filter, sort, search, grouped, activeCollection, displayMode]);
+  useEffect(() => setLimit(PAGE), [filter, sort, query, grouped, activeCollection, displayMode]);
   const shownSections = useMemo(() => {
     let left = limit;
     return sections.map((sec) => {
