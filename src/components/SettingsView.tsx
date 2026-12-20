@@ -2535,6 +2535,34 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {pick(
+                          "Partager des statistiques anonymes",
+                          "Share anonymous usage stats",
+                          "Compartir estadísticas anónimas",
+                          "Anonyme Nutzungsstatistiken teilen",
+                          "Udostępniaj anonimowe statystyki"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                        {pick(
+                          "Aide l'équipe à savoir combien de personnes utilisent Kuro et ce qui marche : version, système, jeux lancés, temps de jeu, clips. Aucun compte, nom, fichier ni adresse IP n'est envoyé ; juste un identifiant aléatoire.",
+                          "Helps the team know how many people use Kuro and what works: version, OS, games launched, play time, clips. No account, name, file or IP address is sent; just a random id.",
+                          "Ayuda al equipo a saber cuántas personas usan Kuro: versión, sistema, juegos iniciados, tiempo de juego, clips. Sin cuenta, nombre ni IP; solo un id aleatorio.",
+                          "Hilft dem Team zu wissen, wie viele Kuro nutzen: Version, System, gestartete Spiele, Spielzeit, Clips. Kein Konto, Name oder IP; nur eine zufällige ID.",
+                          "Pomaga zespołowi wiedzieć, ile osób używa Kuro: wersja, system, uruchomione gry, czas gry, klipy. Bez konta, nazwy ani IP; tylko losowy identyfikator."
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.usage_stats ?? true}
+                      label={pick("Statistiques anonymes", "Anonymous stats", "Estadísticas anónimas", "Anonyme Statistiken", "Anonimowe statystyki")}
+                      onChange={(next) => void onUpdatePreferences({ usage_stats: next })}
+                    />
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
                           "Continuer en arrière-plan à la fermeture",
                           "Keep running in the background when closed",
                           "Seguir en segundo plano al cerrar",

@@ -1,0 +1,11 @@
+# Kuro usage stats (anonymous). Deploy: npx wrangler@3 deploy
+name = "kuro-stats"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+routes = [{ pattern = "stats.kurolauncher.xyz", custom_domain = true }]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kuro-stats"
+database_id = "96a96ab5-149a-4bd3-9d4b-f6896fc54fe2"

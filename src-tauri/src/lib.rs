@@ -36,6 +36,7 @@ mod screen_probe;
 mod steam_accounts;
 mod protect;
 mod storage;
+mod telemetry;
 mod thumbs;
 mod tray;
 mod updates;
@@ -92,6 +93,7 @@ pub fn run() {
             gamepad::apply_settings(settings.gamepad_enabled, settings.gamepad_home_shortcut);
             gamepad::start_gamepad_thread(handle.clone());
             focus_log::start();
+            telemetry::start(&handle);
             if let Err(e) = tray::init(&handle) {
                 eprintln!("tray icon unavailable: {e}");
             }

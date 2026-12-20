@@ -2004,6 +2004,7 @@ pub fn start_background_watcher(app: AppHandle) {
                     was_game_running = false;
                     // Games without a match API: the session ends when the game closes.
                     if let (Some(game), Some(started)) = (session_game.take(), session_started.take()) {
+                        crate::telemetry::session(&app, &game, started.elapsed().as_secs() / 60);
                         if valorant_state.is_none() && started.elapsed() >= Duration::from_secs(120) {
                             emit_match_summary(&app, &game, false);
                         }

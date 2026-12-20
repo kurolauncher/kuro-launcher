@@ -550,7 +550,16 @@ fn trigger_launch_boost_if_enabled(
 }
 
 #[tauri::command]
-pub fn launch_game(
+pub fn launch_game(app: AppHandle, id: String, source: String, exe_path: Option<String>) -> Result<(), String> {
+    let result = launch_game_inner(app.clone(), id.clone(), source.clone(), exe_path);
+    if result.is_ok() {
+        let name = get_games_cached(&app).into_iter().find(|g| g.id == id).map(|g| g.name).unwrap_or_default();
+        crate::telemetry::game_launched(&app, &source, &name);
+    }
+    result
+}
+
+fn launch_game_inner(
     app: AppHandle,
     id: String,
     source: String,
@@ -1303,6 +1312,7 @@ pub fn update_preferences(
     settings.minimize_on_launch = preferences.minimize_on_launch;
     settings.close_to_tray = preferences.close_to_tray;
     settings.close_launcher_after_launch = preferences.close_launcher_after_launch;
+    settings.usage_stats = preferences.usage_stats;
     settings.process_poll_secs = preferences.process_poll_secs.clamp(2, 15);
     settings.auto_update = preferences.auto_update;
     // Empty or unknown: keep the current channel (saving another setting

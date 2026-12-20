@@ -849,6 +849,7 @@ export default function App() {
         patch.minimize_on_launch ?? settings.minimize_on_launch ?? false,
       close_to_tray: patch.close_to_tray ?? settings.close_to_tray ?? true,
       close_launcher_after_launch: patch.close_launcher_after_launch ?? settings.close_launcher_after_launch ?? false,
+      usage_stats: patch.usage_stats ?? settings.usage_stats ?? true,
       process_poll_secs: patch.process_poll_secs ?? settings.process_poll_secs ?? 3,
       language: patch.language ?? settings.language ?? detectSystemLanguage(),
       auto_update: patch.auto_update ?? settings.auto_update ?? true,
@@ -1366,6 +1367,31 @@ export default function App() {
       window.clearInterval(periodic);
     };
   }, [initialLoading, runUpdateCheck]);
+
+  // Once per install: say that anonymous stats are shared and where to turn them off.
+  useEffect(() => {
+    if (initialLoading || settings.usage_stats === false) return;
+    try {
+      if (localStorage.getItem("kuro.statsNotice") === "1") return;
+      localStorage.setItem("kuro.statsNotice", "1");
+    } catch {
+      return;
+    }
+    const t = window.setTimeout(
+      () =>
+        showToast(
+          pick(
+            "Kuro partage des statistiques anonymes (jeux lancés, version). Désactivable dans Paramètres → Système.",
+            "Kuro shares anonymous usage stats (games launched, version). Turn them off in Settings → System.",
+            "Kuro comparte estadísticas anónimas. Desactívalas en Ajustes → Sistema.",
+            "Kuro teilt anonyme Statistiken. Abschaltbar unter Einstellungen → System.",
+            "Kuro udostępnia anonimowe statystyki. Wyłącz w Ustawienia → System."
+          )
+        ),
+      6000
+    );
+    return () => window.clearTimeout(t);
+  }, [initialLoading, settings.usage_stats, showToast, pick]);
 
   const handleInstallUpdate = async () => {
     if (!availableUpdate) return;

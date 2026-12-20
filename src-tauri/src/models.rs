@@ -282,6 +282,9 @@ pub struct AppSettings {
     pub steam_id: String,
     pub favorites: Vec<String>,
     pub custom_games: Vec<CustomGame>,
+    /// Random id of this install for the anonymous stats (made on first use).
+    #[serde(default)]
+    pub install_id: String,
     /// Roblox experiences added to the library (they start straight into the game).
     #[serde(default)]
     pub roblox_experiences: Vec<crate::roblox_games::RobloxExperience>,
@@ -341,6 +344,9 @@ pub struct AppSettings {
     /// (Battle.net, GOG Galaxy, HoYoPlay, Xbox app), to free memory.
     #[serde(default)]
     pub close_launcher_after_launch: bool,
+    /// Anonymous usage stats (install count, games launched…), see telemetry.rs.
+    #[serde(default = "default_true")]
+    pub usage_stats: bool,
     #[serde(default = "default_poll_secs")]
     pub process_poll_secs: u32,
     /// Download and install new releases silently in the background.
@@ -441,6 +447,8 @@ impl Default for AppSettings {
             minimize_on_launch: false,
             close_to_tray: true,
             close_launcher_after_launch: false,
+            usage_stats: true,
+            install_id: String::new(),
             process_poll_secs: default_poll_secs(),
             auto_update: true,
             update_channel: default_update_channel(),
@@ -488,6 +496,9 @@ pub struct PreferencesPayload {
     /// (Battle.net, GOG Galaxy, HoYoPlay, Xbox app), to free memory.
     #[serde(default)]
     pub close_launcher_after_launch: bool,
+    /// Anonymous usage stats (install count, games launched…), see telemetry.rs.
+    #[serde(default = "default_true")]
+    pub usage_stats: bool,
     pub process_poll_secs: u32,
     #[serde(default = "default_language")]
     pub language: String,

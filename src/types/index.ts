@@ -177,6 +177,7 @@ export interface LauncherPreferences {
   minimize_on_launch: boolean;
   close_to_tray?: boolean;
   close_launcher_after_launch?: boolean;
+  usage_stats?: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
   auto_update?: boolean;
@@ -211,6 +212,7 @@ export interface AppSettings {
   minimize_on_launch: boolean;
   close_to_tray?: boolean;
   close_launcher_after_launch?: boolean;
+  usage_stats?: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
   auto_update?: boolean;

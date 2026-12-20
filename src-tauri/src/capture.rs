@@ -1464,6 +1464,7 @@ pub fn save_replay_clip_with_meta(
     match result {
         Ok(s) if s.success() && out_path.exists() => {
             let resolved_game = game_name.or_else(|| detect_active_game_name(app));
+            crate::telemetry::clip(app, auto_captured, resolved_game.as_deref());
 
             // Collect timeline bookmarks within this clip window
             let mut markers: Vec<ClipMarker> = {
