@@ -1,4 +1,5 @@
 mod bench;
+mod build_kind;
 mod capture;
 mod an_anime;
 mod cartridges;
@@ -243,6 +244,7 @@ pub fn run() {
             commands::get_pc_games,
             commands::set_custom_cover,
             commands::set_custom_logo,
+            build_kind::build_kind,
             commands::search_roblox_experiences,
             commands::add_roblox_experience,
             commands::remove_roblox_experience,

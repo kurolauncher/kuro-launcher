@@ -42,6 +42,7 @@ import { dlog, watchFrames } from "./lib/debug";
 import { refreshPlatformInfo } from "./lib/platformInfo";
 import { DevThemeProvider, useDevThemeController } from "./themes/DevThemeContext";
 import { ThemePicker, useLogoTaps } from "./themes/ThemePicker";
+import { INTERNAL } from "./lib/buildKind";
 import type { ThemeLaunch } from "./themes/types";
 import { syncLauncher, syncPlugins, usePluginRegistry } from "./plugins/host";
 import { PluginTabView } from "./plugins/PluginTabView";
@@ -2093,6 +2094,12 @@ export default function App() {
         </Suspense>
 
         {ThemeLaunchOverlay && <ThemeLaunchOverlay launch={themeLaunch} />}
+        {/* Team build (KURO_INTERNAL=1): never in a published Stable or Dev build. */}
+        {INTERNAL && (
+          <div className="fixed bottom-3 left-3 z-[200] pointer-events-none px-2.5 py-1 rounded-md bg-red-500 text-white text-[10px] font-black tracking-widest">
+            INTERNAL
+          </div>
+        )}
         {ThemeOverlay && (
           <ThemeOverlay
             games={sortedGames}

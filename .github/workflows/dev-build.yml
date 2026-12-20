@@ -3,6 +3,10 @@ name: Dev build (update channel "Dev")
 # Every push to dev publishes signed builds to the rolling "dev-latest"
 # pre-release. Only copies of Kuro set to the Dev update channel read it:
 # pre-releases never show up as releases/latest, so Stable users are untouched.
+#
+# A push whose last commit message contains "[internal]" stays team-only: no
+# build is published (CI still checks it). Run this workflow by hand to
+# publish it later. See docs/RELEASE_CHANNELS.md.
 
 on:
   push:
@@ -25,6 +29,8 @@ env:
 
 jobs:
   prepare:
+    # "[internal]" in the pushed commit: team-only work, nothing published.
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[internal]')
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
