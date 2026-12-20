@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import type {
   AppSettings,
+  GameCollection,
   BoostPreset,
   BoostSettings,
   CaptureItem,
@@ -13,7 +14,6 @@ import type {
   PlaytimeAnalytics,
   ProfileCustomization,
   ReplayStatus,
-  SteamSocialData,
   ViewMode,
 } from "./types";
 import { api, playCaptureChime, type UpdateCheckResult } from "./lib/tauri";
@@ -37,7 +37,11 @@ import type { SettingsTab } from "./components/SettingsView";
 import { GameDossier } from "./components/GameDossier";
 import { BrandLogo } from "./components/BrandLogo";
 import { Download, X } from "lucide-react";
-import { Toast, toastKind, type ToastMessage } from "./components/Toast";
+import { ToastHost } from "./stores/ToastHost";
+import { useToastStore } from "./stores/toastStore";
+import { useReplayStore } from "./stores/replayStore";
+import { useDownloadsStore, useRunningStore, useSocialStore } from "./stores/liveStores";
+import { WithDownloads, WithRunning, WithSocial } from "./stores/connectors";
 import { dlog, watchFrames } from "./lib/debug";
 import { refreshPlatformInfo } from "./lib/platformInfo";
 import { DevThemeProvider, useDevThemeController } from "./themes/DevThemeContext";
@@ -67,6 +71,10 @@ const accentRgb = (palette: string): string => {
   return ACCENT_RGB[palette] ?? ACCENT_RGB.mono;
 };
 
+// Same empty list every render: a new [] each time defeats the memoized cards.
+const NO_COLLECTIONS: GameCollection[] = [];
+const NO_GAMES: Game[] = [];
+
 // Settings (charts, plugins…) and Captures (video editor) are most of the UI
 // code: split out so startup only parses the home screen, then preloaded once idle.
 const EMPTY_IMAGES: Record<string, string> = {};
@@ -86,10 +94,13 @@ const BigScreenView = lazy(() => import("./components/BigScreenView").then((m) =
 
 export default function App() {
   const [games, setGames] = useState<Game[]>([]);
-  const [runningGameIds, setRunningGameIds] = useState<Set<string>>(new Set());
+  // Running games, Steam friends and downloads live in stores (src/stores/liveStores.ts):
+  // their background refreshes re-render only what shows them.
+  const setRunningIds = useRunningStore((s) => s.set);
+  const setSocial = useSocialStore((s) => s.set);
+  const setActiveDownloads = useDownloadsStore((s) => s.set);
   const [bigScreen, setBigScreen] = useState(false);
   const [detailsGameId, setDetailsGameId] = useState<string | null>(null);
-  const [activeDownloads, setActiveDownloads] = useState(0);
   // Badge on "Downloads": a light check every 15 s while Kuro is visible.
   useEffect(() => {
     const check = () => {
@@ -203,33 +214,17 @@ export default function App() {
   });
   const [steamPath, setSteamPath] = useState<string | null>(null);
   const [epicPath, setEpicPath] = useState<string | null>(null);
-  const [social, setSocial] = useState<SteamSocialData | null>(null);
   const [refreshingLibrary, setRefreshingLibrary] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [justLaunched, setJustLaunched] = useState(false);
   const [themeLaunch, setThemeLaunch] = useState<ThemeLaunch | null>(null);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [bootMessage, setBootMessage] = useState("");
   const [captures, setCaptures] = useState<CaptureItem[]>([]);
-  const [replayStatus, setReplayStatus] = useState<ReplayStatus>({
-    active: false,
-    encoder: "",
-    ffmpeg_available: true,
-    replay_duration: 30,
-    fps: 60,
-    clip_hotkey: "F9",
-    screenshot_hotkey: "F8",
-    bookmark_hotkey: "F10",
-    buffered_secs: 0,
-    audio_active: false,
-    mic_active: false,
-    audio_device: "",
-    active_game: null,
-    last_error: null,
-    last_event: null,
-  });
+  // Replay status and the toast live in their own stores (src/stores): their
+  // frequent updates only re-render the views that show them, not all of App.
+  const setReplayStatus = useReplayStore((s) => s.set);
   const [togglingReplay, setTogglingReplay] = useState(false);
   const [savingClip, setSavingClip] = useState(false);
   const [takingScreen, setTakingScreen] = useState(false);
@@ -263,16 +258,7 @@ export default function App() {
   const pick = (fr: string, en: string, es?: string, de?: string, pl?: string) =>
     pickText(lang, fr, en, es, de, pl);
 
-  const showToast = useCallback((message: string) => {
-    const kind = toastKind(message);
-    // Errors stay a bit longer: they usually need reading.
-    const durationMs = kind === "error" ? 5500 : Math.min(6000, 2800 + message.length * 25);
-    const id = Date.now() + Math.random();
-    setToast({ id, text: message, kind, durationMs });
-    setTimeout(() => {
-      setToast((prev) => (prev?.id === id ? null : prev));
-    }, durationMs);
-  }, []);
+  const showToast = useToastStore((s) => s.show);
 
   const loadLibrary = useCallback(async () => {
     setRefreshingLibrary(true);
@@ -313,7 +299,7 @@ export default function App() {
       const ids = await api.getRunningGames();
       // Same games as before (nearly every poll): keep the same Set, so the
       // whole app doesn't re-render every few seconds for nothing.
-      setRunningGameIds((prev) => (prev.size === ids.length && ids.every((id) => prev.has(id)) ? prev : new Set(ids)));
+      setRunningIds(ids);
     } catch {
       // Ignore transient process polling errors
     }
@@ -322,7 +308,7 @@ export default function App() {
   const loadSocial = useCallback(async () => {
     try {
       const data = await api.getSteamSocial();
-      setSocial((prev) => (sameJson(prev, data) ? prev : data));
+      setSocial(data);
     } catch {
       // Silently ignore network issues; local info remains available
     }
@@ -669,7 +655,8 @@ export default function App() {
       return !prev;
     });
   }, []);
-  const showFriends = classic && (settings.show_friends ?? true) && (social?.friends?.length ?? 0) > 0;
+  const hasFriends = useSocialStore((s) => (s.social?.friends?.length ?? 0) > 0);
+  const showFriends = classic && (settings.show_friends ?? true) && hasFriends;
   // Pages leave room for the dock only while it's open.
   const hasFriendsDock = showFriends && !friendsCollapsed;
 
@@ -1047,6 +1034,7 @@ export default function App() {
     setTogglingReplay(true);
     try {
       // Turned off in Settings: switching it back on goes through the setting.
+      const replayStatus = useReplayStore.getState().status;
       if (!replayStatus.active && settings.capture.clips_enabled === false) {
         setSettings(await api.updateCaptureSettings({ ...settings.capture, clips_enabled: true }));
         setReplayStatus(await api.getReplayStatus());
@@ -1286,8 +1274,6 @@ export default function App() {
 
   const autoUpdateRef = useRef(settings.auto_update ?? true);
   autoUpdateRef.current = settings.auto_update ?? true;
-  const runningGameIdsRef = useRef(runningGameIds);
-  runningGameIdsRef.current = runningGameIds;
 
   const isUpdateDismissed = (version: string) => {
     try {
@@ -1334,7 +1320,7 @@ export default function App() {
     const gameRunning = await api
       .getRunningGames()
       .then((ids) => ids.length > 0)
-      .catch(() => runningGameIdsRef.current.size > 0);
+      .catch(() => useRunningStore.getState().ids.size > 0);
     if (autoUpdateRef.current && !gameRunning && !update.downgrade) {
       showToast(
         pickText(
@@ -1481,13 +1467,23 @@ export default function App() {
   const pluginTabs = usePluginRegistry().tabs;
   const activePluginTab = pluginTabs.find((t) => t.view === viewMode);
   const navTabs = useMemo(() => pluginTabs.map(({ view, label }) => ({ view, label })), [pluginTabs]);
+  // Stable, so the memoized nav doesn't re-render with every App render.
+  const selectView = useCallback((mode: ViewMode) => {
+    setDetailsGameId(null);
+    if (mode === "library") setLibraryFilter("all");
+    if (mode === "settings") setSettingsTab("activity");
+    setViewMode(mode);
+  }, []);
 
   useEffect(() => {
     void syncPlugins();
   }, []);
 
   // Community plugins read the launcher through this bridge (src/plugins/host.ts).
-  useEffect(() => {
+  // Running games come from their store: synced on every App render and on
+  // every store change (App doesn't re-render when a game starts or stops).
+  const pluginSync = useRef<(runningGameIds: Set<string>) => void>(() => {});
+  pluginSync.current = (runningGameIds) => {
     syncLauncher(
       {
         games: sortedGames,
@@ -1514,7 +1510,11 @@ export default function App() {
         setLogo: (g, url) => handleSetCustomLogo(g.id, url),
       }
     );
+  };
+  useEffect(() => {
+    pluginSync.current(useRunningStore.getState().ids);
   });
+  useEffect(() => useRunningStore.subscribe((state) => pluginSync.current(state.ids)), []);
 
   // Tray menu: "Recent games" launches, the quick links open a page.
   const trayActions = useRef({ games: sortedGames, play: handlePlay, navigate: (_: ViewMode) => {} });
@@ -1588,119 +1588,126 @@ export default function App() {
         {/* Left Navigation Dock */}
         {classic ? (
           <>
-            <ClassicLeftDock
-              activeView={viewMode}
-              activeDownloads={activeDownloads}
-              onSelectView={(mode) => {
-                setDetailsGameId(null);
-                if (mode === "library") setLibraryFilter("all");
-                if (mode === "settings") setSettingsTab("activity");
-                setViewMode(mode);
-              }}
-              onRefresh={() => void loadLibrary()}
-              refreshing={refreshingLibrary}
-            />
-            <ClassicTopBar
-              quickGames={quickDockGames}
-              allGames={sortedGames}
-              selectedGameId={selectedGame?.id ?? null}
-              profile={social?.profile ?? null}
-              profileCustom={settings.profile_custom}
-              socialLoading={false}
-              showGameAndProfile={viewMode === "hero"}
-              showFavorites={settings.show_favorites_bar ?? true}
-              showProfile={settings.show_profile_pill ?? true}
-              heroScrolled={heroScrolled}
-              onSelectGame={handleSelectGame}
-              onPlayGame={(g) => void handlePlay(g)}
-              onOpenLibrary={() => {
-                setLibraryFilter("all");
-                setViewMode("library");
-              }}
-              onRefreshSocial={() => void loadSocial()}
-              onUpdateProfileCustom={handleUpdateProfileCustom}
-            />
-            {showFriends && (
-              <ClassicFriendsDock
-                friends={social?.friends ?? []}
-                collapsed={friendsCollapsed}
-                onToggleCollapsed={toggleFriendsCollapsed}
+            <WithDownloads>{(activeDownloads) => (
+              <ClassicLeftDock
+                activeView={viewMode}
+                activeDownloads={activeDownloads}
+                onSelectView={(mode) => {
+                  setDetailsGameId(null);
+                  if (mode === "library") setLibraryFilter("all");
+                  if (mode === "settings") setSettingsTab("activity");
+                  setViewMode(mode);
+                }}
+                onRefresh={() => void loadLibrary()}
+                refreshing={refreshingLibrary}
               />
+            )}</WithDownloads>
+            <WithSocial>{(social) => (
+              <ClassicTopBar
+                quickGames={quickDockGames}
+                allGames={sortedGames}
+                selectedGameId={selectedGame?.id ?? null}
+                profile={social?.profile ?? null}
+                profileCustom={settings.profile_custom}
+                socialLoading={false}
+                showGameAndProfile={viewMode === "hero"}
+                showFavorites={settings.show_favorites_bar ?? true}
+                showProfile={settings.show_profile_pill ?? true}
+                heroScrolled={heroScrolled}
+                onSelectGame={handleSelectGame}
+                onPlayGame={(g) => void handlePlay(g)}
+                onOpenLibrary={() => {
+                  setLibraryFilter("all");
+                  setViewMode("library");
+                }}
+                onRefreshSocial={() => void loadSocial()}
+                onUpdateProfileCustom={handleUpdateProfileCustom}
+              />
+            )}</WithSocial>
+            {showFriends && (
+              <WithSocial>{(social) => (
+                <ClassicFriendsDock
+                  friends={social?.friends ?? []}
+                  collapsed={friendsCollapsed}
+                  onToggleCollapsed={toggleFriendsCollapsed}
+                />
+              )}</WithSocial>
             )}
           </>
         ) : (
-          <ThemeNav
-            activeView={viewMode}
-            activeDownloads={activeDownloads}
-            onSelectView={(mode) => {
-              setDetailsGameId(null);
-              if (mode === "library") setLibraryFilter("all");
-              if (mode === "settings") setSettingsTab("activity");
-              setViewMode(mode);
-            }}
-            onLogoTap={logoTaps.tap}
-            logoGlitch={logoTaps.glitch}
-            pluginTabs={navTabs}
-          />
+          <WithDownloads>{(activeDownloads) => (
+            <ThemeNav
+              activeView={viewMode}
+              activeDownloads={activeDownloads}
+              onSelectView={selectView}
+              onLogoTap={logoTaps.tap}
+              logoGlitch={logoTaps.glitch}
+              pluginTabs={navTabs}
+            />
+          )}</WithDownloads>
         )}
 
         {/* Frameless Title Bar + Top-Right Quick Game Dock & Profile */}
-        {!classic && <TopBar
-          allGames={sortedGames}
-          profile={social?.profile ?? null}
-          profileCustom={settings.profile_custom}
-          showGameAndProfile={viewMode === "hero"}
-          showProfile={settings.show_profile_pill ?? true}
-          onSelectGame={handleSelectGame}
-          onPlayGame={(g) => void handlePlay(g)}
-          onOpenLibrary={() => {
-            setLibraryFilter("all");
-            setViewMode("library");
-          }}
-          onRefreshSocial={() => void loadSocial()}
-          onUpdateProfileCustom={handleUpdateProfileCustom}
-          onEnterBigScreen={() => setBigScreen(true)}
-          extra={
-            <>
-              <SteamAccountMenu
-                onSwitched={(persona) => {
-                  showToast(
-                    pick(
-                      `Steam redémarre sur ${persona}…`,
-                      `Steam is restarting on ${persona}…`,
-                      `Steam se reinicia en ${persona}…`,
-                      `Steam startet neu mit ${persona}…`,
-                      `Steam uruchamia się na ${persona}…`
-                    )
-                  );
-                  // Steam needs a few seconds to sign in before its data is fresh.
-                  window.setTimeout(() => {
-                    void loadLibrary();
-                    void loadSocial();
-                  }, 8000);
-                }}
-              />
-              {(settings.show_friends ?? true) && <FriendsButton friends={social?.friends ?? []} />}
-            </>
-          }
-        />}
+        {!classic && <WithSocial>{(social) => (
+          <TopBar
+            allGames={sortedGames}
+            profile={social?.profile ?? null}
+            profileCustom={settings.profile_custom}
+            showGameAndProfile={viewMode === "hero"}
+            showProfile={settings.show_profile_pill ?? true}
+            onSelectGame={handleSelectGame}
+            onPlayGame={(g) => void handlePlay(g)}
+            onOpenLibrary={() => {
+              setLibraryFilter("all");
+              setViewMode("library");
+            }}
+            onRefreshSocial={() => void loadSocial()}
+            onUpdateProfileCustom={handleUpdateProfileCustom}
+            onEnterBigScreen={() => setBigScreen(true)}
+            extra={
+              <>
+                <SteamAccountMenu
+                  onSwitched={(persona) => {
+                    showToast(
+                      pick(
+                        `Steam redémarre sur ${persona}…`,
+                        `Steam is restarting on ${persona}…`,
+                        `Steam se reinicia en ${persona}…`,
+                        `Steam startet neu mit ${persona}…`,
+                        `Steam uruchamia się na ${persona}…`
+                      )
+                    );
+                    // Steam needs a few seconds to sign in before its data is fresh.
+                    window.setTimeout(() => {
+                      void loadLibrary();
+                      void loadSocial();
+                    }, 8000);
+                  }}
+                />
+                {(settings.show_friends ?? true) && <FriendsButton friends={social?.friends ?? []} />}
+              </>
+            }
+          />
+        )}</WithSocial>}
 
         {/* Main Hero Foreground View + Scrollable Game Dossier below */}
         {viewMode === "hero" && ThemeHome && (
           <div className="relative z-10 h-full w-full overflow-y-auto no-scrollbar">
-            <ThemeHome
-              games={sortedGames}
-              recentGames={recentGames}
-              selectedGame={selectedGame}
-              runningGameIds={runningGameIds}
-              launching={launching}
-              onSelect={handleSelectGame}
-              onPlay={(g) => void handlePlay(g)}
-              onStop={(g) => void handleStop(g)}
-              onToggleFavorite={(g) => void handleToggleFavorite(g)}
-              onOpenDetails={(g) => setDetailsGameId(g.id)}
-              onOpenLibrary={openLibrary}
-            />
+            <WithRunning>{(runningGameIds) => (
+              <ThemeHome
+                games={sortedGames}
+                recentGames={recentGames}
+                selectedGame={selectedGame}
+                runningGameIds={runningGameIds}
+                launching={launching}
+                onSelect={handleSelectGame}
+                onPlay={(g) => void handlePlay(g)}
+                onStop={(g) => void handleStop(g)}
+                onToggleFavorite={(g) => void handleToggleFavorite(g)}
+                onOpenDetails={(g) => setDetailsGameId(g.id)}
+                onOpenLibrary={openLibrary}
+              />
+            )}</WithRunning>
           </div>
         )}
         {viewMode === "hero" && !ThemeHome && (
@@ -1719,17 +1726,19 @@ export default function App() {
                 }`}
               >
                 {(!initialLoading || selectedGame) && (
-                  <ClassicHeroDetails
-                    game={selectedGame}
-                    launching={launching}
-                    stopping={stopping}
-                    isRunning={selectedGame ? runningGameIds.has(selectedGame.id) : false}
-                    justLaunched={justLaunched}
-                    onPlay={(g) => void handlePlay(g)}
-                    onStop={(g) => void handleStop(g)}
-                    onToggleFavorite={(g) => void handleToggleFavorite(g)}
-                    onOpenSettings={() => setViewMode("settings")}
-                  />
+                  <WithRunning>{(runningGameIds) => (
+                    <ClassicHeroDetails
+                      game={selectedGame}
+                      launching={launching}
+                      stopping={stopping}
+                      isRunning={selectedGame ? runningGameIds.has(selectedGame.id) : false}
+                      justLaunched={justLaunched}
+                      onPlay={(g) => void handlePlay(g)}
+                      onStop={(g) => void handleStop(g)}
+                      onToggleFavorite={(g) => void handleToggleFavorite(g)}
+                      onOpenSettings={() => setViewMode("settings")}
+                    />
+                  )}</WithRunning>
                 )}
               </main>
             ) : (
@@ -1739,42 +1748,46 @@ export default function App() {
               }`}
             >
               {(!initialLoading || selectedGame) && (
-                <HeroDetails
-                  game={selectedGame}
-                  launching={launching}
-                  stopping={stopping}
-                  isRunning={
-                    selectedGame ? runningGameIds.has(selectedGame.id) : false
-                  }
-                  justLaunched={justLaunched}
-                  onPlay={(g) => void handlePlay(g)}
-                  onStop={(g) => void handleStop(g)}
-                  onToggleFavorite={(g) => void handleToggleFavorite(g)}
-                  onOpenSettings={() => setViewMode("settings")}
-                  onOpenDetails={(g) => setDetailsGameId(g.id)}
-                />
+                <WithRunning>{(runningGameIds) => (
+                  <HeroDetails
+                    game={selectedGame}
+                    launching={launching}
+                    stopping={stopping}
+                    isRunning={
+                      selectedGame ? runningGameIds.has(selectedGame.id) : false
+                    }
+                    justLaunched={justLaunched}
+                    onPlay={(g) => void handlePlay(g)}
+                    onStop={(g) => void handleStop(g)}
+                    onToggleFavorite={(g) => void handleToggleFavorite(g)}
+                    onOpenSettings={() => setViewMode("settings")}
+                    onOpenDetails={(g) => setDetailsGameId(g.id)}
+                  />
+                )}</WithRunning>
               )}
-              <HomeShelf
-                games={(settings.show_favorites_bar ?? true) ? recentGames : []}
-                selectedId={selectedGame?.id ?? null}
-                runningGameIds={runningGameIds}
-                sort={homeSort}
-                onSort={(s) => {
-                  setHomeSort(s);
-                  try {
-                    localStorage.setItem("kuro_home_sort", s);
-                  } catch {
-                    // Ignore storage errors
-                  }
-                }}
-                onHide={(g) => void setHomeVisibility(g, false)}
-                onSelect={handleSelectGame}
-                onPlay={(g) => void handlePlay(g)}
-                onOpenLibrary={() => {
-                  setLibraryFilter("all");
-                  setViewMode("library");
-                }}
-              />
+              <WithRunning>{(runningGameIds) => (
+                <HomeShelf
+                  games={(settings.show_favorites_bar ?? true) ? recentGames : []}
+                  selectedId={selectedGame?.id ?? null}
+                  runningGameIds={runningGameIds}
+                  sort={homeSort}
+                  onSort={(s) => {
+                    setHomeSort(s);
+                    try {
+                      localStorage.setItem("kuro_home_sort", s);
+                    } catch {
+                      // Ignore storage errors
+                    }
+                  }}
+                  onHide={(g) => void setHomeVisibility(g, false)}
+                  onSelect={handleSelectGame}
+                  onPlay={(g) => void handlePlay(g)}
+                  onOpenLibrary={() => {
+                    setLibraryFilter("all");
+                    setViewMode("library");
+                  }}
+                />
+              )}</WithRunning>
             </main>
             )}
 
@@ -1802,54 +1815,58 @@ export default function App() {
         >
           {viewMode === "library" && ThemeLibrary && (
             <Suspense key="library-theme" fallback={null}>
-              <ThemeLibrary
-                games={sortedGames}
-                uninstalledGames={uninstalledSteamGames}
-                runningGameIds={runningGameIds}
-                onSelect={handleSelectGame}
-                onPlay={(g) => void handlePlay(g)}
-                onStop={(g) => void handleStop(g)}
-                onToggleFavorite={(g) => void handleToggleFavorite(g)}
-                onOpenDetails={(g) => setDetailsGameId(g.id)}
-                onClose={() => setViewMode("hero")}
-              />
+              <WithRunning>{(runningGameIds) => (
+                <ThemeLibrary
+                  games={sortedGames}
+                  uninstalledGames={uninstalledSteamGames}
+                  runningGameIds={runningGameIds}
+                  onSelect={handleSelectGame}
+                  onPlay={(g) => void handlePlay(g)}
+                  onStop={(g) => void handleStop(g)}
+                  onToggleFavorite={(g) => void handleToggleFavorite(g)}
+                  onOpenDetails={(g) => setDetailsGameId(g.id)}
+                  onClose={() => setViewMode("hero")}
+                />
+              )}</WithRunning>
             </Suspense>
           )}
 
           {/* Full Library Grid Overlay */}
           {viewMode === "library" && !ThemeLibrary && (
             <Suspense key="library" fallback={null}>
-            <LibraryGrid
-              hoverSelect={settings.hover_select ?? false}
-              games={sortedGames}
-              uninstalledGames={showUninstalledSteam ? uninstalledSteamGames : []}
-              showUninstalled={showUninstalledSteam}
-              loadingUninstalled={loadingUninstalled}
-              onToggleShowUninstalled={handleToggleShowUninstalled}
-              runningGameIds={runningGameIds}
-              initialFilter={libraryFilter}
-              defaultSort={settings.default_sort ?? "recent"}
-              hasFriendsDock={hasFriendsDock}
-              onSelectGame={handleSelectGame}
-              onOpenDetails={(g) => setDetailsGameId(g.id)}
-              onPlayGame={(g) => void handlePlay(g)}
-              onStopGame={(g) => void handleStop(g)}
-              onToggleFavorite={(g) => void handleToggleFavorite(g)}
-              collections={settings.collections ?? []}
-              onChangeCollections={(next) => {
-                setSettings((prev) => ({ ...prev, collections: next }));
-                void api.saveCollections(next).then(setSettings).catch(() => {});
-              }}
-              onOpenSettings={() => {
-                setSettingsTab("local");
-                setViewMode("settings");
-              }}
-              onClose={() => setViewMode("hero")}
-              onRefresh={() => void loadLibrary()}
-              refreshing={refreshingLibrary}
-              customCoverIds={customCoverIds}
-              onSetCover={handleSetCustomCover}
-            />
+            <WithRunning>{(runningGameIds) => (
+              <LibraryGrid
+                hoverSelect={settings.hover_select ?? false}
+                games={sortedGames}
+                uninstalledGames={showUninstalledSteam ? uninstalledSteamGames : NO_GAMES}
+                showUninstalled={showUninstalledSteam}
+                loadingUninstalled={loadingUninstalled}
+                onToggleShowUninstalled={handleToggleShowUninstalled}
+                runningGameIds={runningGameIds}
+                initialFilter={libraryFilter}
+                defaultSort={settings.default_sort ?? "recent"}
+                hasFriendsDock={hasFriendsDock}
+                onSelectGame={handleSelectGame}
+                onOpenDetails={(g) => setDetailsGameId(g.id)}
+                onPlayGame={(g) => void handlePlay(g)}
+                onStopGame={(g) => void handleStop(g)}
+                onToggleFavorite={(g) => void handleToggleFavorite(g)}
+                collections={settings.collections ?? NO_COLLECTIONS}
+                onChangeCollections={(next) => {
+                  setSettings((prev) => ({ ...prev, collections: next }));
+                  void api.saveCollections(next).then(setSettings).catch(() => {});
+                }}
+                onOpenSettings={() => {
+                  setSettingsTab("local");
+                  setViewMode("settings");
+                }}
+                onClose={() => setViewMode("hero")}
+                onRefresh={() => void loadLibrary()}
+                refreshing={refreshingLibrary}
+                customCoverIds={customCoverIds}
+                onSetCover={handleSetCustomCover}
+              />
+            )}</WithRunning>
             </Suspense>
           )}
 
@@ -1880,7 +1897,6 @@ export default function App() {
             <Suspense key="captures" fallback={null}>
               <CapturesView
                 captures={captures}
-                replayStatus={replayStatus}
                 togglingReplay={togglingReplay}
                 savingClip={savingClip}
                 takingScreen={takingScreen}
@@ -1931,44 +1947,46 @@ export default function App() {
           {/* Settings & Activity Overlay */}
           {viewMode === "settings" && (
             <Suspense key="settings" fallback={null}>
-              <SettingsView
-                uiDesign={uiDesign}
-                onChangeUiDesign={changeUiDesign}
-                settings={settings}
-                analytics={analytics}
-                initialTab={settingsTab}
-                games={games}
-                activityGames={activityGames}
-                steamPath={steamPath}
-                epicPath={epicPath}
-                profile={social?.profile ?? null}
-                hasFriendsDock={hasFriendsDock}
-                onUpdatePreferences={handleUpdatePreferences}
-                onUpdateCaptureSettings={handleUpdateCaptureSettings}
-                onUpdateBoostSettings={handleUpdateBoostSettings}
-                onApplyBoostPreset={handleApplyBoostPreset}
-                onUpdateDiscordSettings={handleUpdateDiscordSettings}
-                onUpdateStreamable={async (email, password) => {
-                  try {
-                    setSettings(await api.setStreamableAccount(email, password));
-                    showToast(
-                      email
-                        ? pick("Compte Streamable enregistré", "Streamable account saved", "Cuenta de Streamable guardada", "Streamable-Konto gespeichert", "Zapisano konto Streamable")
-                        : pick("Streamable déconnecté", "Signed out of Streamable", "Sesión de Streamable cerrada", "Von Streamable abgemeldet", "Wylogowano ze Streamable")
-                    );
-                  } catch (err) {
-                    showToast(String(err));
-                  }
-                }}
-                onUpdateGamepadSettings={handleUpdateGamepadSettings}
-                onResetCustomHeroes={handleResetCustomHeroes}
-                onRefreshBoostStatus={() => void loadRunningGames()}
-                onAddCustomGame={handleAddCustomGame}
-                onRemoveCustomGame={handleRemoveCustomGame}
-                onRescanSteam={() => void loadLibrary()}
-                onSettingsChanged={setSettings}
-                onClose={() => setViewMode("hero")}
-              />
+              <WithSocial>{(social) => (
+                <SettingsView
+                  uiDesign={uiDesign}
+                  onChangeUiDesign={changeUiDesign}
+                  settings={settings}
+                  analytics={analytics}
+                  initialTab={settingsTab}
+                  games={games}
+                  activityGames={activityGames}
+                  steamPath={steamPath}
+                  epicPath={epicPath}
+                  profile={social?.profile ?? null}
+                  hasFriendsDock={hasFriendsDock}
+                  onUpdatePreferences={handleUpdatePreferences}
+                  onUpdateCaptureSettings={handleUpdateCaptureSettings}
+                  onUpdateBoostSettings={handleUpdateBoostSettings}
+                  onApplyBoostPreset={handleApplyBoostPreset}
+                  onUpdateDiscordSettings={handleUpdateDiscordSettings}
+                  onUpdateStreamable={async (email, password) => {
+                    try {
+                      setSettings(await api.setStreamableAccount(email, password));
+                      showToast(
+                        email
+                          ? pick("Compte Streamable enregistré", "Streamable account saved", "Cuenta de Streamable guardada", "Streamable-Konto gespeichert", "Zapisano konto Streamable")
+                          : pick("Streamable déconnecté", "Signed out of Streamable", "Sesión de Streamable cerrada", "Von Streamable abgemeldet", "Wylogowano ze Streamable")
+                      );
+                    } catch (err) {
+                      showToast(String(err));
+                    }
+                  }}
+                  onUpdateGamepadSettings={handleUpdateGamepadSettings}
+                  onResetCustomHeroes={handleResetCustomHeroes}
+                  onRefreshBoostStatus={() => void loadRunningGames()}
+                  onAddCustomGame={handleAddCustomGame}
+                  onRemoveCustomGame={handleRemoveCustomGame}
+                  onRescanSteam={() => void loadLibrary()}
+                  onSettingsChanged={setSettings}
+                  onClose={() => setViewMode("hero")}
+                />
+              )}</WithSocial>
             </Suspense>
           )}
         </AnimatePresence>
@@ -2078,24 +2096,26 @@ export default function App() {
         <Suspense fallback={null}>
         <AnimatePresence>
           {detailsGame && (
-            <GameDetailsView
-              key={detailsGame.id}
-              game={detailsGame}
-              customizeOnOpen={customizeOnOpen}
-              running={runningGameIds.has(detailsGame.id)}
-              collections={settings.collections ?? []}
-              onChangeCollections={(next) => {
-                setSettings((prev) => ({ ...prev, collections: next }));
-                void api.saveCollections(next).then(setSettings).catch(() => {});
-              }}
-              onPlay={(g) => void handlePlay(g)}
-              onStop={(g) => void handleStop(g)}
-              onToggleFavorite={(g) => void handleToggleFavorite(g)}
-              onOpenFolder={(g) => void handleOpenFolder(g)}
-              onHome={isHiddenFromHome(detailsGame, settings) ? false : true}
-              onToggleHome={(g, visible) => void setHomeVisibility(g, visible)}
-              onClose={() => setDetailsGameId(null)}
-            />
+            <WithRunning>{(runningGameIds) => (
+              <GameDetailsView
+                key={detailsGame.id}
+                game={detailsGame}
+                customizeOnOpen={customizeOnOpen}
+                running={runningGameIds.has(detailsGame.id)}
+                collections={settings.collections ?? NO_COLLECTIONS}
+                onChangeCollections={(next) => {
+                  setSettings((prev) => ({ ...prev, collections: next }));
+                  void api.saveCollections(next).then(setSettings).catch(() => {});
+                }}
+                onPlay={(g) => void handlePlay(g)}
+                onStop={(g) => void handleStop(g)}
+                onToggleFavorite={(g) => void handleToggleFavorite(g)}
+                onOpenFolder={(g) => void handleOpenFolder(g)}
+                onHome={isHiddenFromHome(detailsGame, settings) ? false : true}
+                onToggleHome={(g, visible) => void setHomeVisibility(g, visible)}
+                onClose={() => setDetailsGameId(null)}
+              />
+            )}</WithRunning>
           )}
         </AnimatePresence>
         </Suspense>
@@ -2104,17 +2124,21 @@ export default function App() {
         <Suspense fallback={null}>
           <AnimatePresence>
             {bigScreen && (
-              <BigScreenView
-                hoverSelect={settings.hover_select ?? false}
-                games={sortedGames}
-                collections={settings.collections ?? []}
-                runningGameIds={runningGameIds}
-                profile={social?.profile ?? null}
-                onPlay={(g) => void handlePlay(g)}
-                onStop={(g) => void handleStop(g)}
-                onToggleFavorite={(g) => void handleToggleFavorite(g)}
-                onExit={exitBigScreen}
-              />
+              <WithRunning>{(runningGameIds) => (
+                <WithSocial>{(social) => (
+                  <BigScreenView
+                    hoverSelect={settings.hover_select ?? false}
+                    games={sortedGames}
+                    collections={settings.collections ?? NO_COLLECTIONS}
+                    runningGameIds={runningGameIds}
+                    profile={social?.profile ?? null}
+                    onPlay={(g) => void handlePlay(g)}
+                    onStop={(g) => void handleStop(g)}
+                    onToggleFavorite={(g) => void handleToggleFavorite(g)}
+                    onExit={exitBigScreen}
+                  />
+                )}</WithSocial>
+              )}</WithRunning>
             )}
           </AnimatePresence>
         </Suspense>
@@ -2141,7 +2165,7 @@ export default function App() {
         <ThemePicker />
 
         {/* Notification */}
-        <Toast toast={toast} onDismiss={() => setToast(null)} />
+        <ToastHost />
       </div>
     </MotionConfig>
     </DevThemeProvider>

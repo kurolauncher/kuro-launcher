@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ChevronLeft, ChevronRight, User, Users } from "lucide-react";
 import type { SteamProfile } from "../../types";
 import { personaStateLabel, resolveImageSrc } from "../../lib/tauri";
@@ -60,7 +60,8 @@ function FriendAvatar({ friend }: { friend: SteamProfile }) {
   );
 }
 
-export function ClassicFriendsDock({ friends, collapsed = false, onToggleCollapsed }: FriendsDockProps) {
+/** Memoized: re-renders only when the friends list or its folded state changes. */
+export const ClassicFriendsDock = memo(function ClassicFriendsDock({ friends, collapsed = false, onToggleCollapsed }: FriendsDockProps) {
   const { pick } = useI18n();
   if (friends.length === 0) {
     return null;
@@ -120,4 +121,4 @@ export function ClassicFriendsDock({ friends, collapsed = false, onToggleCollaps
       )}
     </aside>
   );
-}
+});

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { memoStable } from "../stores/memoStable";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -16,7 +17,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { CaptureItem, ReplayStatus } from "../types";
+import type { CaptureItem } from "../types";
+import { useReplayStore } from "../stores/replayStore";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { usePlatformInfo } from "../lib/platformInfo";
@@ -29,7 +31,6 @@ type CaptureFilter = "all" | "clip" | "auto" | "pinned" | "screenshot";
 
 interface CapturesViewProps {
   captures: CaptureItem[];
-  replayStatus: ReplayStatus;
   togglingReplay: boolean;
   savingClip: boolean;
   takingScreen: boolean;
@@ -185,9 +186,8 @@ function Kbd({ children, dark = false }: { children: React.ReactNode; dark?: boo
   );
 }
 
-export function CapturesView({
+function CapturesViewView({
   captures,
-  replayStatus,
   togglingReplay,
   savingClip,
   takingScreen,
@@ -206,6 +206,8 @@ export function CapturesView({
   onOpenFolder,
   onOpenCaptureSettings,
 }: CapturesViewProps) {
+  // From its store: the status polls re-render this page only.
+  const replayStatus = useReplayStore((st) => st.status);
   useEffect(() => {
     dlog("mount", "CapturesView mounted");
     return () => dlog("mount", "CapturesView unmounted");
@@ -843,3 +845,6 @@ function CaptureCard({
     </div>
   );
 }
+
+/** Memoized with stable callbacks: re-renders only when its data changes (src/stores/memoStable.tsx). */
+export const CapturesView = memoStable(CapturesViewView);
