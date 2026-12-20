@@ -13,7 +13,7 @@ export const HOME_FAQ: FaqItem[] = [
   {
     question: "Is Kuro Launcher safe? Why does Windows show a warning?",
     answer:
-      "Kuro is open source: its full code is public on GitHub and every installer is built from it by GitHub Actions. The Windows installer isn't code-signed yet, and Windows SmartScreen shows “Windows protected your PC” for any new unsigned app. Click More info, then Run anyway. Updates are verified with a signature before they install.",
+      "Kuro’s full source code is public on GitHub and every installer is built from it by GitHub Actions. The Windows installer isn't code-signed yet, and Windows SmartScreen shows “Windows protected your PC” for any new unsigned app. Click More info, then Run anyway. Updates are verified with a signature before they install.",
   },
   {
     question: "Which game launchers and stores does Kuro support?",
@@ -53,6 +53,6 @@ export const HOME_FAQ: FaqItem[] = [
   {
     question: "Is Kuro Launcher made by Kuro Games?",
     answer:
-      "No. Kuro Launcher is an independent, open-source PC game launcher and is not affiliated with Kuro Games, the studio behind Wuthering Waves and Punishing: Gray Raven. To play their games, use the official Kuro Games launcher or Steam; games installed through Steam show up in Kuro Launcher with the rest of your library.",
+      "No. Kuro Launcher is an independent PC game launcher with public source code and is not affiliated with Kuro Games, the studio behind Wuthering Waves and Punishing: Gray Raven. To play their games, use the official Kuro Games launcher or Steam; games installed through Steam show up in Kuro Launcher with the rest of your library.",
   },
 ];

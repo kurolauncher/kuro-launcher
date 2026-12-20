@@ -14,7 +14,7 @@ const STEPS: Record<DownloadOs, { title: string; steps: string[] }> = {
     title: "Your Windows download has started",
     steps: [
       "Open Kuro-Windows-Setup.exe from your downloads.",
-      "If Windows shows “Windows protected your PC”, click More info, then Run anyway. Kuro is open source but not code-signed yet.",
+      "If Windows shows “Windows protected your PC”, click More info, then Run anyway. Kuro’s source code is public on GitHub, but the installer isn’t code-signed yet.",
       "Kuro finds your Steam, Epic, Xbox, Battle.net and Riot games on its own.",
     ],
   },
