@@ -1,6 +1,7 @@
-//! While a game runs, Kuro's web view (WebView2 on Windows) drops its caches
-//! and gives memory back to the game; full speed returns when the game ends
-//! or Kuro is brought back to the front.
+//! While nobody looks at Kuro (a game runs, the window is minimized or hidden
+//! in the tray), its web view (WebView2 on Windows, shown as "WebView2
+//! Manager" in Task Manager) drops its caches and gives memory back; full
+//! speed returns when Kuro is brought back to the front.
 
 use tauri::{AppHandle, Manager};
 

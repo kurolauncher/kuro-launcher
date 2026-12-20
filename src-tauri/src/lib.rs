@@ -147,10 +147,18 @@ pub fn run() {
                     webview_mem::set_low_memory(window.app_handle(), false);
                 }
             }
+            // Minimized: nobody sees the interface, it gives its memory back.
+            if let tauri::WindowEvent::Resized(_) = event {
+                if window.label() == "main" && window.is_minimized().unwrap_or(false) {
+                    webview_mem::set_low_memory(window.app_handle(), true);
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" && storage::load_settings(window.app_handle()).close_to_tray {
                     api.prevent_close();
                     let _ = window.hide();
+                    // Hidden in the tray: same, until it's opened again.
+                    webview_mem::set_low_memory(window.app_handle(), true);
                 }
             }
         })

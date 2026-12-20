@@ -150,6 +150,7 @@ fn handle_menu(app: &AppHandle, id: &str) {
 }
 
 pub fn show_main(app: &AppHandle) {
+    crate::webview_mem::set_low_memory(app, false);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
