@@ -1220,6 +1220,13 @@ pub fn update_preferences(
     settings.minimize_on_launch = preferences.minimize_on_launch;
     settings.process_poll_secs = preferences.process_poll_secs.clamp(2, 15);
     settings.auto_update = preferences.auto_update;
+    // Empty or unknown: keep the current channel (saving another setting
+    // must never switch it).
+    match preferences.update_channel.trim() {
+        "dev" => settings.update_channel = "dev".to_string(),
+        "stable" => settings.update_channel = "stable".to_string(),
+        _ => {}
+    }
     settings.language = match preferences.language.trim().to_ascii_lowercase().as_str() {
         "en" | "es" | "de" | "fr" | "pl" => preferences.language.trim().to_ascii_lowercase(),
         _ => "fr".to_string(),
@@ -2427,7 +2434,7 @@ pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
         .map_err(|e| format!("Client HTTP erreur: {e}"))?;
 
     let resp = client
-        .get("https://api.github.com/repos/blasteur1916/kuro-launcher/releases/latest")
+        .get("https://api.github.com/repos/Kurolauncher/kuro-launcher/releases/latest")
         .header("User-Agent", format!("Kuro-Launcher/{current_version}"))
         .header("Accept", "application/vnd.github+json")
         .send()
@@ -2466,7 +2473,10 @@ pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
 
 #[tauri::command]
 pub async fn download_and_install_update(url: String, filename: String) -> Result<String, String> {
-    let allowed = url.starts_with("https://github.com/blasteur1916/kuro-launcher/")
+    // GitHub returns the org name in lower case; compare without case.
+    let allowed = url
+        .to_ascii_lowercase()
+        .starts_with("https://github.com/kurolauncher/kuro-launcher/")
         || url.starts_with("https://objects.githubusercontent.com/")
         || url.starts_with("https://release-assets.githubusercontent.com/");
     if !allowed {
@@ -2552,7 +2562,10 @@ pub fn open_link(url: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_release_page(url: String) -> Result<(), String> {
-    if !url.starts_with("https://github.com/blasteur1916/kuro-launcher/") {
+    if !url
+        .to_ascii_lowercase()
+        .starts_with("https://github.com/kurolauncher/kuro-launcher/")
+    {
         return Err(crate::tr!("URL non autorisée.", "URL not allowed."));
     }
     crate::platform::open_uri(&url)

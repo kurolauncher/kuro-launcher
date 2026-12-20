@@ -2264,6 +2264,8 @@ export function SettingsView({
                 <UpdaterSettingsCard
                   autoUpdate={settings.auto_update ?? true}
                   onChange={(next) => onUpdatePreferences({ auto_update: next })}
+                  channel={settings.update_channel ?? "stable"}
+                  onChannelChange={(next) => onUpdatePreferences({ update_channel: next })}
                 />
 
                 {/* Intégrations Discord */}

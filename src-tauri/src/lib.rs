@@ -25,6 +25,7 @@ mod steam_accounts;
 mod protect;
 mod storage;
 mod thumbs;
+mod updates;
 mod valorant;
 mod vdf;
 mod watcher;
@@ -104,7 +105,10 @@ pub fn run() {
             watcher::start_background_watcher(handle);
             Ok(())
         })
+        .manage(updates::PendingUpdate::default())
         .invoke_handler(tauri::generate_handler![
+            updates::check_update,
+            updates::install_update,
             get_steam_path,
             get_epic_path,
             get_launcher_diagnostics,
