@@ -1,0 +1,6 @@
+# Blank issues stay on: the team uses them for quick tasks.
+blank_issues_enabled: true
+contact_links:
+  - name: Discord
+    url: https://discord.gg/mnvFkqQ7j
+    about: Questions, bug reports and ideas. The bot there tells you when yours is fixed or added.
