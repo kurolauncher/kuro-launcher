@@ -2016,7 +2016,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 crate::focus_log::clear();
                 *PROBE_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 crate::discord_rpc::sync_discord_presence(
-                    true,
+                    settings.discord_rpc_enabled,
                     crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
                     None,
                 );
@@ -2084,7 +2084,7 @@ pub fn start_background_watcher(app: AppHandle) {
 
             set_active_game_telemetry(active_game_name.clone());
             crate::discord_rpc::sync_discord_presence(
-                true,
+                settings.discord_rpc_enabled,
                 crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
                 active_game_name.as_deref(),
             );

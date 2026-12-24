@@ -104,8 +104,9 @@ pub fn run() {
                     let _ = capture::start_replay_buffer(&bg);
                 });
             }
-            std::thread::spawn(|| {
-                discord_rpc::sync_discord_presence(true, discord_rpc::DEFAULT_DISCORD_CLIENT_ID, None);
+            let rpc_enabled = settings.discord_rpc_enabled;
+            std::thread::spawn(move || {
+                discord_rpc::sync_discord_presence(rpc_enabled, discord_rpc::DEFAULT_DISCORD_CLIENT_ID, None);
             });
             std::thread::spawn(optimizer::repair_gpu_preferences_once);
             tauri::async_runtime::spawn(commands::backfill_custom_game_metadata(handle.clone()));

@@ -24,7 +24,7 @@ struct DiscordRpcState {
     connected_client_id: String,
     last_game: Option<String>,
     /// Language the presence was last sent in: a change resends it.
-    last_french: bool,
+    last_language: u8,
     session_start_unix: Option<u64>,
     connected: bool,
     status: String,
@@ -37,7 +37,7 @@ impl Default for DiscordRpcState {
             pipe: None,
             connected_client_id: String::new(),
             last_game: None,
-            last_french: false,
+            last_language: crate::i18n::language(),
             session_start_unix: None,
             connected: false,
             status: crate::tr!("Désactivé", "Off"),
@@ -215,8 +215,17 @@ pub fn build_activity_json(
 
     match active_game {
         Some(game_name) => json!({
-            "details": crate::tr!("Joue à {game_name}", "Playing {game_name}"),
-            "state": "Session en cours",
+            "details": format!(
+                "{} {game_name}",
+                crate::i18n::pick(["Joue à", "Playing", "Jugando a", "Spielt", "Gra w"])
+            ),
+            "state": crate::i18n::pick([
+                "Session en cours",
+                "Session in progress",
+                "Sesión en curso",
+                "Sitzung läuft",
+                "Sesja w toku",
+            ]),
             "timestamps": {
                 "start": ts
             },
@@ -227,8 +236,14 @@ pub fn build_activity_json(
             "buttons": buttons
         }),
         None => json!({
-            "details": crate::tr!("Dans Kuro", "In Kuro"),
-            "state": crate::tr!("Navigation dans la bibliothèque", "Browsing the library"),
+            "details": crate::i18n::pick(["Dans Kuro", "In Kuro", "En Kuro", "In Kuro", "W Kuro"]),
+            "state": crate::i18n::pick([
+                "Navigation dans la bibliothèque",
+                "Browsing the library",
+                "Explorando la biblioteca",
+                "Stöbert in der Bibliothek",
+                "Przegląda bibliotekę",
+            ]),
             "timestamps": {
                 "start": ts
             },
@@ -282,9 +297,15 @@ fn send_activity_payload(
     Ok(())
 }
 
-pub fn sync_discord_presence(_enabled: bool, _client_id: &str, active_game: Option<&str>) {
+pub fn sync_discord_presence(enabled: bool, _client_id: &str, active_game: Option<&str>) {
     let clean_id = DEFAULT_DISCORD_CLIENT_ID.trim();
     let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+
+    if !enabled {
+        clear_and_disconnect(&mut guard);
+        guard.status = crate::tr!("Désactivé", "Off");
+        return;
+    }
 
     if clean_id.len() < 15 || !clean_id.chars().all(|c| c.is_ascii_digit()) {
         guard.pipe = None;
@@ -301,7 +322,7 @@ pub fn sync_discord_presence(_enabled: bool, _client_id: &str, active_game: Opti
 
     let client_changed = guard.connected_client_id != clean_id;
     let game_changed = guard.last_game != next_game_opt;
-    let language_changed = guard.last_french != crate::i18n::is_french();
+    let language_changed = guard.last_language != crate::i18n::language();
     let needs_connect = client_changed || guard.pipe.is_none();
 
     if needs_connect {
@@ -321,7 +342,7 @@ pub fn sync_discord_presence(_enabled: bool, _client_id: &str, active_game: Opti
     }
 
     if game_changed || needs_connect || language_changed {
-        guard.last_french = crate::i18n::is_french();
+        guard.last_language = crate::i18n::language();
         if game_changed || guard.session_start_unix.is_none() {
             guard.session_start_unix = Some(now_unix());
         }
@@ -392,6 +413,11 @@ pub fn get_discord_rpc_status() -> DiscordRpcStatus {
 
 pub fn disconnect_discord_rpc() {
     let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    clear_and_disconnect(&mut guard);
+}
+
+/// Takes the presence off the Discord profile and closes the connection.
+fn clear_and_disconnect(guard: &mut DiscordRpcState) {
     let seq = guard.seq;
     guard.seq += 1;
     if let Some(ref mut pipe) = guard.pipe {
@@ -441,12 +467,21 @@ mod tests {
 
         let playing = build_activity_json(Some("Hades"), Some(1_700_000_123), false);
         assert_eq!(playing["details"], "Playing Hades");
-        assert_eq!(playing["state"], "Session en cours");
+        assert_eq!(playing["state"], "Session in progress");
         assert_eq!(playing["assets"]["large_text"], "Kuro");
         assert_eq!(playing["buttons"][0]["label"], "Join the Discord");
         assert_eq!(playing["buttons"][1]["label"], "Website");
 
         let cleared = build_activity_json(None, None, true);
         assert!(cleared.is_null());
+    }
+
+    #[test]
+    fn test_disabled_presence_never_connects() {
+        sync_discord_presence(false, DEFAULT_DISCORD_CLIENT_ID, Some("Hades"));
+        let status = get_discord_rpc_status();
+        assert!(!status.connected);
+        assert_eq!(status.active_game, None);
+        assert_eq!(status.status, "Off");
     }
 }

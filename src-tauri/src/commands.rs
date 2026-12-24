@@ -1878,7 +1878,7 @@ pub fn set_streamable_account(
 #[tauri::command]
 pub fn update_discord_settings(
     app: AppHandle,
-    _enabled: bool,
+    enabled: bool,
     _client_id: String,
     webhook_url: String,
 ) -> Result<AppSettings, String> {
@@ -1894,14 +1894,14 @@ pub fn update_discord_settings(
     }
 
     let mut settings = load_settings(&app);
-    settings.discord_rpc_enabled = true;
+    settings.discord_rpc_enabled = enabled;
     settings.discord_client_id = String::new();
     settings.discord_webhook_url = clean_webhook;
     save_settings_to_disk(&app, &settings)?;
 
     let active_game = detect_active_game_name(&app);
     discord_rpc::sync_discord_presence(
-        true,
+        enabled,
         discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
         active_game.as_deref(),
     );

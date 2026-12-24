@@ -381,6 +381,16 @@ export function SettingsView({
     setWebhookUrl(settings.discord_webhook_url ?? "");
   }, [settings.discord_webhook_url]);
 
+  const saveDiscord = async (enabled: boolean, webhook: string) => {
+    setSavingDiscord(true);
+    try {
+      await onUpdateDiscordSettings(enabled, "", webhook);
+      setRpcStatus(await api.getDiscordRpcStatus());
+    } finally {
+      setSavingDiscord(false);
+    }
+  };
+
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
@@ -2687,16 +2697,26 @@ export function SettingsView({
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">
                         {pick(
-                          "Toujours actif automatiquement sur votre profil Discord (Dans Kuro + jeu en cours)",
-                          "Always active automatically on your Discord profile (In Kuro + current game)",
-                          "Siempre activo automáticamente en tu perfil de Discord (En Kuro + juego actual)",
-                          "Automatisch immer auf deinem Discord-Profil aktiv (In Kuro + aktuelles Spiel)"
+                          "Affiche Kuro et le jeu en cours sur votre profil Discord",
+                          "Shows Kuro and the current game on your Discord profile",
+                          "Muestra Kuro y el juego actual en tu perfil de Discord",
+                          "Zeigt Kuro und das aktuelle Spiel in deinem Discord-Profil"
                         )}
                       </div>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 shrink-0">
-                      {pick("Toujours actif", "Always active", "Siempre activo", "Immer aktiv")}
-                    </span>
+                    <CorbelSwitch
+                      on={settings.discord_rpc_enabled ?? true}
+                      onChange={(next) =>
+                        // The saved webhook, not the text still being typed below.
+                        void saveDiscord(next, settings.discord_webhook_url ?? "")
+                      }
+                      label={pick(
+                        "Discord Rich Presence intégré",
+                        "Built-in Discord Rich Presence",
+                        "Discord Rich Presence integrado",
+                        "Integrierte Discord Rich Presence"
+                      )}
+                    />
                   </div>
 
                   <div className="flex flex-col gap-1.5">
@@ -2721,16 +2741,7 @@ export function SettingsView({
                     <button
                       type="button"
                       disabled={savingDiscord}
-                      onClick={async () => {
-                        setSavingDiscord(true);
-                        try {
-                          await onUpdateDiscordSettings(true, "", webhookUrl);
-                          const st = await api.getDiscordRpcStatus();
-                          setRpcStatus(st);
-                        } finally {
-                          setSavingDiscord(false);
-                        }
-                      }}
+                      onClick={() => void saveDiscord(settings.discord_rpc_enabled ?? true, webhookUrl)}
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-zinc-950 font-semibold text-xs hover:bg-zinc-100 transition disabled:opacity-50"
                     >
                       <Check className="w-3.5 h-3.5" />
