@@ -45,7 +45,7 @@ export function installNativeFeel() {
     { capture: true }
   );
 
-  // Back/forward mouse buttons would navigate the page.
+  // Back/forward mouse buttons would navigate the page (appHistory.ts moves through Kuro).
   window.addEventListener("mouseup", (e) => {
     if (e.button === 3 || e.button === 4) e.preventDefault();
   });

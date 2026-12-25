@@ -20,6 +20,7 @@ import { api, playCaptureChime, type UpdateCheckResult } from "./lib/tauri";
 import { checkForUpdates, hasPendingUpdate, installPendingUpdate } from "./lib/updater";
 import { detectSystemLanguage, getActiveLanguage, I18nProvider, normalizeLang, pickText } from "./lib/i18n";
 import { useGamepadNavigation } from "./lib/gamepadNav";
+import { useAppHistory } from "./lib/appHistory";
 import { installSmoothWheelScroll } from "./lib/smoothScroll";
 import { HeroBackdrop } from "./components/HeroBackdrop";
 import { HeroDetails } from "./components/HeroDetails";
@@ -112,10 +113,27 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [customizeOnOpen]);
   const [viewMode, setViewMode] = useState<ViewMode>("hero");
-  // Switching page from the top bar leaves the game page.
+  // Switching page from the top bar leaves the game page (going back reopens it).
+  const keepDetails = useRef(false);
   useEffect(() => {
-    setDetailsGameId(null);
+    if (keepDetails.current) keepDetails.current = false;
+    else setDetailsGameId(null);
   }, [viewMode]);
+  useAppHistory(
+    { view: viewMode, detailsId: detailsGameId },
+    (place) => {
+      keepDetails.current = place.view !== viewMode;
+      setViewMode(place.view);
+      setDetailsGameId(place.detailsId);
+    },
+    (delta) => {
+      // The fullscreen mode has no pages: back does what Escape does there.
+      if (bigScreen && delta < 0) {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape" }));
+      }
+      return bigScreen;
+    }
+  );
   const [libraryFilter, setLibraryFilter] = useState<"all" | "favorites">("all");
   const [settings, setSettings] = useState<AppSettings>({
     steam_api_key: "",
