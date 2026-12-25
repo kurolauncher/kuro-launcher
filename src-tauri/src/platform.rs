@@ -398,6 +398,70 @@ pub fn platform_info() -> PlatformInfo {
     }
 }
 
+/// Package named in the output of `dpkg -S <path>`: "kuro: /usr/bin/Kuro"
+/// ("kuro:amd64: …" for multi-arch ones).
+#[cfg(target_os = "linux")]
+fn dpkg_owner(output: &str, path: &str) -> Option<String> {
+    let line = output.lines().find(|l| l.ends_with(&format!(": {path}")) && !l.starts_with("diversion "))?;
+    let owner = line.strip_suffix(&format!(": {path}"))?.split(',').next()?.trim();
+    (!owner.is_empty()).then(|| owner.to_string())
+}
+
+/// Command (without root) that removes the system package owning `exe`, if any.
+#[cfg(target_os = "linux")]
+fn package_removal(exe: &std::path::Path) -> Option<Vec<String>> {
+    let path = exe.to_string_lossy().to_string();
+    let query = |bin: &str, args: &[&str]| {
+        let out = Command::new(bin).args(args).arg(&path).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !text.is_empty()).then_some(text)
+    };
+    let cmd = |parts: &[&str]| Some(parts.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    if let Some(pkg) = query("dpkg", &["-S"]).and_then(|o| dpkg_owner(&o, &path)) {
+        return cmd(&["dpkg", "-r", &pkg]);
+    }
+    if let Some(pkg) = query("rpm", &["-qf", "--qf", "%{NAME}"]) {
+        return cmd(&["rpm", "-e", &pkg]);
+    }
+    if let Some(pkg) = query("pacman", &["-Qqo"]) {
+        return cmd(&["pacman", "-R", "--noconfirm", &pkg]);
+    }
+    None
+}
+
+/// Removes the installed Kuro: its package (.deb, .rpm, pacman; the system asks
+/// for the password), the AppImage file, or the plain binary.
+#[cfg(target_os = "linux")]
+pub fn remove_installed_app() -> Result<(), String> {
+    // An AppImage runs from a read-only mount: the file itself is in $APPIMAGE.
+    let file = match std::env::var_os("APPIMAGE") {
+        Some(image) => std::path::PathBuf::from(image),
+        None => std::env::current_exe().map_err(|e| e.to_string())?,
+    };
+    if let Some(args) = package_removal(&file) {
+        let cmd = args.join(" ");
+        if !has_tool("pkexec") {
+            return Err(crate::tr!(
+                "pkexec introuvable : lance « sudo {cmd} »",
+                "pkexec not found: run \"sudo {cmd}\""
+            ));
+        }
+        let out = Command::new("pkexec")
+            .args(&args)
+            .output()
+            .map_err(|e| crate::tr!("Désinstallation impossible : {e}", "Couldn't start the uninstall: {e}"))?;
+        // 126: the password prompt was closed; 127: not authorized.
+        return match out.status.code() {
+            Some(0) => Ok(()),
+            Some(126 | 127) => Err(crate::tr!("Désinstallation annulée", "Uninstall canceled")),
+            _ => Err(crate::tr!("Échec : lance « sudo {cmd} »", "Uninstall failed: run \"sudo {cmd}\"")),
+        };
+    }
+    let shown = file.display().to_string();
+    std::fs::remove_file(&file)
+        .map_err(|e| crate::tr!("Impossible de supprimer {shown} : {e}", "Couldn't delete {shown}: {e}"))
+}
+
 /// Installs ffmpeg with the system package manager (winget on Windows, Homebrew on
 /// macOS, pkexec + the distro's manager on Linux). Ok(true) when Kuro must restart
 /// to see it, since the new PATH entry doesn't reach a running process.
@@ -458,4 +522,19 @@ pub fn install_ffmpeg() -> Result<bool, String> {
         return Err(crate::tr!("Échec de l'installation de ffmpeg : {last}", "ffmpeg install failed: {last}"));
     }
     Ok(restart || !has_tool("ffmpeg"))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod uninstall_tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_package_that_owns_the_app() {
+        let path = "/usr/bin/Kuro";
+        assert_eq!(dpkg_owner("kuro: /usr/bin/Kuro\n", path).as_deref(), Some("kuro"));
+        assert_eq!(dpkg_owner("kuro:amd64: /usr/bin/Kuro\n", path).as_deref(), Some("kuro:amd64"));
+        assert_eq!(dpkg_owner("diversion by x from: /usr/bin/Kuro\nkuro: /usr/bin/Kuro\n", path).as_deref(), Some("kuro"));
+        assert_eq!(dpkg_owner("other: /usr/bin/Kuro-old\n", path), None);
+        assert_eq!(package_removal(std::path::Path::new("/nonexistent/Kuro")), None);
+    }
 }

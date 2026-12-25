@@ -377,6 +377,18 @@ export function SettingsView({
   const [savingDiscord, setSavingDiscord] = useState(false);
   const [boostStatus, setBoostStatus] = useState<BoostStatus | null>(null);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
+  const [uninstalling, setUninstalling] = useState(false);
+  const [uninstallError, setUninstallError] = useState<string | null>(null);
+  const uninstall = async () => {
+    setUninstalling(true);
+    setUninstallError(null);
+    try {
+      await api.uninstallApp(); // Kuro closes itself when it worked.
+    } catch (err) {
+      setUninstallError(String(err));
+      setUninstalling(false);
+    }
+  };
 
   useEffect(() => {
     setWebhookUrl(settings.discord_webhook_url ?? "");
@@ -2949,6 +2961,7 @@ export function SettingsView({
                           "Löscht lokale Daten und deinstalliert die Anwendung"
                         )}
                       </div>
+                      {uninstallError && <div className="text-xs text-rose-300 mt-1.5 select-text">{uninstallError}</div>}
                     </div>
                     {confirmUninstall ? (
                       <div className="flex items-center gap-2">
@@ -2961,8 +2974,9 @@ export function SettingsView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => void api.uninstallApp()}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-rose-500 hover:bg-rose-400 text-xs font-semibold text-white transition"
+                          disabled={uninstalling}
+                          onClick={() => void uninstall()}
+                          className="disabled:opacity-60 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-rose-500 hover:bg-rose-400 text-xs font-semibold text-white transition"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           <span>

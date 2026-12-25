@@ -1433,7 +1433,19 @@ pub fn open_app_data_folder(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn uninstall_app(app: AppHandle) -> Result<(), String> {
+pub async fn uninstall_app(app: AppHandle) -> Result<(), String> {
+    // The system's password prompt can stay open for a while: not on the UI thread.
+    tauri::async_runtime::spawn_blocking(move || uninstall_app_inner(app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn uninstall_app_inner(app: AppHandle) -> Result<(), String> {
+    // First what can fail (password refused, no rights): the settings are only
+    // deleted once the app itself is gone.
+    #[cfg(target_os = "linux")]
+    crate::platform::remove_installed_app()?;
+
     capture::stop_replay_buffer_process();
     discord_rpc::disconnect_discord_rpc();
     let _ = optimizer::restore_after_game();
@@ -1482,27 +1494,18 @@ pub fn uninstall_app(app: AppHandle) -> Result<(), String> {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        if let Ok(exe_path) = std::env::current_exe() {
-            #[cfg(target_os = "macos")]
-            {
-                // Remove entire Kuro.app bundle if running from *.app/Contents/MacOS/*
-                if let Some(app_bundle) = exe_path
-                    .parent()
-                    .and_then(|p| p.parent())
-                    .and_then(|p| p.parent())
-                    .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("app"))
-                {
-                    let _ = fs::remove_dir_all(app_bundle);
-                } else {
-                    let _ = fs::remove_file(exe_path);
-                }
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = fs::remove_file(exe_path);
-            }
+    #[cfg(target_os = "macos")]
+    if let Ok(exe_path) = std::env::current_exe() {
+        // Remove entire Kuro.app bundle if running from *.app/Contents/MacOS/*
+        if let Some(app_bundle) = exe_path
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("app"))
+        {
+            let _ = fs::remove_dir_all(app_bundle);
+        } else {
+            let _ = fs::remove_file(exe_path);
         }
     }
 
