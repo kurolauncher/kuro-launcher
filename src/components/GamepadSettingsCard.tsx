@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Gamepad2 } from "lucide-react";
 import { api } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
+import { padLabel, usePadKind, type PadButtonId } from "../lib/padGlyphs";
 import { CorbelSwitch } from "./SettingsView";
 
 /** Settings → System: controller navigation toggles and live connection status. */
@@ -17,6 +18,9 @@ export function GamepadSettingsCard({
 }) {
   const { pick } = useI18n();
   const [connected, setConnected] = useState(false);
+  // Named like on the connected pad.
+  const kind = usePadKind() ?? "xbox";
+  const b = (button: PadButtonId) => padLabel(kind, button);
 
   useEffect(() => {
     void api.getGamepadStatus().then(setConnected).catch(() => {});
@@ -60,11 +64,11 @@ export function GamepadSettingsCard({
           </div>
           <div className="text-xs text-white/50 mt-0.5 max-w-xl">
             {pick(
-              "Croix / stick : se déplacer · A : valider · B : retour · Y : favori · X : jouer · LB/RB : onglets · Menu : paramètres. Actif seulement quand Kuro est au premier plan.",
-              "D-pad / stick: move · A: select · B: back · Y: favorite · X: play · LB/RB: tabs · Menu: settings. Only active while Kuro is in focus.",
-              "Cruceta / stick: moverse · A: aceptar · B: atrás · Y: favorito · X: jugar · LB/RB: pestañas · Menú: ajustes. Solo activo con Kuro en primer plano.",
-              "Steuerkreuz / Stick: bewegen · A: auswählen · B: zurück · Y: Favorit · X: spielen · LB/RB: Tabs · Menü: Einstellungen. Nur aktiv, wenn Kuro im Vordergrund ist.",
-              "Krzyżak / gałka: ruch · A: wybierz · B: wstecz · Y: ulubione · X: graj · LB/RB: zakładki · Menu: ustawienia. Działa tylko, gdy Kuro jest na pierwszym planie."
+              `Croix / stick : se déplacer · ${b("south")} : valider · ${b("east")} : retour · ${b("north")} : favori · ${b("west")} : jouer · ${b("l1")}/${b("r1")} : onglets · ${b("start")} : paramètres. Actif seulement quand Kuro est au premier plan.`,
+              `D-pad / stick: move · ${b("south")}: select · ${b("east")}: back · ${b("north")}: favorite · ${b("west")}: play · ${b("l1")}/${b("r1")}: tabs · ${b("start")}: settings. Only active while Kuro is in focus.`,
+              `Cruceta / stick: moverse · ${b("south")}: aceptar · ${b("east")}: atrás · ${b("north")}: favorito · ${b("west")}: jugar · ${b("l1")}/${b("r1")}: pestañas · ${b("start")}: ajustes. Solo activo con Kuro en primer plano.`,
+              `Steuerkreuz / Stick: bewegen · ${b("south")}: auswählen · ${b("east")}: zurück · ${b("north")}: Favorit · ${b("west")}: spielen · ${b("l1")}/${b("r1")}: Tabs · ${b("start")}: Einstellungen. Nur aktiv, wenn Kuro im Vordergrund ist.`,
+              `Krzyżak / gałka: ruch · ${b("south")}: wybierz · ${b("east")}: wstecz · ${b("north")}: ulubione · ${b("west")}: graj · ${b("l1")}/${b("r1")}: zakładki · ${b("start")}: ustawienia. Działa tylko, gdy Kuro jest na pierwszym planie.`
             )}
           </div>
         </div>

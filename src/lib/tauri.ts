@@ -136,6 +136,9 @@ export interface GameInstallInfo {
 }
 
 /** ProtonDB rating (Linux). */
+/** Which letters or shapes are printed on the connected pad's buttons. */
+export type PadKind = "xbox" | "playstation" | "nintendo";
+
 export interface ProtonDbSummary {
   tier: string;
   trending_tier: string | null;
@@ -217,6 +220,7 @@ export const api = {
   getSettings: () => invoke<AppSettings>("get_settings"),
   getPlugins: () => invoke<PluginInfo[]>("get_plugins"),
   getGamepadStatus: () => invoke<boolean>("get_gamepad_status"),
+  getGamepadKind: () => invoke<PadKind | null>("get_gamepad_kind"),
   steamGridDbGet: <T,>(apiKey: string, path: string) => invoke<T>("steamgriddb_get", { apiKey, path }),
   setTrayRecent: (games: { id: string; name: string }[]) => invoke<void>("set_tray_recent", { games }),
   saveCollections: (collections: GameCollection[]) =>

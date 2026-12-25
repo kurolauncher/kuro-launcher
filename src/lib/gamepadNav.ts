@@ -13,7 +13,8 @@ import { listen } from "@tauri-apps/api/event";
  * - `data-pad-default` element focused first when nothing is focused.
  * - `data-pad-card`    focusable card; Y / X click its
  *   `[data-pad-action="favorite"]` / `[data-pad-action="play"]` buttons.
- * - `data-pad-skip`    never focused by the pad.
+ * - `data-pad-actions` area whose focusable parts share such hidden buttons.
+ * - `data-pad-skip`    never focused by the pad (LB / RB still switch such tabs).
  * - `role="tab"` + `aria-selected` buttons are switched with LB / RB.
  */
 
@@ -56,7 +57,10 @@ function activeScope(): HTMLElement {
 }
 
 function isVisible(el: HTMLElement): boolean {
-  if (el.closest("[data-pad-skip]")) return false;
+  return !el.closest("[data-pad-skip]") && isOnScreen(el);
+}
+
+function isOnScreen(el: HTMLElement): boolean {
   if ((el as HTMLButtonElement).disabled) return false;
   const rect = el.getBoundingClientRect();
   if (rect.width < 2 || rect.height < 2) return false;
@@ -149,17 +153,18 @@ function switchTab(scope: HTMLElement, delta: number) {
   const first = scope.querySelector<HTMLElement>("[role='tab']");
   const group = first?.parentElement;
   if (!group) return;
-  const tabs = Array.from(group.querySelectorAll<HTMLElement>(":scope > [role='tab']")).filter(isVisible);
+  const tabs = Array.from(group.querySelectorAll<HTMLElement>(":scope > [role='tab']")).filter(isOnScreen);
   if (tabs.length === 0) return;
   const current = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
   const next = tabs[(Math.max(0, current) + delta + tabs.length) % tabs.length];
   next.click();
-  focusEl(next);
+  // Tabs the pad skips are only switched: the view picks what gets the focus.
+  if (isVisible(next)) focusEl(next);
 }
 
 function clickCardAction(scope: HTMLElement, action: string) {
   const el = currentFocus(scope);
-  const card = el?.closest<HTMLElement>("[data-pad-card]");
+  const card = el?.closest<HTMLElement>("[data-pad-card], [data-pad-actions]");
   card?.querySelector<HTMLElement>(`[data-pad-action='${action}']`)?.click();
 }
 

@@ -1007,6 +1007,12 @@ pub fn get_gamepad_status() -> bool {
     crate::gamepad::is_connected()
 }
 
+/// The pad used last (null without one), for the button hints on screen.
+#[tauri::command]
+pub fn get_gamepad_kind() -> Option<crate::gamepad::PadKind> {
+    crate::gamepad::kind()
+}
+
 #[tauri::command]
 pub fn update_gamepad_settings(
     app: AppHandle,

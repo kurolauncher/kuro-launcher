@@ -2143,6 +2143,7 @@ export default function App() {
             {bigScreen && (
               <BigScreenView
                 hoverSelect={settings.hover_select ?? false}
+                padEnabled={settings.gamepad_enabled ?? true}
                 games={sortedGames}
                 collections={settings.collections ?? []}
                 runningGameIds={runningGameIds}

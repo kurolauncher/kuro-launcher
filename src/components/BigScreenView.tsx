@@ -6,6 +6,7 @@ import { formatLastPlayed, formatPlaytime, resolveImageSrc } from "../lib/tauri"
 import { fallbackArt } from "../lib/fallbackArt";
 import { PLATFORM_LABELS } from "../lib/platforms";
 import { movePadFocus } from "../lib/gamepadNav";
+import { PadHints, usePadKind } from "../lib/padGlyphs";
 import { useI18n } from "../lib/i18n";
 import { BrandLogo } from "./BrandLogo";
 import { GameCover, gameHeroSrc, gameLogoSrc } from "./GameCover";
@@ -28,6 +29,8 @@ interface BigScreenViewProps {
   onExit: () => void;
   /** Mouse hover focuses the card; off, only a click or controller/keyboard focus does. */
   hoverSelect?: boolean;
+  /** Controller navigation is on: show what the pad's buttons do. */
+  padEnabled?: boolean;
 }
 
 /** Fullscreen, controller-first library: one focused game on top, shelves below. */
@@ -42,8 +45,10 @@ export function BigScreenView({
   onToggleFavorite,
   onExit,
   hoverSelect = false,
+  padEnabled = true,
 }: BigScreenViewProps) {
   const { pick, lang } = useI18n();
+  const padKind = usePadKind();
   const [tab, setTab] = useState<"home" | "library">("home");
   const [focusedId, setFocusedId] = useState<string | null>(null);
   // The same game can sit in several shelves: highlight only the card in use.
@@ -138,6 +143,16 @@ export function BigScreenView({
     rootRef.current?.querySelector("[data-bs-scroll]")?.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const playOrReturn = (game: Game) => (runningGameIds.has(game.id) ? onFocusGame(game) : onPlay(game));
+
+  // Clicked by the pad's West and North buttons (lib/gamepadNav.ts).
+  const padActions = (game: Game) => (
+    <>
+      <span data-pad-action="play" className="hidden" onClick={(e) => { e.stopPropagation(); playOrReturn(game); }} />
+      <span data-pad-action="favorite" className="hidden" onClick={(e) => { e.stopPropagation(); onToggleFavorite(game); }} />
+    </>
+  );
+
   const card = (game: Game, shelfId: string, size: "row" | "grid") => {
     const cardKey = `${shelfId}:${game.id}`;
     const active = activeCard ? activeCard === cardKey : focused?.id === game.id && shelfId === shelves[0]?.id;
@@ -167,8 +182,7 @@ export function BigScreenView({
             {pick("En cours", "Running", "En curso", "Läuft", "Uruchomiona")}
           </span>
         )}
-        <span data-pad-action="play" className="hidden" onClick={(e) => { e.stopPropagation(); onPlay(game); }} />
-        <span data-pad-action="favorite" className="hidden" onClick={(e) => { e.stopPropagation(); onToggleFavorite(game); }} />
+        {padActions(game)}
       </button>
     );
   };
@@ -188,6 +202,7 @@ export function BigScreenView({
     </button>
   );
 
+  const hints = padEnabled && padKind !== null;
   const logo = focused ? gameLogoSrc(focused) : null;
   const clock = now.toLocaleTimeString(lang === "en" ? "en-US" : lang, { hour: "2-digit", minute: "2-digit" });
 
@@ -252,7 +267,8 @@ export function BigScreenView({
 
       <div data-bs-scroll className="relative z-10 h-[calc(100vh-72px)] overflow-y-auto no-scrollbar">
         {tab === "home" && focused && (
-          <section className="px-[4vw] pt-[9vh] pb-8 min-h-[46vh] flex flex-col justify-end">
+          <section data-pad-actions className="px-[4vw] pt-[9vh] pb-8 min-h-[46vh] flex flex-col justify-end">
+            {padActions(focused)}
             {logo && logoFailed !== focused.id ? (
               <img
                 key={focused.id}
@@ -280,7 +296,7 @@ export function BigScreenView({
               <button
                 ref={playRef}
                 type="button"
-                onClick={() => (running ? onFocusGame(focused) : onPlay(focused))}
+                onClick={() => playOrReturn(focused)}
                 className="h-14 px-9 rounded-full bg-white text-zinc-950 inline-flex items-center gap-3 text-lg font-bold outline-none transition hover:bg-zinc-200 focus-visible:ring-4 focus-visible:ring-white/40"
               >
                 {running ? <Gamepad2 className="w-6 h-6" /> : <Play className="w-5 h-5 fill-current" />}
@@ -311,7 +327,7 @@ export function BigScreenView({
         )}
 
         {tab === "home" ? (
-          <div className="pb-16 space-y-7">
+          <div className={`space-y-7 ${hints ? "pb-28" : "pb-16"}`}>
             {shelves.map((shelf) => (
               <section key={shelf.id}>
                 <h2 className="px-[4vw] mb-3 text-base font-semibold text-white/85">{shelf.title}</h2>
@@ -322,7 +338,7 @@ export function BigScreenView({
             ))}
           </div>
         ) : (
-          <div className="px-[4vw] pt-8 pb-16">
+          <div className={`px-[4vw] pt-8 ${hints ? "pb-28" : "pb-16"}`}>
             <h2 className="mb-5 text-2xl font-bold">
               {pick("Tous les jeux", "All games", "Todos los juegos", "Alle Spiele", "Wszystkie gry")}
               <span className="ml-3 text-base font-medium text-white/45">{byName.length}</span>
@@ -333,6 +349,29 @@ export function BigScreenView({
           </div>
         )}
       </div>
+
+      {hints && (
+        <footer className="absolute inset-x-0 bottom-0 z-20 px-[4vw] pt-10 pb-5 bg-gradient-to-t from-zinc-950 via-zinc-950/85 to-transparent pointer-events-none">
+          <PadHints
+            kind={padKind}
+            hints={[
+              { buttons: ["south"], label: pick("Choisir", "Select", "Elegir", "Auswählen", "Wybierz") },
+              {
+                buttons: ["west"],
+                label: running
+                  ? pick("Revenir au jeu", "Back to game", "Volver al juego", "Zurück zum Spiel", "Wróć do gry")
+                  : pick("Jouer", "Play", "Jugar", "Spielen", "Graj"),
+              },
+              { buttons: ["north"], label: pick("Favori", "Favorite", "Favorito", "Favorit", "Ulubione") },
+              {
+                buttons: ["east"],
+                label: tab === "library" ? pick("Retour", "Back", "Atrás", "Zurück", "Wstecz") : pick("Quitter", "Exit", "Salir", "Beenden", "Wyjdź"),
+              },
+              { buttons: ["l1", "r1"], label: pick("Changer d'onglet", "Switch tab", "Cambiar pestaña", "Tab wechseln", "Zmień zakładkę") },
+            ]}
+          />
+        </footer>
+      )}
     </motion.div>
   );
 }
