@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, Loader2, RotateCcw } from "lucide-react";
 import type { BoostPreset, BoostSettings, BoostStatus, CacheCleanResult, PlatformInfo } from "../types";
@@ -26,6 +26,7 @@ export function BoostPanel({
   onApplyBoostPreset,
   applyBoostPatch,
   onRefreshBoostStatus,
+  showAdvanced = false,
 }: {
   boostCfg: BoostSettings;
   boostStatus: BoostStatus | null;
@@ -34,13 +35,18 @@ export function BoostPanel({
   onApplyBoostPreset: (preset: BoostPreset) => Promise<void>;
   applyBoostPatch: (patch: Partial<BoostSettings>) => Promise<void>;
   onRefreshBoostStatus?: () => void;
+  /** Opens the advanced settings (the settings search looks for one of them). */
+  showAdvanced?: boolean;
 }) {
   const { pick } = useI18n();
   const [running, setRunning] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [applyingTweaks, setApplyingTweaks] = useState(false);
   const [cleanResult, setCleanResult] = useState<CacheCleanResult | null>(null);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(showAdvanced);
+  useEffect(() => {
+    if (showAdvanced) setAdvancedOpen(true);
+  }, [showAdvanced]);
 
   const active = Boolean(boostStatus?.active);
   const protectedCount = boostStatus?.protected_pids_count ?? 0;

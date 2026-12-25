@@ -19,6 +19,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -57,6 +58,7 @@ import { BoostPanel } from "./BoostPanel";
 import { AchievementsPanel } from "./AchievementsPanel";
 import { StreamableCard } from "./StreamableCard";
 import { DiscordHiddenGames } from "./DiscordHiddenGames";
+import { searchSettings, type SettingEntry } from "../lib/settingsIndex";
 import { isCustomColor } from "../lib/palette";
 import { PcGamesCard } from "./PcGamesCard";
 import { RobloxGamesCard } from "./RobloxGamesCard";
@@ -277,6 +279,30 @@ function HotkeyRecorder({
       </div>
     </div>
   );
+}
+
+/** Scrolls to the setting with this title and lights it up for a moment. */
+function revealSetting(root: HTMLElement, title: string): boolean {
+  const text = (e: HTMLElement) => e.textContent?.trim() ?? "";
+  // Some titles have a count or a badge after them: the shortest match is the title.
+  const el = [...root.querySelectorAll<HTMLElement>("div, span, label, p, h3, h4")]
+    .filter((e) => text(e).startsWith(title) && e.getBoundingClientRect().width > 0)
+    .sort((a, b) => text(a).length - text(b).length)[0];
+  if (!el) return false;
+  // The whole row: the first parent about as wide as the page.
+  let row = el;
+  while (row.parentElement && row.parentElement !== root && row.offsetWidth < root.offsetWidth * 0.75) {
+    row = row.parentElement;
+  }
+  row.scrollIntoView({ block: "center", behavior: "smooth" });
+  row.animate(
+    [
+      { boxShadow: "0 0 0 8px rgb(255 255 255 / 0.14)", backgroundColor: "rgb(255 255 255 / 0.14)", borderRadius: "8px" },
+      { boxShadow: "0 0 0 8px transparent", backgroundColor: "transparent", borderRadius: "8px" },
+    ],
+    { duration: 1800, easing: "ease-in" }
+  );
+  return true;
 }
 
 interface SettingsViewProps {
@@ -556,6 +582,25 @@ export function SettingsView({
     if (t.id === "boost") return !!platform?.hyperboost;
     return true;
   });
+  const [query, setQuery] = useState("");
+  const [jump, setJump] = useState<{ title: string; advanced: boolean } | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const results = searchSettings(query, pick, platform, tabLabel).filter((r) => tabs.some((t) => t.id === r.entry.tab));
+  const openResult = (entry: SettingEntry, title: string) => {
+    setQuery("");
+    setTab(entry.tab);
+    setJump({ title, advanced: entry.advanced ?? false });
+  };
+  // The tab fades in and some cards load their data: look for the title for a while.
+  useEffect(() => {
+    if (!jump) return;
+    const started = Date.now();
+    const t = window.setInterval(() => {
+      const found = bodyRef.current ? revealSetting(bodyRef.current, jump.title) : false;
+      if (found || Date.now() - started > 2500) setJump(null);
+    }, 120);
+    return () => window.clearInterval(t);
+  }, [jump]);
   const customHeroCount = Object.keys(settings.custom_heroes ?? {}).length;
   const steamGamesCount = games.filter((g) => g.source === "steam").length;
   const epicGamesCount = games.filter((g) => g.source === "epic").length;
@@ -585,9 +630,38 @@ export function SettingsView({
       <div className="relative flex flex-col flex-1 min-h-0 w-full max-w-6xl mx-auto px-8">
       {/* Title + sections as chips, like the home screen's shelves */}
       <div className="pt-[4vh] pb-2">
-        <h2 className="text-[2.6rem] font-extrabold leading-none tracking-tight text-white">
-          {pick("Paramètres", "Settings", "Ajustes", "Einstellungen", "Ustawienia")}
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h2 className="text-[2.6rem] font-extrabold leading-none tracking-tight text-white">
+            {pick("Paramètres", "Settings", "Ajustes", "Einstellungen", "Ustawienia")}
+          </h2>
+          <div className="relative w-72">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/45 pointer-events-none" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && results[0]) openResult(results[0].entry, results[0].title);
+                if (e.key === "Escape" && query) {
+                  e.stopPropagation();
+                  setQuery("");
+                }
+              }}
+              placeholder={pick("Rechercher un réglage…", "Search settings…", "Buscar un ajuste…", "Einstellung suchen…", "Szukaj ustawienia…")}
+              className="w-full h-10 pl-10 pr-9 rounded-full bg-zinc-900 text-sm text-white placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-white/30 transition"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label={pick("Effacer", "Clear", "Borrar", "Löschen", "Wyczyść")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-white/45 hover:text-white hover:bg-white/10 transition"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
         <nav
           role="tablist"
           aria-label={pick("Sections des paramètres", "Settings sections", "Secciones de ajustes", "Einstellungsbereiche", "Sekcje ustawień")}
@@ -616,8 +690,32 @@ export function SettingsView({
       </div>
 
       {/* Tab body */}
-      <div className="flex-1 overflow-y-auto no-scrollbar pt-6 pr-1">
-        <div className="w-full">
+      <div ref={bodyRef} className="flex-1 overflow-y-auto no-scrollbar pt-6 pr-1">
+        {query.trim() && (
+          <div className="flex flex-col gap-1.5 pb-6">
+            {results.map(({ entry, title }) => {
+              const Icon = TAB_ICONS[entry.tab];
+              return (
+                <button
+                  key={`${entry.tab}-${title}`}
+                  type="button"
+                  onClick={() => openResult(entry, title)}
+                  className="h-12 px-4 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] focus-visible:bg-white/[0.1] flex items-center gap-3 text-left transition"
+                >
+                  <Icon className="w-4 h-4 text-white/50 shrink-0" strokeWidth={1.85} />
+                  <span className="text-sm font-semibold text-white truncate">{title}</span>
+                  <span className="ml-auto text-xs text-white/45 shrink-0">{tabLabel(entry.tab)}</span>
+                </button>
+              );
+            })}
+            {results.length === 0 && (
+              <p className="text-sm text-white/45">
+                {pick("Aucun réglage trouvé", "No setting found", "Ningún ajuste encontrado", "Keine Einstellung gefunden", "Nie znaleziono ustawienia")}
+              </p>
+            )}
+          </div>
+        )}
+        <div className={query.trim() ? "hidden" : "w-full"}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={tab}
@@ -1885,6 +1983,7 @@ export function SettingsView({
                 onApplyBoostPreset={onApplyBoostPreset}
                 applyBoostPatch={applyBoostPatch}
                 onRefreshBoostStatus={onRefreshBoostStatus}
+                showAdvanced={jump?.advanced ?? false}
               />
               <FpsTestCard />
               <Dlss5Card />
