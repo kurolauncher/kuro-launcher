@@ -9,6 +9,7 @@ import { useI18n } from "../lib/i18n";
 import { gameHeroSrc, gameLogoSrc } from "./GameCover";
 import { CollectionMenu } from "./CollectionMenu";
 import { ProtonBadge } from "./ProtonBadge";
+import { TimeToBeatRow } from "./TimeToBeatRow";
 import { LaunchWarningBadge } from "./LaunchWarningBadge";
 import { DlssPanel } from "./DlssPanel";
 import { gameImageEditor } from "../plugins/builtin/covers";
@@ -335,6 +336,7 @@ export function GameDetailsView({
             {row(pick("Sortie", "Release date", "Lanzamiento", "Erschienen", "Premiera"), details?.release_date)}
             {row(pick("Genres", "Genres", "Géneros", "Genres", "Gatunki"), details?.genres.join(", "))}
             {row("Metacritic", details?.metacritic_score ? String(details.metacritic_score) : null)}
+            <TimeToBeatRow game={game} />
             {row(pick("Version installée", "Installed version", "Versión instalada", "Installierte Version", "Zainstalowana wersja"), install?.build_id ? `Build ${install.build_id}` : null)}
             {row(pick("Dernière mise à jour", "Last updated", "Última actualización", "Zuletzt aktualisiert", "Ostatnia aktualizacja"), install?.last_updated ? dateFmt(install.last_updated) : null)}
             {row(pick("Taille", "Size", "Tamaño", "Größe", "Rozmiar"), (install?.size_on_disk ?? game.size_on_disk) > 0 ? formatSize(install?.size_on_disk ?? game.size_on_disk) : null)}

@@ -136,6 +136,8 @@ Kuro then updates itself. Clips need **FFmpeg** on your `PATH`.
 - Kuro runs on your PC. It has no account and no analytics.
 - It never stores your Steam password. The account switcher uses Steam's own "Remember me".
 - A Streamable password, if you add one, is encrypted with Windows' DPAPI and readable only by your Windows session.
+- The time to finish a game comes from IGDB through Kuro's own server, which gets the game's name or Steam id and
+  nothing about you. Turning off the anonymous usage stats turns this off too.
 - The FPS test downloads Intel PresentMon once from GitHub and checks its SHA-256 before using it.
 
 ---

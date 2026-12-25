@@ -136,6 +136,13 @@ export interface GameInstallInfo {
 }
 
 /** ProtonDB rating (Linux). */
+/** Minutes to finish a game, null where unknown. */
+export interface GameTimes {
+  story: number | null;
+  extras: number | null;
+  complete: number | null;
+}
+
 /** Which letters or shapes are printed on the connected pad's buttons. */
 export type PadKind = "xbox" | "playstation" | "nintendo";
 
@@ -325,6 +332,8 @@ export const api = {
   getSteamSocial: () => invoke<SteamSocialData | null>("get_steam_social"),
   getHdBackdrop: (appid: string) =>
     invoke<string | null>("get_hd_backdrop", { appid }),
+  getTimeToBeat: (source: string, appid: string, name: string) =>
+    invoke<GameTimes | null>("get_time_to_beat", { source, appid, name }),
   getGameDetails: (appid: string) =>
     invoke<GameDetails | null>("get_game_details", { appid }),
   setCustomHero: (gameId: string, heroUrl: string) =>

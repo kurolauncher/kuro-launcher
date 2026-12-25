@@ -39,6 +39,7 @@ mod protect;
 mod storage;
 mod telemetry;
 mod thumbs;
+mod time_to_beat;
 mod tray;
 mod updates;
 mod user_plugins;
@@ -216,6 +217,7 @@ pub fn run() {
             get_steam_social,
             get_hd_backdrop,
             get_game_details,
+            time_to_beat::get_time_to_beat,
             set_custom_hero,
             open_game_folder,
             open_app_data_folder,
