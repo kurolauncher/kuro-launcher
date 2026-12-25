@@ -60,7 +60,7 @@ It is built with Tauri and Rust: a small native app, not an Electron wrapper.
 ### Optional plugins (Settings → Plugins, all off by default)
 | Category | Plugins |
 | --- | --- |
-| Minecraft | Prism Launcher, CurseForge, Modrinth App, OneClient, NoRisk Client, ATLauncher, GDLauncher, Lunar / Dawn / Feather / Badlion |
+| Minecraft | Prism Launcher, CurseForge, Modrinth App, OneClient, NoRisk Client, Horizon, ATLauncher, GDLauncher, Lunar / Dawn / Feather / Badlion |
 | Mods | Thunderstore Mod Manager and r2modman: each mod profile becomes a library entry that starts the game modded |
 | Emulators | RetroArch (from its playlists), Dolphin (GameCube / Wii), PCSX2 (PlayStation 2) |
 

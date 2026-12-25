@@ -43,6 +43,7 @@ export type GameSource =
   | "modrinth"
   | "oneclient"
   | "norisk"
+  | "horizon"
   | "atlauncher"
   | "gdlauncher"
   | "mcclient"

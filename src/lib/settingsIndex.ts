@@ -69,7 +69,7 @@ const SETTINGS: SettingEntry[] = [
   { tab: "local", label: ["Ajouter un exécutable (.exe)", "Add an executable (.exe)", "Añadir un ejecutable (.exe)", "Ausführbare Datei (.exe) hinzufügen"], words: "custom game manual" },
   { tab: "local", label: ["Jeux ajoutés", "Added games", "Juegos añadidos", "Hinzugefügte Spiele", "Dodane gry"], words: "custom remove" },
   { tab: "local", label: ["Lanceur Windows par défaut", "Default Windows runner", "Ejecutor de Windows por defecto", "Standard-Windows-Runner", "Domyślny runner dla .exe"], words: "wine proton umu", needs: "linux" },
-  { tab: "plugins", label: ["Plugins optionnels", "Optional plugins", "Plugins opcionales", "Optionale Plugins", "Opcjonalne pluginy"], words: "minecraft modrinth prism curseforge lunar" },
+  { tab: "plugins", label: ["Plugins optionnels", "Optional plugins", "Plugins opcionales", "Optionale Plugins", "Opcjonalne pluginy"], words: "minecraft modrinth prism curseforge lunar horizon" },
   { tab: "plugins", label: ["Plugins communautaires", "Community plugins", "Plugins de la comunidad", "Community-Plugins", "Pluginy społeczności"], words: "extension" },
   { tab: "appearance", label: ["Design de l'interface", "Interface design", "Diseño de la interfaz", "Oberflächendesign", "Wygląd interfejsu"], words: "classic layout look theme" },
   { tab: "appearance", label: ["Palette des graphiques d'activité", "Activity charts palette", "Paleta de gráficos de actividad", "Farbpalette für Aktivitätsdiagramme"], words: "color colour accent theme" },
