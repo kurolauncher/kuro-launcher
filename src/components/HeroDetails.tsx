@@ -18,6 +18,7 @@ import { useI18n } from "../lib/i18n";
 import { usePlatformInfo } from "../lib/platformInfo";
 import { PLATFORM_LABELS } from "../lib/platforms";
 import { ProtonBadge } from "./ProtonBadge";
+import { LaunchWarningBadge } from "./LaunchWarningBadge";
 import {
   formatLastPlayed,
   formatPlaytime,
@@ -126,6 +127,7 @@ export function HeroDetails({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-white/75 mb-7 drop-shadow">
           <span className="font-semibold text-white">{PLATFORM_LABELS[game.source] ?? game.source}</span>
           <ProtonBadge game={game} />
+          <LaunchWarningBadge game={game} />
           <span className="w-1 h-1 rounded-full bg-white/35" />
           {(game.source !== "local" || game.playtime_minutes > 0) && (
             <>

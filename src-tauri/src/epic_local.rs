@@ -40,7 +40,7 @@ pub struct EpicManifest {
     #[serde(rename = "LaunchCommand")]
     pub launch_command: String,
     #[serde(rename = "bCanRunOffline")]
-    pub b_can_run_offline: bool,
+    pub b_can_run_offline: Option<bool>,
     #[serde(rename = "InstallSize")]
     pub install_size: u64,
     #[serde(rename = "bIsIncompleteInstall")]
@@ -963,7 +963,26 @@ pub fn requires_epic_launcher_auth(app_name: &str, namespace: &str, display_name
         || disp.contains("fall guys")
 }
 
-pub fn find_epic_direct_launch(game_id: &str) -> Option<(PathBuf, PathBuf, Vec<String>)> {
+/// Whether the game has to be started by Epic's launcher, which signs it in.
+/// `has_args`: the player set launch arguments, which Epic's launcher drops, so
+/// only the games known to refuse a direct start lose them.
+fn starts_through_epic(m: &EpicManifest, has_args: bool) -> bool {
+    if m.display_name.to_ascii_lowercase().contains("marvel rivals") {
+        return true;
+    }
+    // Riot games: the Riot Client signs them in, Epic isn't needed.
+    if m.launch_command.contains("--launch-product=") {
+        return false;
+    }
+    match m.b_can_run_offline {
+        Some(true) => false,
+        Some(false) if !has_args => true,
+        _ => requires_epic_launcher_auth(&m.app_name, &m.catalog_namespace, &m.display_name),
+    }
+}
+
+/// The game's program, to start it without Epic's launcher. None when it needs it.
+pub fn find_epic_direct_launch(game_id: &str, has_args: bool) -> Option<(PathBuf, PathBuf, Vec<String>)> {
     let data_path = detect_epic_data_path()?;
     let manifests_dir = data_path.join("Manifests");
     let entries = fs::read_dir(&manifests_dir).ok()?;
@@ -985,9 +1004,7 @@ pub fn find_epic_direct_launch(game_id: &str) -> Option<(PathBuf, PathBuf, Vec<S
         if format!("epic_{}", m.app_name.trim()) != game_id {
             continue;
         }
-        if requires_epic_launcher_auth(&m.app_name, &m.catalog_namespace, &m.display_name)
-            && !m.b_can_run_offline
-        {
+        if starts_through_epic(&m, has_args) {
             return None;
         }
         let install_loc = m.install_location.trim().replace('/', "\\");
@@ -1622,5 +1639,21 @@ mod tests {
             "cbd5b3d3",
             "VALORANT"
         ));
+    }
+
+    #[test]
+    fn online_games_start_through_epic() {
+        let manifest = |name: &str, offline: &str| {
+            serde_json::from_str::<EpicManifest>(&format!(r#"{{"DisplayName":"{name}","AppName":"x"{offline}}}"#)).unwrap()
+        };
+        let online = manifest("Some Shooter", r#","bCanRunOffline":false"#);
+        assert!(starts_through_epic(&online, false));
+        assert!(!starts_through_epic(&online, true));
+        assert!(!starts_through_epic(&manifest("Celeste", r#","bCanRunOffline":true"#), false));
+        assert!(!starts_through_epic(&manifest("Old Manifest", ""), false));
+        let riot = r#","bCanRunOffline":false,"LaunchCommand":"--launch-product=valorant""#;
+        assert!(!starts_through_epic(&manifest("VALORANT", riot), false));
+        assert!(starts_through_epic(&manifest("Fortnite", ""), true));
+        assert!(starts_through_epic(&manifest("Marvel Rivals", r#","bCanRunOffline":true"#), true));
     }
 }

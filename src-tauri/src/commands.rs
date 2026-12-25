@@ -607,7 +607,7 @@ fn launch_game_inner(
             return Ok(());
         }
 
-        if let Some((exe, dir, mut args)) = find_epic_direct_launch(&id) {
+        if let Some((exe, dir, mut args)) = find_epic_direct_launch(&id, custom_args.is_some()) {
             trigger_launch_boost_if_enabled(
                 &settings,
                 &id,

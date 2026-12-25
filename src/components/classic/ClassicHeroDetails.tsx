@@ -16,6 +16,7 @@ import type { Game } from "../../types";
 import { useI18n } from "../../lib/i18n";
 import { usePlatformInfo } from "../../lib/platformInfo";
 import { PLATFORM_LABELS } from "../../lib/platforms";
+import { LaunchWarningBadge } from "../LaunchWarningBadge";
 import {
   formatLastPlayed,
   formatPlaytime,
@@ -137,6 +138,7 @@ export function ClassicHeroDetails({
             <HardDrive className="w-3.5 h-3.5 text-white/70" strokeWidth={1.75} />
             {formatSize(game.size_on_disk)}
           </span>
+          <LaunchWarningBadge game={game} />
         </div>
 
         {/* Uninstalled Steam notice */}

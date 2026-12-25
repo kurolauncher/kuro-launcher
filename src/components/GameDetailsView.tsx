@@ -9,6 +9,7 @@ import { useI18n } from "../lib/i18n";
 import { gameHeroSrc, gameLogoSrc } from "./GameCover";
 import { CollectionMenu } from "./CollectionMenu";
 import { ProtonBadge } from "./ProtonBadge";
+import { LaunchWarningBadge } from "./LaunchWarningBadge";
 import { DlssPanel } from "./DlssPanel";
 import { gameImageEditor } from "../plugins/builtin/covers";
 
@@ -148,6 +149,7 @@ export function GameDetailsView({
             {game.last_played > 0 && <span>{formatLastPlayed(game.last_played)}</span>}
             {game.size_on_disk > 0 && <span>{formatSize(game.size_on_disk)}</span>}
             <ProtonBadge game={game} />
+            <LaunchWarningBadge game={game} />
           </div>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <button
