@@ -674,13 +674,16 @@ fn launch_game_inner(
         // Paths come from our own scan, never from the webview: it must not be able to
         // start an arbitrary program.
         let resolved_exe = found.and_then(|g| g.exe_path);
-        trigger_launch_boost_if_enabled(&settings, &id, gname, resolved_exe.clone());
+        trigger_launch_boost_if_enabled(&settings, &id, gname.clone(), resolved_exe.clone());
         launch_external_launcher_game(
             &id,
             &source,
             resolved_exe.as_deref(),
             custom_args.as_deref(),
         )?;
+        if source == "riot" {
+            crate::riot_launch::follow(app.clone(), id.clone(), gname, resolved_exe);
+        }
         settings.game_last_played.insert(id, now_unix());
         let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
         *entry = entry.saturating_add(1);

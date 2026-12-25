@@ -31,6 +31,7 @@ mod proc_scan;
 mod steam_api;
 mod steam_local;
 mod steam_stats;
+mod riot_launch;
 mod roblox_games;
 mod screen_probe;
 mod steam_accounts;

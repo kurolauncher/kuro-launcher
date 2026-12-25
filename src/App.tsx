@@ -284,7 +284,7 @@ export default function App() {
   const showToast = useCallback((message: string) => {
     const kind = toastKind(message);
     // Errors stay a bit longer: they usually need reading.
-    const durationMs = kind === "error" ? 5500 : Math.min(6000, 2800 + message.length * 25);
+    const durationMs = kind === "error" ? Math.max(5500, message.length * 60) : Math.min(6000, 2800 + message.length * 25);
     const id = Date.now() + Math.random();
     setToast({ id, text: message, kind, durationMs });
     setTimeout(() => {
@@ -497,6 +497,9 @@ export default function App() {
       void api.getUninstalledSteamGames().then(setUninstalledSteamGames).catch(() => {});
     });
 
+    // A game that Kuro asked a launcher to start never showed up.
+    const unlistenLaunchProblem = listen<string>("launch-problem", (event) => showToast(event.payload));
+
     // Clipping toggled from the tray menu.
     const unlistenCaptureSettings = listen<AppSettings>("capture-settings-changed", (event) => {
       setSettings(event.payload);
@@ -540,6 +543,7 @@ export default function App() {
       void unlistenReplay.then((fn) => fn());
       void unlistenCaptureSettings.then((fn) => fn());
       void unlistenThumbs.then((fn) => fn());
+      void unlistenLaunchProblem.then((fn) => fn());
     };
   }, [showToast, loadLibrary]);
 
