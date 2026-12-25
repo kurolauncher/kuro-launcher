@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Bookmark, Camera, Link2, Sparkles } from "lucide-react";
+import { Bookmark, Camera, Link2, Mic, Sparkles } from "lucide-react";
 import type { OverlayToastPayload } from "../types";
 import { api } from "../lib/tauri";
 import { ClipIcon } from "./BrandLogo";
@@ -43,6 +43,7 @@ export function ScreenOverlay() {
     if (toast.kind === "autoclip") return <Sparkles className={cls} strokeWidth={2} />;
     if (toast.kind === "screenshot") return <Camera className={cls} strokeWidth={2} />;
     if (toast.kind === "bookmark") return <Bookmark className={cls} strokeWidth={2} />;
+    if (toast.kind === "voice") return <Mic className={cls} strokeWidth={2} />;
     if (toast.kind === "share") return <Link2 className={cls} strokeWidth={2} />;
     return <ClipIcon className={cls} />;
   };
