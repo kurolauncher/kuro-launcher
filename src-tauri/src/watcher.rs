@@ -460,6 +460,8 @@ fn request_auto_clip(
     }
     let now = Instant::now();
     let clip_end = event_at + post_roll.max(Duration::from_secs(3));
+    // Saved once the end of the clip is recorded, not before it.
+    let post_roll = post_roll.max(clip_end.duration_since(SystemTime::now()).unwrap_or_default() + Duration::from_millis(500));
     let mut slot = PENDING_AUTO_CLIP.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(p) = slot.as_mut() {
         if p.game == game {
@@ -916,10 +918,26 @@ fn name_matches_local_player(candidate: &str, active_player: Option<&str>) -> bo
 
 /// Newest highlight involving the local player since the last poll, with its
 /// priority (a Pentakill beats the Double Kill that preceded it).
+/// What the League client reported since the last look.
+struct LolEvents {
+    /// The best moment (label, priority) and how long ago it happened.
+    best: Option<(String, u32, Duration)>,
+    /// How long ago each kill of the player happened.
+    kills: Vec<Duration>,
+}
+
+/// How long ago an event happened: League times both by the match clock.
+fn lol_event_age(game_time: Option<f64>, event_time: Option<f64>) -> Duration {
+    match (game_time, event_time) {
+        (Some(now), Some(then)) if (0.0..60.0).contains(&(now - then)) => Duration::from_secs_f64(now - then),
+        _ => Duration::ZERO,
+    }
+}
+
 fn poll_lol_live_events(
     seen_events: &mut HashSet<u64>,
     active_player_cache: &mut Option<String>,
-) -> Option<(String, u32)> {
+) -> Option<LolEvents> {
     let client = reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
         .timeout(Duration::from_millis(900))
@@ -957,12 +975,19 @@ fn poll_lol_live_events(
 
     let events = json.get("Events")?.as_array()?;
     let initial_seed = seen_events.is_empty();
-    let mut trigger: Option<(String, u32)> = None;
-    let mut keep = |label: String, priority: u32| {
-        if trigger.as_ref().is_none_or(|(_, p)| priority >= *p) {
-            trigger = Some((label, priority));
-        }
+    // The match clock, only asked for when something new happened.
+    let anything_new = !initial_seed
+        && events.iter().filter_map(|e| e.get("EventID").and_then(|v| v.as_u64())).any(|id| !seen_events.contains(&id));
+    let game_time: Option<f64> = if anything_new {
+        tauri::async_runtime::block_on(async {
+            let resp = client.get("https://127.0.0.1:2999/liveclientdata/gamestats").send().await.ok()?;
+            resp.json::<serde_json::Value>().await.ok()?.get("gameTime")?.as_f64()
+        })
+    } else {
+        None
     };
+    let mut kills: Vec<Duration> = Vec::new();
+    let mut trigger: Option<(String, u32, Duration)> = None;
     let local_name = active_player_cache.as_deref();
 
     for ev in events {
@@ -973,6 +998,12 @@ fn poll_lol_live_events(
             continue;
         }
 
+        let age = lol_event_age(game_time, ev.get("EventTime").and_then(|v| v.as_f64()));
+        let mut keep = |label: String, priority: u32| {
+            if trigger.as_ref().is_none_or(|(_, p, _)| priority >= *p) {
+                trigger = Some((label, priority, age));
+            }
+        };
         let name = ev.get("EventName").and_then(|v| v.as_str()).unwrap_or("");
         let killer = ev.get("KillerName").and_then(|v| v.as_str()).unwrap_or("");
         let recipient = ev.get("Recipient").and_then(|v| v.as_str()).unwrap_or("");
@@ -989,6 +1020,11 @@ fn poll_lol_live_events(
             .unwrap_or(false);
 
         match name {
+            "ChampionKill" => {
+                if name_matches_local_player(killer, local_name) {
+                    kills.push(age);
+                }
+            }
             "Multikill" => {
                 if name_matches_local_player(killer, local_name) {
                     let streak = ev.get("KillStreak").and_then(|v| v.as_u64()).unwrap_or(2);
@@ -1025,7 +1061,7 @@ fn poll_lol_live_events(
             _ => {}
         }
     }
-    trigger
+    Some(LolEvents { best: trigger, kills })
 }
 
 /// Kills detected in the current match (VALORANT kill feed), for the recap.
@@ -1135,6 +1171,8 @@ fn reconcile_valorant_match(app: &AppHandle) {
             // The live clip already holds every kill of the round: just name it right.
             if *f <= first && last + Duration::from_secs(1) <= *u {
                 crate::capture::set_clip_label(app, path, &label);
+                let exact: Vec<SystemTime> = kills.iter().filter(|k| **k >= first && **k <= last).copied().collect();
+                crate::capture::set_event_markers(app, path, "Kill", &exact);
                 renamed += 1;
                 continue;
             }
@@ -2346,20 +2384,24 @@ pub fn start_background_watcher(app: AppHandle) {
             if settings.capture.auto_clip_lol_api
                 && active_game_name.as_deref() == Some("League of Legends")
             {
-                if let Some((label, priority)) =
-                    poll_lol_live_events(&mut lol_seen_events, &mut lol_active_player)
-                {
-                    request_auto_clip(
-                        &app,
-                        &cooldown_guard,
-                        cooldown_secs,
-                        "League of Legends".to_string(),
-                        label,
-                        priority,
-                        1,
-                        Duration::from_millis(3500),
-                        SystemTime::now(),
-                    );
+                if let Some(found) = poll_lol_live_events(&mut lol_seen_events, &mut lol_active_player) {
+                    let now = SystemTime::now();
+                    for age in found.kills {
+                        crate::capture::add_event_marker(&app, "Kill", now - age);
+                    }
+                    if let Some((label, priority, age)) = found.best {
+                        request_auto_clip(
+                            &app,
+                            &cooldown_guard,
+                            cooldown_secs,
+                            "League of Legends".to_string(),
+                            label,
+                            priority,
+                            1,
+                            Duration::from_millis(3500),
+                            now - age,
+                        );
+                    }
                 }
             }
 
@@ -2514,6 +2556,14 @@ mod tests {
         // An ACE is saved right away.
         r.update(&gsi(7, "live", 4, 1, "weapon_m4a1", 10, true), t(130), 3);
         assert_eq!(r.update(&gsi(7, "live", 5, 1, "weapon_m4a1", 8, true), t(131), 3).unwrap().0, "ACE");
+    }
+
+    #[test]
+    fn lol_events_are_dated_by_the_match_clock() {
+        assert_eq!(lol_event_age(Some(612.5), Some(610.0)), Duration::from_millis(2500));
+        // Clocks that don't fit together: the moment it was read.
+        assert_eq!(lol_event_age(Some(5.0), Some(610.0)), Duration::ZERO);
+        assert_eq!(lol_event_age(None, Some(610.0)), Duration::ZERO);
     }
 
     #[test]

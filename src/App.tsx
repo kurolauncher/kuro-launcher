@@ -448,6 +448,11 @@ export default function App() {
       });
     });
 
+    // Bookmarks found or corrected after the clip was saved.
+    const unlistenMarkers = listen<Pick<CaptureItem, "id" | "markers">>("capture-markers", ({ payload }) => {
+      setCaptures((prev) => prev.map((c) => (c.id === payload.id ? { ...c, markers: payload.markers } : c)));
+    });
+
     // A kill-streak clip replaced by the longer one of the same fight.
     const unlistenDeleted = listen<string>("capture-deleted", (event) => {
       setCaptures((prev) => prev.filter((c) => c.path !== event.payload));
@@ -536,6 +541,7 @@ export default function App() {
       void unlistenVoice.then((fn) => fn());
       void unlistenCreated.then((fn) => fn());
       void unlistenDeleted.then((fn) => fn());
+      void unlistenMarkers.then((fn) => fn());
       void unlistenNotice.then((fn) => fn());
       void unlistenPlaytime.then((fn) => fn());
       document.removeEventListener("visibilitychange", onVisibleAgain);

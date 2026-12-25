@@ -145,11 +145,11 @@ pub fn set_clip_label(app: &AppHandle, path: &str, label: &str) {
     let (Ok(dir), Some(name)) = (captures_dir(app), Path::new(path).file_name().map(|n| n.to_string_lossy().to_string())) else {
         return;
     };
-    let mut map = load_meta_map(&dir);
-    if let Some(mut entry) = map.remove(&name) {
-        entry.trigger_label = Some(label.to_string());
-        save_meta_entry(&dir, &name, entry);
-    }
+    update_meta(&dir, |map| {
+        if let Some(entry) = map.get_mut(&name) {
+            entry.trigger_label = Some(label.to_string());
+        }
+    });
 }
 
 /// A yellow marker at the exact moment of a game event (each kill of a
@@ -161,10 +161,16 @@ pub fn add_event_marker(app: &AppHandle, label: &str, at: SystemTime) {
     guard
         .bookmarks
         .retain(|b| b.recorded_at.elapsed().map(|d| d <= keep_window).unwrap_or(true));
+    drop(guard);
+    mark_saved_clips(app, label, at);
 }
 
 pub fn add_timeline_bookmark(app: &AppHandle, label: Option<String>, kind: &str) {
-    let now = SystemTime::now();
+    add_timeline_bookmark_at(app, label, kind, SystemTime::now());
+}
+
+/// `at`: the moment meant, when it is not now (a voice command takes a second to be understood).
+pub fn add_timeline_bookmark_at(app: &AppHandle, label: Option<String>, kind: &str, at: SystemTime) {
     let keep_window = Duration::from_secs(buffer_secs(load_settings(app).capture.replay_duration) as u64 + 20);
     let final_label = label
         .map(|s| s.trim().to_string())
@@ -173,7 +179,7 @@ pub fn add_timeline_bookmark(app: &AppHandle, label: Option<String>, kind: &str)
 
     let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
     guard.bookmarks.push(PendingBookmark {
-        recorded_at: now,
+        recorded_at: at,
         label: final_label.clone(),
         kind: kind.to_string(),
     });
@@ -233,17 +239,26 @@ fn save_meta_map(dir: &Path, map: &HashMap<String, CaptureMetaEntry>) {
     }
 }
 
-fn save_meta_entry(dir: &Path, filename: &str, entry: CaptureMetaEntry) {
+/// Reads, changes and writes the clip details in one go: clips and bookmarks
+/// are saved from several threads.
+fn update_meta(dir: &Path, change: impl FnOnce(&mut HashMap<String, CaptureMetaEntry>)) {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut map = load_meta_map(dir);
-    map.insert(filename.to_string(), entry);
+    change(&mut map);
     save_meta_map(dir, &map);
 }
 
+fn save_meta_entry(dir: &Path, filename: &str, entry: CaptureMetaEntry) {
+    update_meta(dir, |map| {
+        map.insert(filename.to_string(), entry);
+    });
+}
+
 fn remove_meta_entry(dir: &Path, filename: &str) {
-    let mut map = load_meta_map(dir);
-    if map.remove(filename).is_some() {
-        save_meta_map(dir, &map);
-    }
+    update_meta(dir, |map| {
+        map.remove(filename);
+    });
 }
 
 /// Probing spawns a process, and replay status is polled during games: a hit
@@ -1279,6 +1294,179 @@ pub fn enforce_storage_limit(app: &AppHandle) {
     }
 }
 
+/// A recorded piece of the replay and the time it covers.
+#[derive(Debug, Clone, PartialEq)]
+struct Segment {
+    start: SystemTime,
+    end: SystemTime,
+    path: PathBuf,
+    /// Still being written: read up to `end`, just before its unfinished tail.
+    open: bool,
+}
+
+impl Segment {
+    fn secs(&self) -> f64 {
+        self.end.duration_since(self.start).unwrap_or_default().as_secs_f64()
+    }
+}
+
+/// When each replay piece was recorded, from the time each file was last
+/// written. A piece starts when the one before it was closed: pieces are cut
+/// at the first key frame after SEGMENT_SECS, so they can be longer, and
+/// counting them all as SEGMENT_SECS would put every bookmark off.
+fn segment_timeline(mut files: Vec<(SystemTime, PathBuf)>, now: SystemTime) -> Vec<Segment> {
+    let nominal = Duration::from_secs(SEGMENT_SECS as u64);
+    let tail = Duration::from_millis(300);
+    files.sort_by_key(|(t, _)| *t);
+    let count = files.len();
+    let mut out: Vec<Segment> = Vec::with_capacity(count);
+    for (i, (written, path)) in files.into_iter().enumerate() {
+        let before = out.last().map(|s| s.end);
+        // The newest file is still open when it was written just now, or (on
+        // Windows, where that time only moves when a file is opened or closed)
+        // when it is too short to have been closed.
+        let too_short = before.is_some_and(|b| written.duration_since(b).unwrap_or_default() + tail < nominal);
+        let open = i + 1 == count
+            && before.is_some()
+            && (too_short || now.duration_since(written).unwrap_or_default() < Duration::from_millis(700));
+        let end = if open { now.checked_sub(tail).unwrap_or(now) } else { written };
+        let start = match before {
+            Some(b) if end.duration_since(b).unwrap_or_default() <= nominal * 3 => b,
+            _ => end.checked_sub(nominal).unwrap_or(UNIX_EPOCH),
+        };
+        if open && end.duration_since(start).unwrap_or_default() < Duration::from_millis(500) {
+            continue;
+        }
+        out.push(Segment { start, end, path, open });
+    }
+    out
+}
+
+/// The replay pieces on disk, oldest first.
+fn replay_segments(dir: &Path, now: SystemTime) -> std::io::Result<Vec<Segment>> {
+    let files = fs::read_dir(dir)?
+        .flatten()
+        .filter_map(|entry| {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) != Some("ts") {
+                return None;
+            }
+            // Not entry.metadata(): Windows keeps the size of an open file out of the folder's listing.
+            let meta = fs::metadata(&p).ok()?;
+            (meta.len() >= 2048).then(|| (meta.modified().unwrap_or(UNIX_EPOCH), p))
+        })
+        .collect();
+    Ok(segment_timeline(files, now))
+}
+
+/// Where a moment is in a clip made of these pieces, in seconds. None when the
+/// clip doesn't show it (before, after, or in a part left out).
+fn position_in_clip(segments: &[Segment], at: SystemTime) -> Option<f64> {
+    let mut base = 0.0;
+    for (i, s) in segments.iter().enumerate() {
+        // A moment right after the last frame still belongs to the clip.
+        let slack = Duration::from_secs(u64::from(i + 1 == segments.len()));
+        if at <= s.end + slack {
+            return at.duration_since(s.start).ok().map(|d| base + d.as_secs_f64().min(s.secs()));
+        }
+        base += s.secs();
+    }
+    None
+}
+
+/// The list ffmpeg joins into a clip.
+fn concat_list(segments: &[Segment]) -> String {
+    let mut body = String::new();
+    for s in segments {
+        let escaped = s.path.to_string_lossy().replace('\\', "/").replace('\'', "'\\''");
+        body.push_str(&format!("file '{escaped}'\n"));
+        if s.open {
+            // outpoint is in the segment's own clock, which starts at its start_time
+            // (~1.4s for MPEG-TS), not at 0.
+            body.push_str(&format!("outpoint {:.3}\n", probe_start_secs(&s.path) + s.secs()));
+        }
+    }
+    body
+}
+
+/// A clip saved lately and the pieces it was made of: an event read after the
+/// clip was saved (slow text recognition) still gets its bookmark.
+struct RecentClip {
+    dir: PathBuf,
+    filename: String,
+    segments: Vec<Segment>,
+    /// Its only event bookmark is the stand-in placed near the end.
+    stand_in: bool,
+}
+
+static RECENT_CLIPS: Mutex<Vec<RecentClip>> = Mutex::new(Vec::new());
+/// A VALORANT match is checked against Riot's record once it is over.
+const RECENT_CLIPS_KEPT: usize = 60;
+
+/// The marker at `at` belongs between `markers` unless the same event is there already.
+fn insert_marker(markers: &mut Vec<ClipMarker>, time_sec: f64, label: &str, kind: &str) -> bool {
+    if markers.iter().any(|m| m.kind == kind && m.label == label && (m.time_sec - time_sec).abs() < 0.7) {
+        return false;
+    }
+    markers.push(ClipMarker { time_sec, label: label.to_string(), kind: kind.to_string() });
+    markers.sort_by(|a, b| a.time_sec.total_cmp(&b.time_sec));
+    true
+}
+
+#[derive(Clone, Serialize)]
+struct MarkersPayload {
+    id: String,
+    markers: Vec<ClipMarker>,
+}
+
+/// Adds an event to the clips already saved that show it.
+fn mark_saved_clips(app: &AppHandle, label: &str, at: SystemTime) {
+    let mut recent = RECENT_CLIPS.lock().unwrap_or_else(|e| e.into_inner());
+    for clip in recent.iter_mut() {
+        let Some(time_sec) = position_in_clip(&clip.segments, at) else { continue };
+        let mut changed = None;
+        update_meta(&clip.dir, |map| {
+            if let Some(entry) = map.get_mut(&clip.filename) {
+                if clip.stand_in {
+                    entry.markers.retain(|m| m.kind != "autoclip");
+                }
+                if insert_marker(&mut entry.markers, time_sec, label, "autoclip") || clip.stand_in {
+                    changed = Some(entry.markers.clone());
+                }
+            }
+        });
+        if let Some(markers) = changed {
+            clip.stand_in = false;
+            let _ = app.emit("capture-markers", MarkersPayload { id: clip.filename.clone(), markers });
+        }
+    }
+}
+
+/// Replaces the event bookmarks of a saved clip with the exact moments.
+pub fn set_event_markers(app: &AppHandle, path: &str, label: &str, at: &[SystemTime]) {
+    let mut recent = RECENT_CLIPS.lock().unwrap_or_else(|e| e.into_inner());
+    let name = Path::new(path).file_name().map(|n| n.to_string_lossy().to_string());
+    let Some(clip) = recent.iter_mut().find(|c| Some(&c.filename) == name.as_ref()) else { return };
+    let times: Vec<f64> = at.iter().filter_map(|t| position_in_clip(&clip.segments, *t)).collect();
+    if times.is_empty() {
+        return;
+    }
+    let mut changed = None;
+    update_meta(&clip.dir, |map| {
+        if let Some(entry) = map.get_mut(&clip.filename) {
+            entry.markers.retain(|m| m.kind != "autoclip");
+            for t in &times {
+                insert_marker(&mut entry.markers, *t, label, "autoclip");
+            }
+            changed = Some(entry.markers.clone());
+        }
+    });
+    if let Some(markers) = changed {
+        clip.stand_in = false;
+        let _ = app.emit("capture-markers", MarkersPayload { id: clip.filename.clone(), markers });
+    }
+}
+
 /// `until`: the clip ends there (an auto-clip ends shortly after its event,
 /// not when it is saved); None ends it now.
 pub fn save_replay_clip_with_meta(
@@ -1304,132 +1492,46 @@ pub fn save_replay_clip_with_meta(
     let buf_dir = buffer_dir(app)?;
     let out_dir = captures_dir(app)?;
 
-    let mut segments: Vec<(SystemTime, PathBuf)> = fs::read_dir(&buf_dir)
-        .map_err(|e| crate::tr!("Lecture buffer impossible: {e}", "Can't read the buffer: {e}"))?
-        .flatten()
-        .filter_map(|entry| {
-            let p = entry.path();
-            if p.extension().and_then(|e| e.to_str()) != Some("ts") {
-                return None;
-            }
-            let meta = entry.metadata().ok()?;
-            if meta.len() < 2048 {
-                return None;
-            }
-            let modified = meta.modified().unwrap_or(UNIX_EPOCH);
-            Some((modified, p))
-        })
-        .collect();
-
-    segments.sort_by_key(|(t, _)| *t);
+    // The piece ffmpeg is still writing holds the last seconds before the
+    // hotkey, the moment the user wants: MPEG-TS is readable mid-write.
+    let mut segments = replay_segments(&buf_dir, SystemTime::now())
+        .map_err(|e| crate::tr!("Lecture buffer impossible: {e}", "Can't read the buffer: {e}"))?;
     if let Some(end) = until {
-        // A segment's mtime is the end of its footage: keep the one holding `end`.
-        let limit = end + Duration::from_secs(SEGMENT_SECS as u64);
-        if segments.iter().any(|(t, _)| *t <= limit) {
-            segments.retain(|(t, _)| *t <= limit);
+        // Up to the piece holding `end`.
+        if segments.iter().any(|s| s.start <= end) {
+            segments.retain(|s| s.start <= end);
         }
     }
 
     // A clip of an action that started earlier (a kill streak): from its start,
-    // even past the usual clip length. A segment's mtime is the end of its footage.
+    // even past the usual clip length.
     if let Some(start) = from {
-        keep_segments = keep_segments.max(segments.iter().filter(|(t, _)| *t > start).count());
+        keep_segments = keep_segments.max(segments.iter().filter(|s| !s.open && s.end > start).count());
     }
 
     if segments.is_empty() {
         return Err(crate::tr!("Buffer en cours d'initialisation, patientez 2 secondes", "The buffer is starting, wait 2 seconds"));
     }
 
-    // The segment ffmpeg is still writing holds the last seconds before the
-    // hotkey, the moment the user wants: MPEG-TS is readable mid-write, so it is
-    // kept, cut just before its unfinished tail (`outpoint`) to avoid a torn frame.
-    let newest_in_progress = until.is_none()
-        && segments
-        .last()
-        .and_then(|(t, _)| t.elapsed().ok())
-        .map(|d| d < Duration::from_millis(700))
-        .unwrap_or(false);
-    // Recorded length of the partial segment: it started when the one before it
-    // was last written.
-    let partial_secs = if newest_in_progress && segments.len() >= 2 {
-        segments[segments.len() - 2]
-            .0
-            .elapsed()
-            .map(|d| d.as_secs_f64())
-            .unwrap_or(0.0)
-            .min(SEGMENT_SECS as f64)
-            - 0.3
-    } else {
-        0.0
-    };
-    if newest_in_progress && partial_secs < 0.5 && segments.len() >= 2 {
-        segments.pop();
-    }
-    let partial = (newest_in_progress && partial_secs >= 0.5).then_some(partial_secs);
-
-    let take = keep_segments + usize::from(partial.is_some());
+    let take = keep_segments + usize::from(segments.last().is_some_and(|s| s.open));
     // "Clip the game only": what was recorded while the player was in another
     // window is left out, and the clip reaches further back to keep its length.
     let game_only = if cap_cfg.clip_game_only {
-        crate::focus_log::game_only_segments(&segments, take, Duration::from_secs(SEGMENT_SECS as u64))
+        let ends: Vec<(SystemTime, PathBuf)> = segments.iter().map(|s| (s.end, s.path.clone())).collect();
+        crate::focus_log::game_only_segments(&ends, take, Duration::from_secs(SEGMENT_SECS as u64))
     } else {
         None
     };
-    // The segment still being written was left out: no partial tail then.
-    let partial = match &game_only {
-        Some(kept) if kept.last().map(|k| &k.1) != segments.last().map(|s| &s.1) => None,
-        _ => partial,
+    let chosen: Vec<Segment> = match game_only {
+        Some(kept) => segments.into_iter().filter(|s| kept.iter().any(|(_, p)| *p == s.path)).collect(),
+        None => segments.split_off(segments.len().saturating_sub(take)),
     };
-    let start_idx = segments.len().saturating_sub(take);
-    let chosen: &[(SystemTime, PathBuf)] = match &game_only {
-        Some(kept) => kept,
-        None => &segments[start_idx..],
-    };
-
-    let full_count = chosen.len() - usize::from(partial.is_some());
-    let clip_span_secs = full_count as f64 * SEGMENT_SECS as f64 + partial.unwrap_or(0.0);
-    let now_sys = match until {
-        Some(end) => segments.last().map(|(t, _)| *t).unwrap_or(end),
-        None => SystemTime::now(),
-    };
-    let clip_start_sys = now_sys
-        .checked_sub(Duration::from_secs_f64(clip_span_secs))
-        .unwrap_or(UNIX_EPOCH);
-    // With parts left out, a moment's place in the clip: (recorded from, to,
-    // where that piece starts in the clip) for each kept segment.
-    let pieces: Option<Vec<(SystemTime, SystemTime, f64)>> = game_only.as_ref().map(|_| {
-        let mut base = 0.0;
-        chosen
-            .iter()
-            .enumerate()
-            .map(|(i, (end, _))| {
-                let is_partial = partial.is_some() && i + 1 == chosen.len();
-                let (len, end) = if is_partial { (partial.unwrap_or(0.0), now_sys) } else { (SEGMENT_SECS as f64, *end) };
-                let start = end.checked_sub(Duration::from_secs_f64(len)).unwrap_or(UNIX_EPOCH);
-                let piece = (start, end, base);
-                base += len;
-                piece
-            })
-            .collect()
-    });
+    let clip_span_secs: f64 = chosen.iter().map(Segment::secs).sum();
 
     let ts = now_unix();
     let seq = FILE_SEQ.fetch_add(1, Ordering::Relaxed);
     let concat_path = buf_dir.join(format!("concat_{ts}_{seq}.txt"));
-    let mut concat_body = String::new();
-    for (_, seg_path) in chosen {
-        let escaped = seg_path
-            .to_string_lossy()
-            .replace('\\', "/")
-            .replace('\'', "'\\''");
-        concat_body.push_str(&format!("file '{escaped}'\n"));
-    }
-    if let (Some(secs), Some((_, last))) = (partial, chosen.last()) {
-        // outpoint is in the segment's own clock, which starts at its start_time
-        // (~1.4s for MPEG-TS), not at 0.
-        concat_body.push_str(&format!("outpoint {:.3}\n", probe_start_secs(last) + secs));
-    }
-    fs::write(&concat_path, concat_body)
+    fs::write(&concat_path, concat_list(&chosen))
         .map_err(|e| crate::tr!("Erreur création liste concat: {e}", "Couldn't create the concat list: {e}"))?;
 
     let prefix = if auto_captured { "autoclip" } else { "clip" };
@@ -1466,35 +1568,17 @@ pub fn save_replay_clip_with_meta(
             let resolved_game = game_name.or_else(|| detect_active_game_name(app));
             crate::telemetry::clip(app, auto_captured, resolved_game.as_deref());
 
-            // Collect timeline bookmarks within this clip window
-            let mut markers: Vec<ClipMarker> = {
-                let guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
-                guard
-                    .bookmarks
-                    .iter()
-                    .filter_map(|bm| {
-                        let offset = match &pieces {
-                            Some(pieces) => {
-                                let (start, _, base) = pieces.iter().find(|(a, b, _)| bm.recorded_at >= *a && bm.recorded_at <= *b)?;
-                                base + bm.recorded_at.duration_since(*start).ok()?.as_secs_f64()
-                            }
-                            None => bm.recorded_at.duration_since(clip_start_sys).ok()?.as_secs_f64(),
-                        };
-                        if offset >= 0.0 && offset <= clip_span_secs + 1.0 {
-                            Some(ClipMarker {
-                                time_sec: offset.min(clip_span_secs.max(1.0)),
-                                label: bm.label.clone(),
-                                kind: bm.kind.clone(),
-                            })
-                        } else {
-                            None
-                        }
-                    })
-                    .collect()
-            };
+            // The bookmarks placed during this clip.
+            let mut markers: Vec<ClipMarker> = Vec::new();
+            for bm in &state_mutex().lock().unwrap_or_else(|e| e.into_inner()).bookmarks {
+                if let Some(time_sec) = position_in_clip(&chosen, bm.recorded_at) {
+                    insert_marker(&mut markers, time_sec, &bm.label, &bm.kind);
+                }
+            }
 
             // One marker per kill already placed (add_event_marker): no extra one at the end.
-            if auto_captured && !markers.iter().any(|m| m.kind == "autoclip") {
+            let stand_in = auto_captured && !markers.iter().any(|m| m.kind == "autoclip");
+            if stand_in {
                 let lbl = trigger_label.clone().unwrap_or_else(|| "Action".to_string());
                 markers.push(ClipMarker {
                     time_sec: (clip_span_secs - 2.5).max(1.0),
@@ -1515,6 +1599,12 @@ pub fn save_replay_clip_with_meta(
                     markers: markers.clone(),
                 },
             );
+            {
+                let mut recent = RECENT_CLIPS.lock().unwrap_or_else(|e| e.into_inner());
+                recent.push(RecentClip { dir: out_dir.clone(), filename: filename.clone(), segments: chosen, stand_in });
+                let extra = recent.len().saturating_sub(RECENT_CLIPS_KEPT);
+                recent.drain(..extra);
+            }
             enforce_storage_limit(app);
 
             let evt = trigger_label
@@ -2936,6 +3026,118 @@ fn notify_capture_result(app: &AppHandle, result: Result<CaptureItem, String>, k
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(secs: f64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs_f64(1_000_000.0 + secs)
+    }
+
+    fn files(written: &[f64]) -> Vec<(SystemTime, PathBuf)> {
+        written.iter().enumerate().map(|(i, t)| (at(*t), PathBuf::from(format!("seg_{i:03}.ts")))).collect()
+    }
+
+    #[test]
+    fn pieces_cover_the_time_they_were_recorded() {
+        // Cut at the first key frame after 3 s: 3.4 s pieces. The last one is being written.
+        let t = segment_timeline(files(&[3.4, 6.8, 10.2, 11.9]), at(12.0));
+        assert_eq!(t.len(), 4);
+        assert!((t[1].secs() - 3.4).abs() < 1e-6 && !t[1].open);
+        assert!(t[3].open && (t[3].secs() - 1.5).abs() < 1e-6);
+        // Kills at 5 s and 11 s, in a clip starting at 0.4 s (the first piece's length is assumed).
+        assert!((position_in_clip(&t, at(5.0)).unwrap() - 4.6).abs() < 1e-6);
+        assert!((position_in_clip(&t, at(11.0)).unwrap() - 10.6).abs() < 1e-6);
+        assert_eq!(position_in_clip(&t, at(20.0)), None);
+        assert_eq!(position_in_clip(&t, at(0.1)), None);
+    }
+
+    #[test]
+    fn open_piece_is_known_without_a_fresh_write_time() {
+        // Windows: the open file keeps the time it was opened, 2 s ago.
+        let t = segment_timeline(files(&[3.0, 6.0, 9.0, 9.02]), at(11.0));
+        assert!(t[3].open && (t[3].secs() - 1.7).abs() < 1e-6);
+        // Opened a moment ago: nothing to read in it yet.
+        assert_eq!(segment_timeline(files(&[3.0, 6.0, 9.0, 9.02]), at(9.1)).len(), 3);
+        // Not listed at all: the clip just ends with the last closed piece.
+        let t = segment_timeline(files(&[3.0, 6.0, 9.0]), at(10.5));
+        assert!(!t[2].open && t[2].end == at(9.0));
+    }
+
+    #[test]
+    fn moments_in_a_part_left_out_have_no_place() {
+        let mut t = segment_timeline(files(&[3.0, 6.0, 9.0, 12.0]), at(14.0));
+        t.remove(1);
+        assert_eq!(position_in_clip(&t, at(4.0)), None);
+        assert!((position_in_clip(&t, at(7.0)).unwrap() - 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_same_kill_is_bookmarked_once() {
+        let mut m = Vec::new();
+        assert!(insert_marker(&mut m, 8.0, "Kill", "autoclip"));
+        assert!(!insert_marker(&mut m, 8.4, "Kill", "autoclip"));
+        assert!(insert_marker(&mut m, 5.0, "Kill", "autoclip"));
+        assert!(insert_marker(&mut m, 8.1, "Voice", "bookmark"));
+        assert_eq!(m.iter().map(|x| x.time_sec).collect::<Vec<_>>(), [5.0, 8.0, 8.1]);
+    }
+
+    /// Records a black picture with a white flash the way the replay does, cuts
+    /// a clip while a piece is still being written, and compares where the flash
+    /// is with where its bookmark goes (needs ffmpeg, 20 s):
+    /// `cargo test --lib bookmark_lands_on_the_flash -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bookmark_lands_on_the_flash() {
+        let dir = std::env::temp_dir().join(format!("kuro-flash-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let flash = 13.0;
+        let mut rec = Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-re", "-f", "lavfi", "-i"])
+            .arg(format!("color=black:s=320x180:r=30,drawbox=c=white:t=fill:enable='between(t,{flash},{flash}+0.3)'"))
+            // A key frame every 1.7 s, like a 60 fps capture that only reaches 35.
+            .args(["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "51", "-sc_threshold", "0"])
+            .args(["-flush_packets", "1", "-f", "segment", "-segment_time", "3", "-segment_format", "mpegts", "-reset_timestamps", "1"])
+            .arg(dir.join("seg_%03d.ts"))
+            .spawn()
+            .unwrap();
+        let first = dir.join("seg_000.ts");
+        while !first.exists() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let started = SystemTime::now();
+        std::thread::sleep(Duration::from_secs_f64(flash + 1.3));
+        let now = SystemTime::now();
+        let segments = replay_segments(&dir, now).unwrap();
+        fs::write(dir.join("list.txt"), concat_list(&segments)).unwrap();
+        let clip = dir.join("clip.mp4");
+        let ok = Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-fflags", "+genpts", "-f", "concat", "-safe", "0", "-i"])
+            .arg(dir.join("list.txt"))
+            .args(["-c", "copy"])
+            .arg(&clip)
+            .status()
+            .unwrap()
+            .success();
+        let _ = rec.kill();
+        let _ = rec.wait();
+        assert!(ok);
+        let out = Command::new("ffmpeg")
+            .args(["-hide_banner", "-i"])
+            .arg(&clip)
+            .args(["-vf", "select='gt(scene,0.3)',showinfo", "-f", "null", "-"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stderr).to_string();
+        let shown: f64 = text.split("pts_time:").nth(1).unwrap().split_whitespace().next().unwrap().parse().unwrap();
+        let event = started + Duration::from_secs_f64(flash);
+        let marked = position_in_clip(&segments, event).unwrap();
+        // How it was placed before, every piece counted as 3 s: the open one
+        // too in an auto-clip, by its real length in a clip saved with the hotkey.
+        let since = now.duration_since(event).unwrap().as_secs_f64();
+        let auto = segments.len() as f64 * 3.0 - since;
+        let hotkey = (segments.len() - 1) as f64 * 3.0 + segments.last().unwrap().secs() - since;
+        let _ = fs::remove_dir_all(&dir);
+        println!("flash at {shown:.2} s, bookmark at {marked:.2} s (before this change: auto-clip {auto:.2} s, hotkey {hotkey:.2} s)");
+        assert!((shown - marked).abs() < 0.4, "{shown} vs {marked}");
+    }
 
     #[test]
     fn primary_monitor_from_xrandr() {
