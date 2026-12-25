@@ -48,6 +48,7 @@ mod vdf;
 mod voice;
 mod watcher;
 mod webview_mem;
+mod window_focus;
 
 use commands::{
     add_custom_game, add_timeline_bookmark, apply_boost_preset, apply_windows_gaming_baseline,
@@ -176,6 +177,7 @@ pub fn run() {
             launch_game,
             get_running_games,
             stop_game,
+            commands::focus_game,
             get_settings,
             save_settings,
             get_plugins,

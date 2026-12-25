@@ -5,6 +5,7 @@ import {
   Clock3,
   Download,
   FolderPlus,
+  Gamepad2,
   HardDrive,
   Play,
   Square,
@@ -30,6 +31,7 @@ interface HeroDetailsProps {
   justLaunched: boolean;
   onPlay: (game: Game) => void;
   onStop: (game: Game) => void;
+  onFocusGame: (game: Game) => void;
   onToggleFavorite: (game: Game) => void;
   onOpenSettings: () => void;
 }
@@ -42,6 +44,7 @@ export function ClassicHeroDetails({
   justLaunched,
   onPlay,
   onStop,
+  onFocusGame,
   onToggleFavorite,
   onOpenSettings,
 }: HeroDetailsProps) {
@@ -154,19 +157,28 @@ export function ClassicHeroDetails({
         {/* Sleek cohesive action pills (zero harsh red) */}
         <div className="flex items-center gap-3">
           {isRunning ? (
-            <button
-              data-pad-default
-              onClick={() => onStop(game)}
-              disabled={stopping}
-              className="group inline-flex items-center gap-2.5 h-11 px-6 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-2xl text-white font-semibold text-xs tracking-wider uppercase shadow-[0_10px_30px_rgba(0,0,0,0.35)] active:scale-[0.98] transition disabled:opacity-70"
-            >
-              <Square className="w-3 h-3 fill-current rounded-[2px]" strokeWidth={2} />
-              <span>
-                {stopping
-                  ? pick("ARRÊT...", "STOPPING...", "DETENIENDO...", "STOPPT...")
-                  : pick("ARRÊTER", "STOP", "DETENER", "STOPPEN")}
-              </span>
-            </button>
+            <>
+              <button
+                data-pad-default
+                onClick={() => onFocusGame(game)}
+                className="group inline-flex items-center gap-2.5 h-11 px-7 rounded-full bg-white text-zinc-950 font-bold text-xs tracking-wider uppercase shadow-[0_10px_30px_rgba(0,0,0,0.45)] hover:bg-zinc-100 active:scale-[0.98] transition"
+              >
+                <Gamepad2 className="w-4 h-4" strokeWidth={2} />
+                <span>{pick("Revenir au jeu", "Back to game", "Volver al juego", "Zurück zum Spiel", "Wróć do gry")}</span>
+              </button>
+              <button
+                onClick={() => onStop(game)}
+                disabled={stopping}
+                title={
+                  stopping
+                    ? pick("Arrêt...", "Stopping...", "Deteniendo...", "Stoppt...")
+                    : pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")
+                }
+                className="w-11 h-11 rounded-full inline-flex items-center justify-center bg-white/20 hover:bg-white/30 backdrop-blur-2xl text-white transition active:scale-[0.96] disabled:opacity-70"
+              >
+                <Square className="w-3 h-3 fill-current rounded-[2px]" strokeWidth={2} />
+              </button>
+            </>
           ) : game.source === "steam" && !game.install_dir ? (
             <button
               data-pad-default

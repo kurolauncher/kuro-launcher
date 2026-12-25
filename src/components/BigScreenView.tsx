@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Clock3, Heart, LogOut, Play, Square } from "lucide-react";
+import { Clock3, Gamepad2, Heart, LogOut, Play, Square } from "lucide-react";
 import type { Game, GameCollection, SteamProfile } from "../types";
 import { formatLastPlayed, formatPlaytime, resolveImageSrc } from "../lib/tauri";
 import { fallbackArt } from "../lib/fallbackArt";
@@ -23,6 +23,7 @@ interface BigScreenViewProps {
   profile: SteamProfile | null;
   onPlay: (game: Game) => void;
   onStop: (game: Game) => void;
+  onFocusGame: (game: Game) => void;
   onToggleFavorite: (game: Game) => void;
   onExit: () => void;
   /** Mouse hover focuses the card; off, only a click or controller/keyboard focus does. */
@@ -37,6 +38,7 @@ export function BigScreenView({
   profile,
   onPlay,
   onStop,
+  onFocusGame,
   onToggleFavorite,
   onExit,
   hoverSelect = false,
@@ -278,14 +280,24 @@ export function BigScreenView({
               <button
                 ref={playRef}
                 type="button"
-                onClick={() => (running ? onStop(focused) : onPlay(focused))}
+                onClick={() => (running ? onFocusGame(focused) : onPlay(focused))}
                 className="h-14 px-9 rounded-full bg-white text-zinc-950 inline-flex items-center gap-3 text-lg font-bold outline-none transition hover:bg-zinc-200 focus-visible:ring-4 focus-visible:ring-white/40"
               >
-                {running ? <Square className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current" />}
+                {running ? <Gamepad2 className="w-6 h-6" /> : <Play className="w-5 h-5 fill-current" />}
                 {running
-                  ? pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")
+                  ? pick("Revenir au jeu", "Back to game", "Volver al juego", "Zurück zum Spiel", "Wróć do gry")
                   : pick("Jouer", "Play", "Jugar", "Spielen", "Graj")}
               </button>
+              {running && (
+                <button
+                  type="button"
+                  onClick={() => onStop(focused)}
+                  title={pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")}
+                  className="w-14 h-14 rounded-full bg-black/50 hover:bg-white/15 inline-flex items-center justify-center outline-none transition focus-visible:ring-4 focus-visible:ring-white/40"
+                >
+                  <Square className="w-4 h-4 fill-current" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onToggleFavorite(focused)}

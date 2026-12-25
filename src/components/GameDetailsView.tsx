@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { ArrowLeft, Download, ExternalLink, Eye, EyeOff, FolderOpen, ImagePlus, Play, Square, Star, X } from "lucide-react";
+import { ArrowLeft, Download, ExternalLink, Eye, EyeOff, FolderOpen, Gamepad2, ImagePlus, Play, Square, Star, X } from "lucide-react";
 import type { Game, GameCollection, GameDetails } from "../types";
 import { api, formatLastPlayed, formatPlaytime, formatSize, resolveImageSrc, type GameInstallInfo } from "../lib/tauri";
 import { PLATFORM_LABELS } from "../lib/platforms";
@@ -19,6 +19,7 @@ interface GameDetailsViewProps {
   onChangeCollections: (next: GameCollection[]) => void;
   onPlay: (game: Game) => void;
   onStop: (game: Game) => void;
+  onFocusGame: (game: Game) => void;
   onToggleFavorite: (game: Game) => void;
   onOpenFolder: (game: Game) => void;
   /** Shown on the home screen. */
@@ -37,6 +38,7 @@ export function GameDetailsView({
   onChangeCollections,
   onPlay,
   onStop,
+  onFocusGame,
   onToggleFavorite,
   onOpenFolder,
   onHome,
@@ -151,22 +153,32 @@ export function GameDetailsView({
             <button
               type="button"
               data-pad-default
-              onClick={() => (running ? onStop(game) : onPlay(game))}
+              onClick={() => (running ? onFocusGame(game) : onPlay(game))}
               className="h-12 px-9 rounded-full bg-white text-zinc-950 inline-flex items-center gap-2.5 text-[15px] font-bold hover:bg-zinc-200 transition"
             >
               {running ? (
-                <Square className="w-4 h-4 fill-current" />
+                <Gamepad2 className="w-[18px] h-[18px]" />
               ) : uninstalled ? (
                 <Download className="w-4 h-4" />
               ) : (
                 <Play className="w-4 h-4 fill-current" />
               )}
               {running
-                ? pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")
+                ? pick("Revenir au jeu", "Back to game", "Volver al juego", "Zurück zum Spiel", "Wróć do gry")
                 : uninstalled
                   ? pick("Installer", "Install", "Instalar", "Installieren", "Zainstaluj")
                   : pick("Jouer", "Play", "Jugar", "Spielen", "Graj")}
             </button>
+            {running && (
+              <button
+                type="button"
+                onClick={() => onStop(game)}
+                title={pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")}
+                className="w-12 h-12 rounded-full bg-black/50 hover:bg-white/15 flex items-center justify-center text-white transition"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onToggleFavorite(game)}

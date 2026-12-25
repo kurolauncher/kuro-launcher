@@ -1075,24 +1075,13 @@ pub fn get_running_games(app: AppHandle) -> Vec<String> {
     collect_running_games_and_pids(&app).0
 }
 
-#[tauri::command]
-pub fn stop_game(
-    app: AppHandle,
-    id: String,
-    source: String,
-    exe_path: Option<String>,
-) -> Result<(), String> {
-    let mut sys = System::new();
-    sys.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
-    );
-
+/// Processes of a running game, found from its id. Paths come from the library
+/// and the settings only: the webview must not pick which process to act on.
+fn game_pids(app: &AppHandle, sys: &System, id: &str, source: &str) -> Result<Vec<u32>, String> {
     let mut target_pids: Vec<u32> = Vec::new();
 
-    if plugins::is_plugin_source(&source) {
-        let settings = load_settings(&app);
+    if plugins::is_plugin_source(source) {
+        let settings = load_settings(app);
         let game = plugins::scan_plugin_games(&settings.enabled_plugins)
             .into_iter()
             .find(|g| g.id == id)
@@ -1173,7 +1162,7 @@ pub fn stop_game(
                 }
             }
         }
-    } else if is_external_launcher_source(&source) {
+    } else if is_external_launcher_source(source) {
         let target_game = scan_other_launcher_games()
             .into_iter()
             .find(|g| g.id == id)
@@ -1231,9 +1220,7 @@ pub fn stop_game(
             }
         }
     } else {
-        let settings = load_settings(&app);
-        // Paths from the settings only: the webview must not pick which process to kill.
-        let _ = exe_path;
+        let settings = load_settings(app);
         let resolved_exe = settings
             .custom_games
             .into_iter()
@@ -1258,6 +1245,60 @@ pub fn stop_game(
             }
         }
     }
+    Ok(target_pids)
+}
+
+fn system_with_exes() -> System {
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+    );
+    sys
+}
+
+/// "Back to game": puts the game's window in front. When its window can't be
+/// reached, Kuro is minimized instead, which uncovers the game behind it.
+#[tauri::command]
+pub async fn focus_game(app: AppHandle, id: String, source: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let sys = system_with_exes();
+        let mut pids: HashSet<u32> = game_pids(&app, &sys, &id, &source)?.into_iter().collect();
+        let steam_appid = (source == "steam").then_some(id.as_str());
+        if steam_appid.is_some() {
+            // Proton games run under Wine's loader: Steam's environment tells them apart.
+            pids.extend(
+                sys.processes()
+                    .keys()
+                    .map(|p| p.as_u32())
+                    .filter(|p| crate::platform::steam_app_id_of(*p).as_deref() == steam_appid),
+            );
+        }
+        if pids.is_empty() {
+            return Err(crate::tr!("Aucun processus actif détecté pour ce jeu", "No running process found for this game"));
+        }
+        if !crate::window_focus::focus(&pids, steam_appid) {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.minimize();
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn stop_game(
+    app: AppHandle,
+    id: String,
+    source: String,
+    exe_path: Option<String>,
+) -> Result<(), String> {
+    let _ = exe_path;
+    let sys = system_with_exes();
+    let target_pids = game_pids(&app, &sys, &id, &source)?;
 
     if target_pids.is_empty() {
         return Err(crate::tr!("Aucun processus actif détecté pour ce jeu", "No running process found for this game"));

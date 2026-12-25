@@ -30,6 +30,7 @@ interface LibraryGridProps {
   onOpenDetails?: (game: Game) => void;
   onPlayGame: (game: Game) => void;
   onStopGame: (game: Game) => void;
+  onFocusGame: (game: Game) => void;
   onToggleFavorite: (game: Game) => void;
   collections: GameCollection[];
   onChangeCollections: (next: GameCollection[]) => void;
@@ -151,6 +152,7 @@ function LibraryCardInner({
   onSelect,
   onPlay,
   onStop,
+  onFocus,
   onToggleFavorite,
   collections,
   onChangeCollections,
@@ -165,6 +167,7 @@ function LibraryCardInner({
   onSelect: () => void;
   onPlay: () => void;
   onStop: () => void;
+  onFocus: () => void;
   onToggleFavorite: () => void;
   collections: GameCollection[];
   onChangeCollections: (next: GameCollection[]) => void;
@@ -339,19 +342,33 @@ function LibraryCardInner({
 
         {/* Minimal Play / Stop action */}
         {isRunning ? (
-          <button
-            data-pad-skip
-            data-pad-action="play"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.stopPropagation();
-              onStop();
-            }}
-            title={`${pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")} ${game.name}`}
-            className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg transition-all duration-200 hover:bg-zinc-100 hover:scale-105"
-          >
-            <Square className="w-3 h-3 fill-current rounded-[2px]" strokeWidth={2} />
-          </button>
+          <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
+            <button
+              data-pad-skip
+              tabIndex={-1}
+              onClick={(e) => {
+                e.stopPropagation();
+                onStop();
+              }}
+              title={`${pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")} ${game.name}`}
+              className="w-7 h-7 rounded-full bg-black/70 text-white flex items-center justify-center shadow-lg transition-all duration-200 hover:bg-black hover:scale-105"
+            >
+              <Square className="w-2.5 h-2.5 fill-current rounded-[2px]" strokeWidth={2} />
+            </button>
+            <button
+              data-pad-skip
+              data-pad-action="play"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.stopPropagation();
+                onFocus();
+              }}
+              title={pick("Revenir au jeu", "Back to game", "Volver al juego", "Zurück zum Spiel", "Wróć do gry")}
+              className="w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg transition-all duration-200 hover:bg-zinc-100 hover:scale-105"
+            >
+              <Gamepad2 className="w-4 h-4" strokeWidth={2} />
+            </button>
+          </div>
         ) : isUninstalledSteam ? (
           <button
             data-pad-skip
@@ -411,6 +428,7 @@ export function LibraryGrid({
   onOpenDetails,
   onPlayGame,
   onStopGame,
+  onFocusGame,
   onToggleFavorite,
   collections,
   onChangeCollections,
@@ -661,8 +679,8 @@ export function LibraryGrid({
       active ? "bg-accent text-zinc-950" : "text-white/60 hover:text-white"
     }`;
 
-  const latest = useRef({ onSelectGame, onClose, onPlayGame, onStopGame, onToggleFavorite, onChangeCollections, onSetCover, pickCover, hoverSoon });
-  latest.current = { onSelectGame, onClose, onPlayGame, onStopGame, onToggleFavorite, onChangeCollections, onSetCover, pickCover, hoverSoon };
+  const latest = useRef({ onSelectGame, onClose, onPlayGame, onStopGame, onFocusGame, onToggleFavorite, onChangeCollections, onSetCover, pickCover, hoverSoon });
+  latest.current = { onSelectGame, onClose, onPlayGame, onStopGame, onFocusGame, onToggleFavorite, onChangeCollections, onSetCover, pickCover, hoverSoon };
 
   return (
     <motion.section
@@ -720,14 +738,24 @@ export function LibraryGrid({
               <div className="mt-5 flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => (bannerRunning ? onStopGame(banner) : onPlayGame(banner))}
+                  onClick={() => (bannerRunning ? onFocusGame(banner) : onPlayGame(banner))}
                   className="h-12 px-9 rounded-full bg-white text-zinc-950 inline-flex items-center gap-2.5 text-[15px] font-bold hover:bg-zinc-200 transition"
                 >
-                  {bannerRunning ? <Square className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
+                  {bannerRunning ? <Gamepad2 className="w-[18px] h-[18px]" /> : <Play className="w-4 h-4 fill-current" />}
                   {bannerRunning
-                    ? pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")
+                    ? pick("Revenir au jeu", "Back to game", "Volver al juego", "Zurück zum Spiel", "Wróć do gry")
                     : pick("Jouer", "Play", "Jugar", "Spielen", "Graj")}
                 </button>
+                {bannerRunning && (
+                  <button
+                    type="button"
+                    onClick={() => onStopGame(banner)}
+                    title={pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")}
+                    className="w-12 h-12 rounded-full bg-black/50 hover:bg-white/15 flex items-center justify-center text-white transition"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -975,6 +1003,7 @@ export function LibraryGrid({
                         }}
                         onPlay={() => latest.current.onPlayGame(game)}
                         onStop={() => latest.current.onStopGame(game)}
+                        onFocus={() => latest.current.onFocusGame(game)}
                         onToggleFavorite={() => latest.current.onToggleFavorite(game)}
                         collections={collections}
                         onChangeCollections={(next) => latest.current.onChangeCollections(next)}
@@ -1028,7 +1057,7 @@ export function LibraryGrid({
                       }}
                       onDoubleClick={(e) => {
                         e.stopPropagation();
-                        if (running) onStopGame(game);
+                        if (running) onFocusGame(game);
                         else onPlayGame(game);
                       }}
                       className={`group grid grid-cols-[minmax(0,1fr)_110px_90px_90px_150px] items-center gap-4 px-3 py-2 rounded-xl cursor-pointer outline-none transition-colors hover:bg-white/[0.06] focus:bg-white/[0.06] ${
@@ -1095,13 +1124,27 @@ export function LibraryGrid({
                         >
                           <Star className={`w-3.5 h-3.5 ${game.is_favorite ? "fill-white" : ""}`} />
                         </button>
+                        {running && (
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onStopGame(game);
+                            }}
+                            title={pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")}
+                            className="w-8 h-8 rounded-full flex items-center justify-center bg-white/15 text-white hover:bg-white/25 transition"
+                          >
+                            <Square className="w-2.5 h-2.5 fill-current" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           data-pad-action="play"
                           tabIndex={-1}
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (running) onStopGame(game);
+                            if (running) onFocusGame(game);
                             else onPlayGame(game);
                           }}
                           className={`h-8 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition ${
@@ -1111,14 +1154,14 @@ export function LibraryGrid({
                           }`}
                         >
                           {running ? (
-                            <Square className="w-2.5 h-2.5 fill-current" />
+                            <Gamepad2 className="w-3 h-3" />
                           ) : isUninstalled ? (
                             <Download className="w-3 h-3" />
                           ) : (
                             <Play className="w-2.5 h-2.5 fill-current" />
                           )}
                           {running
-                            ? pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")
+                            ? pick("Revenir", "Back", "Volver", "Zurück", "Wróć")
                             : isUninstalled
                               ? pick("Installer", "Install", "Instalar", "Installieren", "Zainstaluj")
                               : pick("Jouer", "Play", "Jugar", "Spielen", "Graj")}

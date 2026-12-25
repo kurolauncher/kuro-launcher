@@ -39,6 +39,7 @@ export interface ThemeHomeProps {
   onSelect: (game: Game) => void;
   onPlay: (game: Game) => void;
   onStop: (game: Game) => void;
+  onFocusGame: (game: Game) => void;
   onToggleFavorite: (game: Game) => void;
   onOpenDetails: (game: Game) => void;
   onOpenLibrary: () => void;
@@ -51,6 +52,7 @@ export interface ThemeLibraryProps {
   onSelect: (game: Game) => void;
   onPlay: (game: Game) => void;
   onStop: (game: Game) => void;
+  onFocusGame: (game: Game) => void;
   onToggleFavorite: (game: Game) => void;
   onOpenDetails: (game: Game) => void;
   onClose: () => void;

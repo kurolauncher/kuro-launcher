@@ -21,6 +21,7 @@ export function Home({
   onSelect,
   onPlay,
   onStop,
+  onFocusGame,
   onToggleFavorite,
   onOpenDetails,
   onOpenLibrary,
@@ -63,9 +64,14 @@ export function Home({
             </dl>
             <div className="scp-actions">
               {running ? (
-                <button type="button" className="btn red" onClick={() => onStop(g)}>
-                  ■ STOP
-                </button>
+                <>
+                  <button type="button" className="btn green big" onClick={() => onFocusGame(g)}>
+                    ▶ ./RESUME
+                  </button>
+                  <button type="button" className="btn red" onClick={() => onStop(g)}>
+                    ■ STOP
+                  </button>
+                </>
               ) : (
                 <button type="button" className="btn green big" disabled={launching} onClick={() => onPlay(g)}>
                   {launching ? "LAUNCHING..." : isInstalled(g) ? "▶ ./LAUNCH" : "+ INSTALL"}

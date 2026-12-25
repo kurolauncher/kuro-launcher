@@ -813,6 +813,15 @@ export default function App() {
     }
   };
 
+  const handleFocusGame = async (game: Game) => {
+    try {
+      await api.focusGame(game.id, game.source);
+    } catch (err) {
+      showToast(`${pick("Erreur", "Error", "Error", "Fehler", "Błąd")}: ${String(err)}`);
+      await loadRunningGames();
+    }
+  };
+
   const handleToggleFavorite = async (game: Game) => {
     try {
       const updatedFavs = await api.toggleFavorite(game.id);
@@ -1697,6 +1706,7 @@ export default function App() {
               onSelect={handleSelectGame}
               onPlay={(g) => void handlePlay(g)}
               onStop={(g) => void handleStop(g)}
+              onFocusGame={(g) => void handleFocusGame(g)}
               onToggleFavorite={(g) => void handleToggleFavorite(g)}
               onOpenDetails={(g) => setDetailsGameId(g.id)}
               onOpenLibrary={openLibrary}
@@ -1727,6 +1737,7 @@ export default function App() {
                     justLaunched={justLaunched}
                     onPlay={(g) => void handlePlay(g)}
                     onStop={(g) => void handleStop(g)}
+                    onFocusGame={(g) => void handleFocusGame(g)}
                     onToggleFavorite={(g) => void handleToggleFavorite(g)}
                     onOpenSettings={() => setViewMode("settings")}
                   />
@@ -1749,6 +1760,7 @@ export default function App() {
                   justLaunched={justLaunched}
                   onPlay={(g) => void handlePlay(g)}
                   onStop={(g) => void handleStop(g)}
+                  onFocusGame={(g) => void handleFocusGame(g)}
                   onToggleFavorite={(g) => void handleToggleFavorite(g)}
                   onOpenSettings={() => setViewMode("settings")}
                   onOpenDetails={(g) => setDetailsGameId(g.id)}
@@ -1809,6 +1821,7 @@ export default function App() {
                 onSelect={handleSelectGame}
                 onPlay={(g) => void handlePlay(g)}
                 onStop={(g) => void handleStop(g)}
+                onFocusGame={(g) => void handleFocusGame(g)}
                 onToggleFavorite={(g) => void handleToggleFavorite(g)}
                 onOpenDetails={(g) => setDetailsGameId(g.id)}
                 onClose={() => setViewMode("hero")}
@@ -1834,6 +1847,7 @@ export default function App() {
               onOpenDetails={(g) => setDetailsGameId(g.id)}
               onPlayGame={(g) => void handlePlay(g)}
               onStopGame={(g) => void handleStop(g)}
+              onFocusGame={(g) => void handleFocusGame(g)}
               onToggleFavorite={(g) => void handleToggleFavorite(g)}
               collections={settings.collections ?? []}
               onChangeCollections={(next) => {
@@ -2090,6 +2104,7 @@ export default function App() {
               }}
               onPlay={(g) => void handlePlay(g)}
               onStop={(g) => void handleStop(g)}
+              onFocusGame={(g) => void handleFocusGame(g)}
               onToggleFavorite={(g) => void handleToggleFavorite(g)}
               onOpenFolder={(g) => void handleOpenFolder(g)}
               onHome={isHiddenFromHome(detailsGame, settings) ? false : true}
@@ -2112,6 +2127,7 @@ export default function App() {
                 profile={social?.profile ?? null}
                 onPlay={(g) => void handlePlay(g)}
                 onStop={(g) => void handleStop(g)}
+                onFocusGame={(g) => void handleFocusGame(g)}
                 onToggleFavorite={(g) => void handleToggleFavorite(g)}
                 onExit={exitBigScreen}
               />

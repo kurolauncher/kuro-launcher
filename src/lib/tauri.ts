@@ -213,6 +213,7 @@ export const api = {
   getRunningGames: () => invoke<string[]>("get_running_games"),
   stopGame: (id: string, source: GameSource, exePath: string | null) =>
     invoke<void>("stop_game", { id, source, exePath }),
+  focusGame: (id: string, source: GameSource) => invoke<void>("focus_game", { id, source }),
   getSettings: () => invoke<AppSettings>("get_settings"),
   getPlugins: () => invoke<PluginInfo[]>("get_plugins"),
   getGamepadStatus: () => invoke<boolean>("get_gamepad_status"),
