@@ -369,6 +369,12 @@ pub struct AppSettings {
     /// Tools hidden from home by default that the user brought back.
     #[serde(default)]
     pub home_shown: Vec<String>,
+    /// Games never shown in the Discord status (game ids).
+    #[serde(default)]
+    pub discord_hidden: Vec<String>,
+    /// Tools left out of the Discord status by default that the user brought back.
+    #[serde(default)]
+    pub discord_shown: Vec<String>,
     #[serde(default)]
     pub capture: CaptureSettings,
     #[serde(default)]
@@ -457,6 +463,8 @@ impl Default for AppSettings {
             custom_logos: HashMap::new(),
             home_hidden: Vec::new(),
             home_shown: Vec::new(),
+            discord_hidden: Vec::new(),
+            discord_shown: Vec::new(),
             capture: CaptureSettings::default(),
             boost: BoostSettings::default(),
             game_boost_profiles: HashMap::new(),

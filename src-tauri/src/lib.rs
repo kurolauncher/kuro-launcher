@@ -262,6 +262,7 @@ pub fn run() {
             commands::steamgriddb_get,
             tray::set_tray_recent,
             commands::set_home_visibility,
+            commands::set_discord_visibility,
             commands::get_gpu_dlss_status,
             commands::get_downloads,
             commands::get_catalog_home,

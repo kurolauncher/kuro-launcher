@@ -2264,6 +2264,21 @@ pub fn set_home_visibility(app: AppHandle, game_id: String, visible: bool) -> Re
     Ok(settings)
 }
 
+/// Shows or hides a game in the Discord status (it is still tracked as usual).
+#[tauri::command]
+pub fn set_discord_visibility(app: AppHandle, game_id: String, visible: bool) -> Result<AppSettings, String> {
+    let mut settings = load_settings(&app);
+    settings.discord_hidden.retain(|g| g != &game_id);
+    settings.discord_shown.retain(|g| g != &game_id);
+    if visible {
+        settings.discord_shown.push(game_id);
+    } else {
+        settings.discord_hidden.push(game_id);
+    }
+    save_settings_to_disk(&app, &settings)?;
+    Ok(settings)
+}
+
 /// Roblox games by name, or the one a pasted link / place id points to.
 #[tauri::command]
 pub async fn search_roblox_experiences(query: String) -> Vec<crate::roblox_games::RobloxExperience> {

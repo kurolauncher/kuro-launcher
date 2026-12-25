@@ -1855,6 +1855,66 @@ fn emit_match_summary(app: &AppHandle, game: &str, with_kills: bool) {
     record_engine_event(crate::tr!("Fin de partie {game} · {detail}", "Match over {game} · {detail}"));
 }
 
+/// The running game Kuro follows: Discord status, recap, boost and clips.
+struct ActiveGame<'a> {
+    game: Option<&'a Game>,
+    name: Option<String>,
+    /// False when only games kept out of the Discord status are running.
+    on_status: bool,
+}
+
+/// Picks the active game: the last one started that isn't hidden from the
+/// Discord status, so a crosshair tool opened first never stands for the game.
+fn pick_active_game<'a>(
+    running_ids: &[String],
+    games: &'a [Game],
+    external: Option<&str>,
+    started_at: &HashMap<String, Instant>,
+    settings: &crate::models::AppSettings,
+) -> ActiveGame<'a> {
+    let hidden = |g: &Game| crate::discord_rpc::hidden_from_status(g, settings);
+    let mut running: Vec<&Game> = running_ids
+        .iter()
+        .filter_map(|id| games.iter().find(|g| &g.id == id))
+        .collect();
+    // Not seen before: just started. The id keeps the order the same on every scan.
+    running.sort_by(|a, b| {
+        let age = |g: &Game| started_at.get(&g.id).map(|t| t.elapsed().as_secs()).unwrap_or(0);
+        age(a).cmp(&age(b)).then_with(|| a.id.cmp(&b.id))
+    });
+    if let Some(g) = running.iter().find(|g| !hidden(g)) {
+        return ActiveGame { game: Some(g), name: Some(g.name.clone()), on_status: true };
+    }
+    // Known by its process only; the user may have hidden it under the same name.
+    if let Some(name) = external {
+        if !games.iter().any(|g| g.name.eq_ignore_ascii_case(name) && hidden(g)) {
+            return ActiveGame { game: None, name: Some(name.to_string()), on_status: true };
+        }
+    }
+    let game = running.first().copied();
+    ActiveGame {
+        game,
+        name: game.map(|g| g.name.clone()).or_else(|| external.map(str::to_string)),
+        on_status: false,
+    }
+}
+
+/// The play session being tracked for the recap.
+struct Session {
+    game: String,
+    started: Instant,
+    on_status: bool,
+    tool: bool,
+}
+
+/// The game closed: usage stats, and the recap for games without a match API.
+fn end_session(app: &AppHandle, session: Session, has_match_api: bool) {
+    crate::telemetry::session(app, &session.game, session.started.elapsed().as_secs() / 60);
+    if !has_match_api && !session.tool && session.started.elapsed() >= Duration::from_secs(120) {
+        emit_match_summary(app, &session.game, false);
+    }
+}
+
 fn reset_match_counters() {
     let _ = crate::capture::take_match_clip_counts();
     MATCH_KILLS.store(0, Ordering::Relaxed);
@@ -1881,8 +1941,7 @@ pub fn start_background_watcher(app: AppHandle) {
         let mut cached_games: Vec<Game> = Vec::new();
         let mut cached_games_at: Option<Instant> = None;
         // Match bracketing for the end-of-match recap.
-        let mut session_game: Option<String> = None;
-        let mut session_started: Option<Instant> = None;
+        let mut session: Option<Session> = None;
         let mut valorant_state: Option<String> = None;
         let mut audio_retries = 0u32;
         let mut library_print: Option<u64> = None;
@@ -2003,11 +2062,8 @@ pub fn start_background_watcher(app: AppHandle) {
                     crate::webview_mem::set_low_memory(&app, false);
                     was_game_running = false;
                     // Games without a match API: the session ends when the game closes.
-                    if let (Some(game), Some(started)) = (session_game.take(), session_started.take()) {
-                        crate::telemetry::session(&app, &game, started.elapsed().as_secs() / 60);
-                        if valorant_state.is_none() && started.elapsed() >= Duration::from_secs(120) {
-                            emit_match_summary(&app, &game, false);
-                        }
+                    if let Some(s) = session.take() {
+                        end_session(&app, s, valorant_state.is_some());
                     }
                     valorant_state = None;
                     audio_retries = 0;
@@ -2044,20 +2100,29 @@ pub fn start_background_watcher(app: AppHandle) {
                 cached_games_at = Some(Instant::now());
             }
 
-            let active_game_obj = running_ids
-                .first()
-                .and_then(|id| cached_games.iter().find(|g| &g.id == id));
-            let active_game_name = active_game_obj
-                .map(|g| g.name.clone())
-                .or_else(|| external_game.clone());
+            let active = pick_active_game(&running_ids, &cached_games, external_game.as_deref(), &game_started_at, &settings);
+            let active_on_status = active.on_status;
+            let active_game_obj = active.game;
+            let active_game_name = active.name;
             let active_game_exe = active_game_obj.and_then(|g| g.exe_path.clone());
             let active_override = active_game_obj
                 .and_then(|g| settings.game_boost_profiles.get(&g.id))
                 .map(|s| s.as_str());
 
-            if session_game.is_none() {
-                session_game = active_game_name.clone();
-                session_started = Some(Instant::now());
+            // A tool that stays open before and after the game has no part in its session.
+            if let Some(s) = session.take_if(|s| s.on_status != active_on_status) {
+                if s.on_status {
+                    end_session(&app, s, valorant_state.is_some());
+                    valorant_state = None;
+                }
+            }
+            if session.is_none() {
+                session = active_game_name.clone().map(|game| Session {
+                    game,
+                    started: Instant::now(),
+                    on_status: active_on_status,
+                    tool: active_game_obj.is_some_and(crate::discord_rpc::is_tool),
+                });
                 reset_match_counters();
             }
 
@@ -2086,7 +2151,7 @@ pub fn start_background_watcher(app: AppHandle) {
             crate::discord_rpc::sync_discord_presence(
                 settings.discord_rpc_enabled,
                 crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
-                active_game_name.as_deref(),
+                active_game_name.as_deref().filter(|_| active_on_status),
             );
             if let Some(effective_boost) =
                 optimizer::resolve_effective_boost_settings(&settings.boost, active_override)
@@ -2373,6 +2438,44 @@ pub fn start_background_watcher(app: AppHandle) {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    fn game(id: &str, name: &str) -> Game {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "appid": id, "name": name, "source": "steam",
+            "size_on_disk": 0, "last_played": 0, "playtime_minutes": 0, "playtime_2weeks_minutes": 0,
+            "exe_path": null, "install_dir": null,
+            "hero_url": "", "logo_url": "", "cover_url": "", "icon_url": "",
+            "is_favorite": false, "tag": "",
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn hidden_games_and_tools_never_stand_for_the_real_game() {
+        let games = vec![game("1366800", "Crosshair X"), game("10", "Real Game"), game("20", "Secret"), game("30", "Fortnite")];
+        let mut settings = crate::models::AppSettings { discord_hidden: vec!["20".into()], ..Default::default() };
+        let started = HashMap::from([("1366800".to_string(), Instant::now())]);
+        let ids = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let pick = |running: &[&str], external: Option<&str>, s: &crate::models::AppSettings| {
+            let a = pick_active_game(&ids(running), &games, external, &started, s);
+            (a.name, a.on_status)
+        };
+        let named = |n: &str, on: bool| (Some(n.to_string()), on);
+
+        assert_eq!(pick(&["1366800", "10"], None, &settings), named("Real Game", true));
+        assert_eq!(pick(&["20", "10"], None, &settings), named("Real Game", true));
+        // Only the tool: still tracked, not on the status.
+        assert_eq!(pick(&["1366800"], None, &settings), named("Crosshair X", false));
+        // A game known by its process only wins over the tool.
+        assert_eq!(pick(&["1366800"], Some("Overwatch 2"), &settings), named("Overwatch 2", true));
+        assert_eq!(pick(&[], None, &settings), (None, false));
+
+        // The user brings the tool back and hides a game found by its process.
+        settings.discord_shown.push("1366800".into());
+        settings.discord_hidden.push("30".into());
+        assert_eq!(pick(&["1366800"], None, &settings), named("Crosshair X", true));
+        assert_eq!(pick(&["30"], Some("Fortnite"), &settings), named("Fortnite", false));
+    }
 
     fn gsi(round: u64, phase: &str, kills: u64, hs: u64, weapon: &str, ammo: i64, me: bool) -> serde_json::Value {
         serde_json::json!({

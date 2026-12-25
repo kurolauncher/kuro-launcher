@@ -223,6 +223,8 @@ export interface AppSettings {
   roblox_experiences?: RobloxExperience[];
   home_hidden?: string[];
   home_shown?: string[];
+  discord_hidden?: string[];
+  discord_shown?: string[];
   capture: CaptureSettings;
   boost?: BoostSettings;
   game_boost_profiles?: Record<string, string>;

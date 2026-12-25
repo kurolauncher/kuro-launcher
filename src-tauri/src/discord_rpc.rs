@@ -12,12 +12,55 @@ type IpcStream = File;
 #[cfg(unix)]
 type IpcStream = UnixStream;
 
-use crate::models::DiscordRpcStatus;
+use crate::models::{AppSettings, DiscordRpcStatus, Game};
 
 /// Application ID officielle du launcher Kuro sur le portail développeur Discord.
 pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1579080376188411917";
 pub const DISCORD_INVITE_URL: &str = "https://discord.gg/mnvFkqQ7j";
 pub const KURO_WEBSITE_URL: &str = "https://kurolauncher.xyz/";
+
+/// Steam apps that are tools, not games (same list as `homeVisibility.ts`).
+const TOOL_APPIDS: &[&str] = &[
+    "431960",  // Wallpaper Engine
+    "1366800", // Crosshair X
+    "993090",  // Lossless Scaling
+    "250820",  // SteamVR
+    "1905180", // OBS Studio
+    "629520",  // Soundpad
+    "228980",  // Steamworks Common Redistributables
+    "1070560", // Steam Linux Runtime
+    "1391110", // Steam Linux Runtime - Soldier
+    "1628350", // Steam Linux Runtime - Sniper
+    "1493710", // Proton Experimental
+    "480",     // Spacewar
+];
+const TOOL_NAMES: &[&str] = &[
+    "proton experimental",
+    "steam linux runtime",
+    "redistributable",
+    "steamvr",
+    "wallpaper engine",
+    "crosshair x",
+    "crosshairx",
+    "lossless scaling",
+    "yolomouse",
+    "custom cursor",
+];
+
+/// A tool that runs beside games (crosshair, cursor, wallpaper…).
+pub fn is_tool(game: &Game) -> bool {
+    let name = game.name.to_lowercase();
+    (game.source == "steam" && game.appid.as_deref().is_some_and(|id| TOOL_APPIDS.contains(&id)))
+        || TOOL_NAMES.iter().any(|t| name.contains(t))
+}
+
+/// Whether a game stays out of the Discord status: the user's choice, else tools.
+pub fn hidden_from_status(game: &Game, settings: &AppSettings) -> bool {
+    if settings.discord_hidden.contains(&game.id) {
+        return true;
+    }
+    !settings.discord_shown.contains(&game.id) && is_tool(game)
+}
 
 struct DiscordRpcState {
     pipe: Option<IpcStream>,

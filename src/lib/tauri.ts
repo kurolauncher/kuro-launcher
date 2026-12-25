@@ -266,6 +266,8 @@ export const api = {
   uninstallDlss5: (gameId: string) => invoke<void>("uninstall_dlss5", { gameId }),
   setHomeVisibility: (gameId: string, visible: boolean) =>
     invoke<AppSettings>("set_home_visibility", { gameId, visible }),
+  setDiscordVisibility: (gameId: string, visible: boolean) =>
+    invoke<AppSettings>("set_discord_visibility", { gameId, visible }),
   setCustomCover: (gameId: string, coverUrl: string) =>
     invoke<AppSettings>("set_custom_cover", { gameId, coverUrl }),
   searchRobloxExperiences: (query: string) => invoke<RobloxExperience[]>("search_roblox_experiences", { query }),

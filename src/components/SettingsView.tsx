@@ -56,6 +56,7 @@ import { UpdaterSettingsCard } from "./UpdaterSettingsCard";
 import { BoostPanel } from "./BoostPanel";
 import { AchievementsPanel } from "./AchievementsPanel";
 import { StreamableCard } from "./StreamableCard";
+import { DiscordHiddenGames } from "./DiscordHiddenGames";
 import { isCustomColor } from "../lib/palette";
 import { PcGamesCard } from "./PcGamesCard";
 import { RobloxGamesCard } from "./RobloxGamesCard";
@@ -2718,6 +2719,10 @@ export function SettingsView({
                       )}
                     />
                   </div>
+
+                  {(settings.discord_rpc_enabled ?? true) && (
+                    <DiscordHiddenGames games={games} settings={settings} onSettingsChanged={onSettingsChanged} />
+                  )}
 
                   <div className="flex flex-col gap-1.5">
                     <label className="text-xs font-medium text-white/75">

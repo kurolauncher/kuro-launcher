@@ -1,6 +1,7 @@
 import type { AppSettings, Game } from "../types";
 
-/** Steam apps that are tools, not games: kept off the home screen by default. */
+/** Steam apps that are tools, not games: kept off the home screen and the
+ *  Discord status by default (same list as `discord_rpc.rs`). */
 const TOOL_APPIDS = new Set([
   "431960", // Wallpaper Engine
   "1366800", // Crosshair X
@@ -16,7 +17,7 @@ const TOOL_APPIDS = new Set([
   "480", // Spacewar
 ]);
 
-const TOOL_NAME = /\b(proton \d|proton experimental|steam linux runtime|redistributable|steamvr|wallpaper engine|crosshair ?x|lossless scaling)\b/i;
+const TOOL_NAME = /\b(proton \d|proton experimental|steam linux runtime|redistributable|steamvr|wallpaper engine|crosshair ?x|lossless scaling|yolomouse|custom cursor)\b/i;
 
 export function isToolByDefault(game: Game): boolean {
   return (game.source === "steam" && TOOL_APPIDS.has(game.appid ?? "")) || TOOL_NAME.test(game.name);
@@ -26,6 +27,13 @@ export function isToolByDefault(game: Game): boolean {
 export function isHiddenFromHome(game: Game, settings: Pick<AppSettings, "home_hidden" | "home_shown">): boolean {
   if (settings.home_hidden?.includes(game.id)) return true;
   if (settings.home_shown?.includes(game.id)) return false;
+  return isToolByDefault(game);
+}
+
+/** Whether a game stays out of the Discord status. */
+export function isHiddenFromDiscord(game: Game, settings: Pick<AppSettings, "discord_hidden" | "discord_shown">): boolean {
+  if (settings.discord_hidden?.includes(game.id)) return true;
+  if (settings.discord_shown?.includes(game.id)) return false;
   return isToolByDefault(game);
 }
 
