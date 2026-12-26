@@ -130,7 +130,8 @@ pub fn launch(slug: &str) -> Result<(), String> {
         return Err(crate::tr!("Lanceur {} introuvable", "Launcher {} not found", l.folder));
     };
     cmd.arg("--run-game");
-    cmd.spawn()
+    crate::platform::host_env(&mut cmd)
+        .spawn()
         .map_err(|e| crate::tr!("Impossible de lancer {}: {e}", "Couldn't start {}: {e}", l.folder))?;
     Ok(())
 }

@@ -1400,7 +1400,8 @@ pub fn launch_legendary_game(game_id: &str, extra_args: Option<&str>) -> Option<
             if let Some(extra) = extra_args {
                 cmd.args(extra.split_whitespace());
             }
-            cmd.spawn()
+            crate::platform::host_env(&mut cmd)
+                .spawn()
                 .map(|_| ())
                 .map_err(|e| format!("legendary launch {app} failed: {e}"))
         }
