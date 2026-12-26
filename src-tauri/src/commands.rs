@@ -621,7 +621,8 @@ fn launch_game_inner(
             }
             let mut cmd = Command::new(&exe);
             cmd.args(&args).current_dir(&dir);
-            cmd.spawn()
+            crate::platform::host_env(&mut cmd)
+                .spawn()
                 .map_err(|e| crate::tr!("Impossible de lancer {}: {e}", "Couldn't start {}: {e}", exe.display()))?;
         } else {
             trigger_launch_boost_if_enabled(&settings, &id, gname, exe_path.clone());
@@ -740,7 +741,8 @@ fn launch_game_inner(
     if let Some(ref extra) = custom_args {
         cmd.args(extra.split_whitespace());
     }
-    cmd.spawn()
+    crate::platform::host_env(&mut cmd)
+        .spawn()
         .map_err(|e| crate::tr!("Impossible de lancer {path_str}: {e}", "Couldn't start {path_str}: {e}"))?;
 
     if let Some(custom) = settings.custom_games.iter_mut().find(|g| g.id == id) {
@@ -2955,7 +2957,7 @@ pub async fn download_and_install_update(url: String, filename: String) -> Resul
 
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("xdg-open")
+        crate::platform::host_env(&mut std::process::Command::new("xdg-open"))
             .arg(&target_path)
             .spawn()
             .map_err(|e| crate::tr!("Ouverture installeur échouée: {e}", "Opening the installer failed: {e}"))?;

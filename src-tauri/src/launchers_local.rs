@@ -1489,7 +1489,8 @@ fn launch_recomp_game(appid: &str, exe_path: Option<&str>, extra: &[&str]) -> Re
         }
         c
     };
-    cmd.args(extra)
+    crate::platform::host_env(&mut cmd)
+        .args(extra)
         .spawn()
         .map(|_| ())
         .map_err(|e| crate::tr!("Impossible de lancer le recomp: {e}", "Couldn't start the recomp: {e}"))
@@ -2382,7 +2383,8 @@ fn launch_retrac(exe_path: Option<&str>) -> Result<(), String> {
     if let Some(dir) = Path::new(exe).parent() {
         cmd.current_dir(dir);
     }
-    cmd.spawn()
+    crate::platform::host_env(&mut cmd)
+        .spawn()
         .map(|_| ())
         .map_err(|e| crate::tr!("Impossible de lancer Retrac : {e}", "Couldn't start Retrac: {e}"))
 }
@@ -2703,7 +2705,8 @@ pub fn launch_external_launcher_game(
             if !extra_tokens.is_empty() {
                 cmd.args(&extra_tokens);
             }
-            cmd.spawn()
+            crate::platform::host_env(&mut cmd)
+                .spawn()
                 .map_err(|e| format!("Failed to launch Roblox via Sober Flatpak: {e}"))?;
             return Ok(());
         }
@@ -2738,7 +2741,8 @@ pub fn launch_external_launcher_game(
     if !extra_tokens.is_empty() {
         cmd.args(&extra_tokens);
     }
-    cmd.spawn()
+    crate::platform::host_env(&mut cmd)
+        .spawn()
         .map_err(|e| crate::tr!("Impossible de lancer {exe}: {e}", "Couldn't start {exe}: {e}"))?;
     Ok(())
 }
