@@ -1547,6 +1547,20 @@ fn bench_hold() -> bool {
     BENCH_HOLD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// A fullscreen app that looks like a game is in front (not a browser, not a
+/// system window): a game Kuro doesn't know.
+#[cfg(target_os = "windows")]
+pub fn fullscreen_game_in_front() -> bool {
+    detect_foreground_pid_and_info().is_some_and(|(_, name, _, fullscreen)| {
+        fullscreen && !is_sensitive_process(&name) && !is_throttlable_background_app(&name)
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn fullscreen_game_in_front() -> bool {
+    false
+}
+
 /// One pass of the real-time daemon. Does nothing on the desktop: a session
 /// starts when a fullscreen app (not a browser, not a system process) is in
 /// the foreground or the watcher reports a library game, and is fully

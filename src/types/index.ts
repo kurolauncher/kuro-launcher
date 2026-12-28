@@ -138,8 +138,7 @@ export interface CaptureSettings {
   quality: "low" | "medium" | "high";
   resolution: "native" | "1440p" | "1080p" | "720p";
   include_cursor: boolean;
-  auto_start_replay: boolean;
-  auto_record_on_game: boolean;
+  record_without_game: boolean;
   auto_clip_achievements: boolean;
   auto_clip_cs2_gsi: boolean;
   auto_clip_dota2_gsi: boolean;
@@ -294,6 +293,13 @@ export interface CaptureItem {
   markers: ClipMarker[];
 }
 
+export interface CaptureTest {
+  encoder: string;
+  video: "ok" | "black";
+  sound: "ok" | "silent" | "missing" | "off";
+  mic: "ok" | "missing" | "off";
+}
+
 export interface ReplayStatus {
   active: boolean;
   encoder: string;
@@ -307,6 +313,11 @@ export interface ReplayStatus {
   audio_active: boolean;
   mic_active: boolean;
   audio_device: string;
+  /** Recording without the sound that was asked for. */
+  audio_missing: boolean;
+  clips_enabled: boolean;
+  /** Started by hand, without a game. */
+  manual: boolean;
   active_game: string | null;
   last_error: string | null;
   last_event: string | null;

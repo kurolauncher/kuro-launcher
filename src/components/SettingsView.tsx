@@ -917,6 +917,28 @@ export function SettingsView({
                   </div>
                 </div>
 
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      {pick("Enregistrer aussi sans jeu", "Record without a game too", "Grabar también sin juego", "Auch ohne Spiel aufnehmen", "Nagrywaj też bez gry")}
+                    </div>
+                    <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                      {pick(
+                        "Désactivé, Kuro n'enregistre que pendant tes jeux, et ton PC reste au repos le reste du temps.",
+                        "When off, Kuro only records while you play, and your PC rests the remaining time.",
+                        "Desactivado, Kuro solo graba mientras juegas y el PC descansa el resto del tiempo.",
+                        "Wenn aus, nimmt Kuro nur beim Spielen auf, und dein PC hat sonst Ruhe.",
+                        "Gdy wyłączone, Kuro nagrywa tylko podczas gry, a przez resztę czasu komputer odpoczywa."
+                      )}
+                    </div>
+                  </div>
+                  <CorbelSwitch
+                    on={settings.capture.record_without_game ?? false}
+                    label={pick("Enregistrer aussi sans jeu", "Record without a game too", "Grabar también sin juego", "Auch ohne Spiel aufnehmen", "Nagrywaj też bez gry")}
+                    onChange={(v) => void applyCapturePatch({ record_without_game: v })}
+                  />
+                </div>
+
                 {platform?.os === "windows" && (
                   <div className="rounded-2xl bg-white/[0.05] p-5 flex items-center justify-between gap-4">
                     <div>

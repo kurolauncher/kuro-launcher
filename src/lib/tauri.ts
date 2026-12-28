@@ -23,6 +23,7 @@ import type {
   UserPluginSource,
   WineRunner,
   ProfileCustomization,
+  CaptureTest,
   ReplayStatus,
   ShareLinkResult,
   SteamSocialData,
@@ -350,6 +351,7 @@ export const api = {
   startReplayBuffer: () => invoke<ReplayStatus>("start_replay_buffer"),
   /** Installs ffmpeg if needed, clears cached probes and restarts the replay buffer. */
   repairCapture: () => invoke<ReplayStatus>("repair_capture"),
+  testCapture: () => invoke<CaptureTest>("test_capture"),
   updateDevTheme: (theme: string, unlocked: boolean, options: Record<string, boolean>) =>
     invoke<AppSettings>("update_dev_theme", { theme, unlocked, options }),
   stopReplayBuffer: () => invoke<ReplayStatus>("stop_replay_buffer"),

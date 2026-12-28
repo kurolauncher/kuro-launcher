@@ -36,6 +36,8 @@ mod riot_launch;
 mod roblox_games;
 mod screen_probe;
 mod steam_accounts;
+#[cfg(target_os = "windows")]
+mod system_sound;
 mod protect;
 mod storage;
 mod telemetry;
@@ -101,8 +103,9 @@ pub fn run() {
             if let Err(e) = tray::init(&handle) {
                 eprintln!("tray icon unavailable: {e}");
             }
-            // Replay stays on while clipping is enabled: clips must never miss a moment.
-            if settings.capture.clips_enabled {
+            // The watcher starts the replay with a game; here only for those who
+            // want it on the desktop too.
+            if settings.capture.clips_enabled && settings.capture.record_without_game {
                 let bg = handle.clone();
                 std::thread::spawn(move || {
                     let _ = capture::start_replay_buffer(&bg);
@@ -230,6 +233,7 @@ pub fn run() {
             get_platform_info,
             install_ffmpeg,
             repair_capture,
+            commands::test_capture,
             update_dev_theme,
             debug_log,
             get_debug_log_path,

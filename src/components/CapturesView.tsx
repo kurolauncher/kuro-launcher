@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
   Bookmark,
+  Check,
   Copy,
   FolderOpen,
   Link2,
@@ -17,7 +18,7 @@ import {
   Trash2,
   X,
 } from "./icons";
-import type { CaptureItem, ReplayStatus } from "../types";
+import type { CaptureItem, CaptureTest, ReplayStatus } from "../types";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { usePlatformInfo } from "../lib/platformInfo";
@@ -186,6 +187,61 @@ function Kbd({ children, dark = false }: { children: React.ReactNode; dark?: boo
   );
 }
 
+/** What "Test my clips" found, one line per part of the clip. */
+function TestResult({ test }: { test: CaptureTest | { error: string } }) {
+  const { pick } = useI18n();
+  const lines: { good: boolean; text: string }[] = [];
+  if ("error" in test) {
+    lines.push({ good: false, text: test.error });
+  } else {
+    lines.push(
+      test.video === "ok"
+        ? { good: true, text: pick("L'image marche", "Picture works", "La imagen funciona", "Bild funktioniert", "Obraz działa") }
+        : {
+            good: false,
+            text: pick("L'image est noire", "The picture is black", "La imagen está en negro", "Das Bild ist schwarz", "Obraz jest czarny"),
+          }
+    );
+    if (test.sound === "ok") {
+      lines.push({ good: true, text: pick("Le son marche", "Sound works", "El sonido funciona", "Ton funktioniert", "Dźwięk działa") });
+    } else if (test.sound === "silent") {
+      lines.push({
+        good: false,
+        text: pick(
+          "Aucun son entendu : monte le volume du PC ou choisis une autre source dans les réglages",
+          "No sound heard: turn the PC's volume up or pick another source in the settings",
+          "No se oye nada: sube el volumen del PC o elige otra fuente en los ajustes",
+          "Kein Ton gehört: PC lauter stellen oder in den Einstellungen eine andere Quelle wählen",
+          "Nie słychać dźwięku: zwiększ głośność komputera lub wybierz inne źródło w ustawieniach"
+        ),
+      });
+    } else if (test.sound === "missing") {
+      lines.push({
+        good: false,
+        text: pick("Le son n'est pas enregistré", "Sound isn't recorded", "El sonido no se graba", "Der Ton wird nicht aufgenommen", "Dźwięk nie jest nagrywany"),
+      });
+    }
+    if (test.mic === "ok") {
+      lines.push({ good: true, text: pick("Micro enregistré", "Mic recorded", "Micrófono grabado", "Mikrofon wird aufgenommen", "Mikrofon nagrywany") });
+    } else if (test.mic === "missing") {
+      lines.push({
+        good: false,
+        text: pick("Le micro ne répond pas", "The mic doesn't respond", "El micrófono no responde", "Das Mikrofon reagiert nicht", "Mikrofon nie odpowiada"),
+      });
+    }
+  }
+  return (
+    <div role="status" className="w-full flex flex-wrap gap-x-6 gap-y-1.5 border-t border-white/10 pt-4 text-sm">
+      {lines.map((line) => (
+        <span key={line.text} className={`inline-flex items-center gap-2 ${line.good ? "text-white/80" : "text-amber-300"}`}>
+          {line.good ? <Check className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+          {line.text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export function CapturesView({
   captures,
   replayStatus,
@@ -214,6 +270,18 @@ export function CapturesView({
   const { pick, locale } = useI18n();
   const platform = usePlatformInfo();
   const [repair, setRepair] = useState<"idle" | "busy" | { error: string }>("idle");
+  const [test, setTest] = useState<"busy" | CaptureTest | { error: string } | null>(null);
+  const runTest = async () => {
+    setTest("busy");
+    try {
+      setTest(await api.testCapture());
+    } catch (err) {
+      setTest({ error: String(err) });
+    }
+  };
+  // Nothing wrong: it just waits for the next game.
+  const waiting = !replayStatus.active && replayStatus.clips_enabled && replayStatus.ffmpeg_available && !replayStatus.last_error;
+
   const runRepair = async () => {
     setRepair("busy");
     try {
@@ -378,8 +446,9 @@ export function CapturesView({
             </div>
           )}
 
-          {/* Replay is always on: the bar only shows up when it stopped */}
-          {platform?.replay_capture && !replayStatus.active && (
+          {/* In a game with everything fine, nothing to say: no bar */}
+          {platform?.replay_capture &&
+            (!replayStatus.active || replayStatus.audio_missing || replayStatus.manual || test !== null) && (
             <div className="rounded-2xl bg-zinc-900 px-6 py-5 flex flex-wrap items-center gap-x-8 gap-y-4">
               <div className="flex items-center gap-4 min-w-0">
                 <div className="relative w-11 h-11 shrink-0">
@@ -415,7 +484,9 @@ export function CapturesView({
                           `Replay aktiv · ${replayStatus.buffered_secs ?? 0} / ${replayStatus.replay_duration} s`,
                           `Replay włączony · ${replayStatus.buffered_secs ?? 0} / ${replayStatus.replay_duration} s`
                         )
-                      : pick("Replay désactivé", "Replay off", "Replay desactivado", "Replay aus", "Replay wyłączony")}
+                      : waiting
+                        ? pick("Prêt pour ton prochain jeu", "Ready for your next game", "Listo para tu próximo juego", "Bereit für dein nächstes Spiel", "Gotowe na następną grę")
+                        : pick("Replay désactivé", "Replay off", "Replay desactivado", "Replay aus", "Replay wyłączony")}
                   </div>
                   <div className="mt-0.5 text-xs text-white/45 truncate">
                     {replayStatus.active
@@ -430,7 +501,15 @@ export function CapturesView({
                         ]
                           .filter(Boolean)
                           .join(" · ")
-                      : replayStatus.ffmpeg_available
+                      : waiting
+                        ? pick(
+                            "L'enregistrement démarre et s'arrête avec le jeu.",
+                            "Recording starts and stops with the game.",
+                            "La grabación empieza y termina con el juego.",
+                            "Die Aufnahme startet und endet mit dem Spiel.",
+                            "Nagrywanie zaczyna się i kończy razem z grą."
+                          )
+                        : replayStatus.ffmpeg_available
                         ? pick(
                             `Garde les ${replayStatus.replay_duration} dernières secondes prêtes à clipper.`,
                             `Keeps the last ${replayStatus.replay_duration} seconds ready to clip.`,
@@ -440,6 +519,20 @@ export function CapturesView({
                           )
                         : pick("FFmpeg est requis pour le replay.", "FFmpeg is required for replay.", "Se requiere FFmpeg.", "FFmpeg wird benötigt.", "Wymagany jest FFmpeg.")}
                   </div>
+                  {replayStatus.audio_missing && (
+                    <div className="mt-1 flex items-center gap-1.5 text-xs text-amber-300">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {pick(
+                          "Les clips sont enregistrés sans son.",
+                          "Clips are being recorded without sound.",
+                          "Los clips se graban sin sonido.",
+                          "Clips werden ohne Ton aufgenommen.",
+                          "Klipy nagrywają się bez dźwięku."
+                        )}
+                      </span>
+                    </div>
+                  )}
                   {(typeof repair === "object" || replayStatus.last_error) && (
                     <div className="mt-1 flex items-center gap-1.5 text-xs text-white/55">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
@@ -450,6 +543,28 @@ export function CapturesView({
               </div>
 
               <div className="ml-auto flex flex-wrap items-center gap-2">
+                {replayStatus.ffmpeg_available && replayStatus.clips_enabled && (
+                  <button
+                    type="button"
+                    disabled={test === "busy" || togglingReplay}
+                    onClick={() => void runTest()}
+                    className="h-9 px-4 rounded-full text-sm font-semibold text-white bg-white/[0.08] hover:bg-white/[0.14] transition disabled:opacity-40"
+                  >
+                    {test === "busy"
+                      ? pick("Test en cours…", "Testing…", "Probando…", "Test läuft…", "Testowanie…")
+                      : pick("Tester mes clips", "Test my clips", "Probar mis clips", "Clips testen", "Przetestuj klipy")}
+                  </button>
+                )}
+                {replayStatus.active && replayStatus.manual && !replayStatus.active_game && (
+                  <button
+                    type="button"
+                    disabled={togglingReplay || test === "busy"}
+                    onClick={() => void onToggleReplay()}
+                    className="h-9 px-4 rounded-full text-sm font-semibold text-white bg-white/[0.08] hover:bg-white/[0.14] transition disabled:opacity-40"
+                  >
+                    {pick("Arrêter", "Stop", "Detener", "Stoppen", "Zatrzymaj")}
+                  </button>
+                )}
                 {replayStatus.active && (
                   <button
                     onClick={() => void onAddBookmark()}
@@ -486,7 +601,11 @@ export function CapturesView({
                     onClick={() => void onToggleReplay()}
                     className="h-9 px-4 rounded-full bg-white text-zinc-950 text-sm font-semibold hover:bg-zinc-200 transition disabled:opacity-40"
                   >
-                    {pick("Relancer", "Restart", "Reiniciar", "Neu starten", "Uruchom ponownie")}
+                    {waiting
+                      ? pick("Enregistrer maintenant", "Record now", "Grabar ahora", "Jetzt aufnehmen", "Nagrywaj teraz")
+                      : replayStatus.clips_enabled
+                        ? pick("Relancer", "Restart", "Reiniciar", "Neu starten", "Uruchom ponownie")
+                        : pick("Activer les clips", "Turn clips on", "Activar los clips", "Clips einschalten", "Włącz klipy")}
                   </button>
                 )}
                 {replayStatus.active && (
@@ -500,6 +619,8 @@ export function CapturesView({
                   </button>
                 )}
               </div>
+
+              {test !== null && test !== "busy" && <TestResult test={test} />}
             </div>
           )}
 

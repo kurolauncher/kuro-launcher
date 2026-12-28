@@ -155,10 +155,9 @@ pub struct CaptureSettings {
     pub resolution: String,
     #[serde(default = "default_true")]
     pub include_cursor: bool,
+    /// Keeps the replay running on the desktop too, not only while a game runs.
     #[serde(default)]
-    pub auto_start_replay: bool,
-    #[serde(default = "default_true")]
-    pub auto_record_on_game: bool,
+    pub record_without_game: bool,
     #[serde(default = "default_true")]
     pub auto_clip_achievements: bool,
     #[serde(default)]
@@ -224,8 +223,7 @@ impl Default for CaptureSettings {
             quality: default_quality(),
             resolution: default_resolution(),
             include_cursor: true,
-            auto_start_replay: false,
-            auto_record_on_game: true,
+            record_without_game: false,
             auto_clip_achievements: true,
             auto_clip_cs2_gsi: true,
             auto_clip_dota2_gsi: false,
@@ -599,6 +597,18 @@ pub struct CaptureItem {
     pub markers: Vec<ClipMarker>,
 }
 
+/// What "Test my clips" found in a few recorded seconds.
+#[derive(Debug, Clone, Serialize)]
+pub struct CaptureTest {
+    pub encoder: String,
+    /// "ok" or "black".
+    pub video: String,
+    /// "ok", "silent" (recorded, but nothing heard), "missing" or "off".
+    pub sound: String,
+    /// "ok", "missing" or "off".
+    pub mic: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayStatus {
     pub active: bool,
@@ -618,6 +628,14 @@ pub struct ReplayStatus {
     pub mic_active: bool,
     #[serde(default)]
     pub audio_device: String,
+    /// Recording without the sound that was asked for.
+    #[serde(default)]
+    pub audio_missing: bool,
+    #[serde(default)]
+    pub clips_enabled: bool,
+    /// Started by hand, without a game.
+    #[serde(default)]
+    pub manual: bool,
     #[serde(default)]
     pub active_game: Option<String>,
     #[serde(default)]

@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -41,6 +41,8 @@ struct ReplayState {
     audio_active: bool,
     mic_active: bool,
     audio_device: String,
+    /// Sound was asked for (and possible), whether or not it was obtained.
+    audio_wanted: bool,
     buffer_dir: Option<PathBuf>,
     active_game: Option<String>,
     last_error: Option<String>,
@@ -56,6 +58,7 @@ impl Default for ReplayState {
             audio_active: false,
             mic_active: false,
             audio_device: String::new(),
+            audio_wanted: false,
             buffer_dir: None,
             active_game: None,
             last_error: None,
@@ -101,6 +104,20 @@ pub fn take_match_clip_counts() -> (u32, u32) {
     (MATCH_CLIPS.swap(0, Ordering::Relaxed), MATCH_AUTO_CLIPS.swap(0, Ordering::Relaxed))
 }
 /// Label of the last pipeline that recorded successfully, tried first next time.
+/// The user pressed "Record now": keeps going without a game.
+static MANUAL: AtomicBool = AtomicBool::new(false);
+/// "Test my clips" is running.
+static TESTING: AtomicBool = AtomicBool::new(false);
+
+pub fn set_manual_recording(on: bool) {
+    MANUAL.store(on, Ordering::SeqCst);
+}
+
+/// Recording was asked for by hand (or by the clip test), game or not.
+pub fn wanted_without_game() -> bool {
+    MANUAL.load(Ordering::SeqCst) || TESTING.load(Ordering::SeqCst)
+}
+
 static LAST_GOOD_PIPELINE: Mutex<Option<String>> = Mutex::new(None);
 
 fn state_mutex() -> &'static Mutex<ReplayState> {
@@ -436,6 +453,10 @@ fn input_queue_args(size: &str) -> Vec<String> {
 
 /// ffmpeg input args for one audio capture device (DirectShow on Windows, PulseAudio/PipeWire on Linux).
 fn audio_input_args(device: &str) -> Vec<String> {
+    #[cfg(target_os = "windows")]
+    if device == SYSTEM_SOUND {
+        return crate::system_sound::ffmpeg_input();
+    }
     #[cfg(target_os = "linux")]
     {
         let mut args = input_queue_args("512");
@@ -456,9 +477,21 @@ fn audio_input_args(device: &str) -> Vec<String> {
     }
 }
 
+/// Windows' own sound (system_sound.rs), instead of a DirectShow device.
+#[cfg(target_os = "windows")]
+const SYSTEM_SOUND: &str = "auto";
+
 fn resolve_system_audio_device(requested: &str, available: &[String]) -> Option<String> {
     let req = requested.trim();
-    if req.eq_ignore_ascii_case("none") || available.is_empty() {
+    if req.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    // "Auto", or a chosen device that is gone.
+    #[cfg(target_os = "windows")]
+    if !available.iter().any(|d| d.eq_ignore_ascii_case(req)) {
+        return Some(SYSTEM_SOUND.to_string());
+    }
+    if available.is_empty() {
         return None;
     }
 
@@ -554,6 +587,7 @@ pub fn get_replay_status(app: &AppHandle) -> ReplayStatus {
                 guard.encoder.clear();
                 guard.audio_active = false;
                 guard.mic_active = false;
+                guard.audio_wanted = false;
                 guard.audio_device.clear();
             }
         }
@@ -582,6 +616,9 @@ pub fn get_replay_status(app: &AppHandle) -> ReplayStatus {
         audio_active: guard.audio_active,
         mic_active: guard.mic_active,
         audio_device: guard.audio_device.clone(),
+        audio_missing: active && guard.audio_wanted && !guard.audio_active,
+        clips_enabled: cap_cfg.clips_enabled,
+        manual: MANUAL.load(Ordering::SeqCst),
         active_game: guard.active_game.clone(),
         last_error: guard.last_error.clone(),
         last_event: guard.last_event.clone(),
@@ -597,6 +634,7 @@ pub fn stop_replay_buffer_process() {
     guard.encoder.clear();
     guard.audio_active = false;
     guard.mic_active = false;
+    guard.audio_wanted = false;
     guard.audio_device.clear();
     guard.bookmarks.clear();
     if let Some(dir) = &guard.buffer_dir {
@@ -619,6 +657,8 @@ fn quality_cq(quality: &str) -> &'static str {
 
 struct PipelineSpec {
     label: String,
+    /// The device giving the PC's sound.
+    sys: Option<String>,
     has_audio: bool,
     has_mic: bool,
     args: Vec<String>,
@@ -858,17 +898,17 @@ fn audio_graph(
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
     let mic_filter = if mic_ns { ",highpass=f=80,afftdn=nf=-25" } else { "" };
     let norm = "aresample=async=1:first_pts=0,aformat=channel_layouts=stereo";
+    // The microphone first: it takes a while to open, and the PC's sound must
+    // start as close as possible to the first frame.
     let mut inputs = Vec::new();
     let mut next_idx = first_idx;
-    let sys_idx = sys.map(|s| {
-        inputs.extend(audio_input_args(s));
+    let mut add = |device: &str| {
+        inputs.extend(audio_input_args(device));
         next_idx += 1;
         next_idx - 1
-    });
-    let mic_idx = mic.map(|m| {
-        inputs.extend(audio_input_args(m));
-        next_idx
-    });
+    };
+    let mic_idx = mic.map(&mut add);
+    let sys_idx = sys.map(&mut add);
 
     let chain = match (sys_idx, mic_idx) {
         (Some(si), Some(mi)) => format!(
@@ -924,7 +964,7 @@ fn build_video_pipelines(
                 args.extend(["-map".into(), "[vout]".into()]);
                 args.extend(maps);
                 args.extend(enc_args.iter().cloned());
-                list.push(PipelineSpec { label, has_audio, has_mic, args });
+                list.push(PipelineSpec { label, sys: sys.map(str::to_string), has_audio, has_mic, args });
             };
 
             // 1) Zero-copy: NVENC and AMF take D3D11 textures directly; QSV maps them.
@@ -1001,6 +1041,7 @@ fn build_video_pipelines(
             }
             list.push(PipelineSpec {
                 label: if light { "x264 light".to_string() } else { (*enc_label).to_string() },
+                sys: sys.map(str::to_string),
                 has_audio,
                 has_mic,
                 args,
@@ -1015,6 +1056,14 @@ fn build_video_pipelines(
         append_audio_mode(&mut out, sys_audio, None);
     } else if mic_audio.is_some() {
         append_audio_mode(&mut out, None, mic_audio);
+    }
+    // The chosen device gives nothing: Windows' own sound instead of no sound.
+    #[cfg(target_os = "windows")]
+    if sys_audio.is_some_and(|d| d != SYSTEM_SOUND) {
+        if mic_audio.is_some() {
+            append_audio_mode(&mut out, Some(SYSTEM_SOUND), mic_audio);
+        }
+        append_audio_mode(&mut out, Some(SYSTEM_SOUND), None);
     }
     // Always include video-only fallback so recording never fails due to audio driver errors
     append_audio_mode(&mut out, None, None);
@@ -1036,6 +1085,114 @@ pub fn repair_capture(app: &AppHandle) -> Result<ReplayStatus, String> {
     *LAST_GOOD_PIPELINE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     stop_replay_buffer(app);
     start_replay_buffer(app)
+}
+
+struct PipelineFailure {
+    message: String,
+    /// It ran but recorded nothing (as opposed to refusing to start).
+    stalled: bool,
+}
+
+/// Which pipelines to try again after `fallback` worked: the first ones with
+/// sound, then the first without, and the fallback itself last.
+fn second_chances<'a>(stalled: &[&'a PipelineSpec], fallback: &'a PipelineSpec) -> Vec<&'a PipelineSpec> {
+    let mut again: Vec<&PipelineSpec> = Vec::new();
+    // Each try can take 4 s: only a few.
+    again.extend(stalled.iter().take(2));
+    // The same capture as the fallback, with the sound it lacks.
+    if let Some(same) = stalled.iter().rev().find(|s| s.label == fallback.label && s.has_audio && !fallback.has_audio) {
+        if !again.iter().any(|s| std::ptr::eq(*s, *same)) {
+            again.push(same);
+        }
+    }
+    again.push(fallback);
+    again
+}
+
+/// Starts ffmpeg with this pipeline; Ok once it really records.
+fn try_pipeline(spec: &PipelineSpec, gop: &str, wrap_count: &str, buf_dir: &Path) -> Result<Child, PipelineFailure> {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
+    cmd.args(&spec.args);
+    cmd.args([
+        "-g",
+        gop,
+        "-f",
+        "segment",
+        "-segment_time",
+        &SEGMENT_SECS.to_string(),
+        "-segment_wrap",
+        wrap_count,
+        "-segment_format",
+        "mpegts",
+        "-reset_timestamps",
+        "1",
+    ]);
+    cmd.arg(buf_dir.join("seg_%03d.ts"));
+    let piped_sound = spec.args.iter().any(|a| a == "pipe:0");
+    cmd.stdin(if piped_sound { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::null()).stderr(Stdio::piped());
+    crate::platform::below_normal_priority(&mut cmd);
+
+    let mut child = cmd.spawn().map_err(|e| PipelineFailure { message: e.to_string(), stalled: false })?;
+    crate::platform::tie_to_app_lifetime(&child);
+    #[cfg(target_os = "windows")]
+    if let Some(stdin) = child.stdin.take() {
+        crate::system_sound::feed(stdin);
+    }
+
+    let stderr_tail = Arc::new(Mutex::new(String::new()));
+    if let Some(stderr) = child.stderr.take() {
+        let tail_clone = Arc::clone(&stderr_tail);
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                *tail_clone.lock().unwrap_or_else(|e| e.into_inner()) = line;
+            }
+        });
+    }
+
+    let mut exited_early = false;
+    for _ in 0..18 {
+        std::thread::sleep(Duration::from_millis(200));
+        if !matches!(child.try_wait(), Ok(None)) {
+            exited_early = true;
+            break;
+        }
+        let recorded = fs::read_dir(buf_dir).is_ok_and(|rd| {
+            rd.flatten().any(|e| {
+                e.path().extension().and_then(|x| x.to_str()) == Some("ts")
+                    && fs::metadata(e.path()).is_ok_and(|m| m.len() > 4096)
+            })
+        });
+        if recorded {
+            return Ok(child);
+        }
+    }
+
+    if !exited_early {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    let tail = stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).trim().to_string();
+    let message = if tail.is_empty() && !exited_early {
+        crate::tr!("{}: aucune trame capturée", "{}: no frame captured", spec.label)
+    } else {
+        tail
+    };
+    log_skipped_pipeline(buf_dir, spec, &message);
+    clear_buffer_ts(buf_dir);
+    Err(PipelineFailure { message, stalled: !exited_early })
+}
+
+/// Why each pipeline was skipped, so a fallback to a heavier one can be explained.
+fn log_skipped_pipeline(buf_dir: &Path, spec: &PipelineSpec, message: &str) {
+    use std::io::Write;
+    let path = buf_dir.join("replay.log");
+    // Only the recent past matters: start over past 256 KB.
+    let full = fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024);
+    let file = fs::OpenOptions::new().create(true).write(true).append(!full).truncate(full).open(&path);
+    if let Ok(mut log) = file {
+        let _ = writeln!(log, "{} {} ({}): {message}", now_unix(), spec.label, if spec.has_audio { "audio" } else { "video" });
+    }
 }
 
 pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
@@ -1082,9 +1239,14 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
 
     let buf_dir = buffer_dir(app)?;
     clear_buffer_ts(&buf_dir);
-    let seg_pattern = buf_dir.join("seg_%03d.ts").to_string_lossy().to_string();
 
-    let available_devs = list_audio_devices();
+    // Listing them runs ffmpeg: only when a device was picked.
+    let picked = |device: &str| !matches!(device.trim().to_ascii_lowercase().as_str(), "" | "none" | "auto");
+    let available_devs = if cfg!(not(target_os = "windows")) || picked(&cap_cfg.audio_device) || picked(&cap_cfg.mic_device) {
+        list_audio_devices()
+    } else {
+        Vec::new()
+    };
     let sys_audio = resolve_system_audio_device(&cap_cfg.audio_device, &available_devs);
     let mic_audio = resolve_mic_device(&cap_cfg.mic_device, &available_devs, sys_audio.as_deref());
 
@@ -1105,121 +1267,58 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         pipelines.sort_by_key(|p| p.label != good);
     }
 
+    let audio_wanted = sys_audio.is_some() || mic_audio.is_some();
     let mut last_stderr_msg = String::new();
+    let mut recording: Option<(Child, &PipelineSpec)> = None;
+    // Better ones that recorded nothing. Often not their fault: a game changing
+    // the display mode stops every capture for a few seconds.
+    let mut stalled: Vec<&PipelineSpec> = Vec::new();
 
-    for spec in pipelines {
-        let mut cmd = Command::new("ffmpeg");
-        cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
-        cmd.args(&spec.args);
-        cmd.args([
-            "-g",
-            &gop_str,
-            "-f",
-            "segment",
-            "-segment_time",
-            &SEGMENT_SECS.to_string(),
-            "-segment_wrap",
-            &wrap_count,
-            "-segment_format",
-            "mpegts",
-            "-reset_timestamps",
-            "1",
-            &seg_pattern,
-        ]);
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        crate::platform::below_normal_priority(&mut cmd);
-
-        let Ok(mut child) = cmd.spawn() else {
-            continue;
-        };
-        crate::platform::tie_to_app_lifetime(&child);
-
-        let stderr_tail = Arc::new(Mutex::new(String::new()));
-        if let Some(stderr) = child.stderr.take() {
-            let tail_clone = Arc::clone(&stderr_tail);
-            std::thread::spawn(move || {
-                let reader = BufReader::new(stderr);
-                for line in reader.lines().map_while(Result::ok) {
-                    if let Ok(mut g) = tail_clone.lock() {
-                        *g = line;
-                    }
+    for spec in &pipelines {
+        match try_pipeline(spec, &gop_str, &wrap_count, &buf_dir) {
+            Ok(child) => {
+                recording = Some((child, spec));
+                break;
+            }
+            Err(failure) => {
+                if failure.stalled {
+                    stalled.push(spec);
                 }
-            });
-        }
-
-        let mut healthy = false;
-        let mut exited_early = false;
-        for _ in 0..18 {
-            std::thread::sleep(Duration::from_millis(200));
-            match child.try_wait() {
-                Ok(None) => {
-                    if fs::read_dir(&buf_dir)
-                        .ok()
-                        .map(|rd| {
-                            rd.flatten().any(|e| {
-                                e.path().extension().and_then(|x| x.to_str()) == Some("ts")
-                                    && e.metadata().map(|m| m.len() > 4096).unwrap_or(false)
-                            })
-                        })
-                        .unwrap_or(false)
-                    {
-                        healthy = true;
-                        break;
-                    }
-                }
-                _ => {
-                    exited_early = true;
-                    break;
-                }
+                last_stderr_msg = failure.message;
             }
         }
+    }
 
-        if healthy {
-            let audio_label = if spec.has_audio {
-                sys_audio.clone().or_else(|| mic_audio.clone()).unwrap_or_default()
-            } else {
-                String::new()
-            };
-            let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
-            guard.child = Some(child);
-            guard.encoder = spec.label.clone();
-            guard.audio_active = spec.has_audio;
-            guard.mic_active = spec.has_mic;
-            guard.audio_device = audio_label;
-            guard.buffer_dir = Some(buf_dir);
-            guard.last_error = None;
-            guard.last_event = Some(crate::tr!(
-                "Buffer actif ({}{}{})", "Buffer active ({}{}{})",
-                spec.label,
-                if spec.has_audio { " + Audio" } else { "" },
-                if spec.has_mic { " + Micro" } else { "" }
-            ));
-            drop(guard);
-            *LAST_GOOD_PIPELINE.lock().unwrap_or_else(|e| e.into_inner()) = Some(spec.label.clone());
-            return Ok(get_replay_status(app));
-        }
-
-        if !exited_early {
-            let _ = child.kill();
-        }
+    // The screen answers again: give the best ones a second chance, or the
+    // whole session would stay on a fallback (no sound, or a heavier encoding).
+    if let Some((mut child, fallback)) = recording.take_if(|_| !stalled.is_empty()) {
+        let _ = child.kill();
         let _ = child.wait();
-        if let Ok(g) = stderr_tail.lock() {
-            if !g.trim().is_empty() {
-                last_stderr_msg = g.trim().to_string();
-            } else if !exited_early {
-                last_stderr_msg = crate::tr!("{}: aucune trame capturée", "{}: no frame captured", spec.label);
-            }
-        }
-        // Why each pipeline was skipped, so a fallback to a heavier one can be explained.
-        if let Ok(mut log) = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(buf_dir.join("replay.log"))
-        {
-            use std::io::Write;
-            let _ = writeln!(log, "{} {} ({}): {last_stderr_msg}", now_unix(), spec.label, if spec.has_audio { "audio" } else { "video" });
-        }
         clear_buffer_ts(&buf_dir);
+        recording = second_chances(&stalled, fallback)
+            .into_iter()
+            .find_map(|spec| try_pipeline(spec, &gop_str, &wrap_count, &buf_dir).ok().map(|child| (child, spec)));
+    }
+
+    if let Some((child, spec)) = recording {
+        let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+        guard.child = Some(child);
+        guard.encoder = spec.label.clone();
+        guard.audio_active = spec.has_audio;
+        guard.mic_active = spec.has_mic;
+        guard.audio_wanted = audio_wanted;
+        guard.audio_device = spec.sys.clone().or_else(|| mic_audio.clone().filter(|_| spec.has_mic)).unwrap_or_default();
+        guard.buffer_dir = Some(buf_dir);
+        guard.last_error = None;
+        guard.last_event = Some(crate::tr!(
+            "Buffer actif ({}{}{})", "Buffer active ({}{}{})",
+            spec.label,
+            if spec.has_audio { " + Audio" } else { "" },
+            if spec.has_mic { " + Micro" } else { "" }
+        ));
+        drop(guard);
+        *LAST_GOOD_PIPELINE.lock().unwrap_or_else(|e| e.into_inner()) = Some(spec.label.clone());
+        return Ok(get_replay_status(app));
     }
 
     let final_err = if last_stderr_msg.is_empty() {
@@ -1482,7 +1581,7 @@ pub fn save_replay_clip_with_meta(
     }
     let status = get_replay_status(app);
     if !status.active {
-        return Err(crate::tr!("Activez d'abord le Replay pour sauvegarder un clip", "Turn on Replay first to save a clip"));
+        return Err(crate::tr!("Rien à clipper : Kuro enregistre pendant tes jeux", "Nothing to clip: Kuro records while you play"));
     }
 
     let _lock = export_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -1667,17 +1766,132 @@ pub fn set_clips_enabled(app: &AppHandle, enabled: bool) -> Result<crate::models
 /// Starts or stops the replay buffer and hotkeys to match `clips_enabled`.
 pub fn apply_clips_enabled(app: &AppHandle, settings: &CaptureSettings) {
     let _ = sync_global_shortcuts(app, settings);
-    if settings.clips_enabled {
+    if settings.clips_enabled && !settings.record_without_game {
+        // The watcher starts it with the game.
+        let _ = app.emit("replay-status-changed", get_replay_status(app));
+    } else if settings.clips_enabled {
         let bg = app.clone();
         std::thread::spawn(move || {
             let _ = start_replay_buffer(&bg);
             let _ = bg.emit("replay-status-changed", get_replay_status(&bg));
         });
     } else {
+        set_manual_recording(false);
         let status = stop_replay_buffer(app);
         let _ = app.emit("replay-status-changed", status);
     }
     crate::tray::refresh(app);
+}
+
+/// Records about 5 seconds, with a chime playing, then checks the picture and
+/// the sound of what was recorded. Nothing is kept.
+pub fn test_capture(app: &AppHandle) -> Result<crate::models::CaptureTest, String> {
+    struct Testing;
+    impl Drop for Testing {
+        fn drop(&mut self) {
+            TESTING.store(false, Ordering::SeqCst);
+        }
+    }
+    if TESTING.swap(true, Ordering::SeqCst) {
+        return Err(crate::tr!("Un test est déjà en cours", "A test is already running"));
+    }
+    let _testing = Testing;
+
+    let was_active = get_replay_status(app).active;
+    let status = start_replay_buffer(app)?;
+    let started = SystemTime::now();
+    std::thread::sleep(Duration::from_millis(1500));
+    overlay::play_chime("clip");
+    std::thread::sleep(Duration::from_millis(1500));
+    overlay::play_chime("clip");
+    std::thread::sleep(Duration::from_millis(2500));
+
+    let result = check_recording(app, started);
+    if !was_active {
+        stop_replay_buffer(app);
+    }
+    let _ = app.emit("replay-status-changed", get_replay_status(app));
+    let (black, loudest) = result?;
+
+    let capture = load_settings(app).capture;
+    let off = |device: &str| matches!(device.trim().to_ascii_lowercase().as_str(), "" | "none");
+    Ok(crate::models::CaptureTest {
+        encoder: status.encoder,
+        video: if black { "black" } else { "ok" }.to_string(),
+        sound: if off(&capture.audio_device) {
+            "off"
+        } else if !status.audio_active || loudest.is_none() {
+            "missing"
+        } else if loudest.is_some_and(|db| db < -60.0) {
+            "silent"
+        } else {
+            "ok"
+        }
+        .to_string(),
+        mic: if off(&capture.mic_device) {
+            "off"
+        } else if status.mic_active {
+            "ok"
+        } else {
+            "missing"
+        }
+        .to_string(),
+    })
+}
+
+/// Is the picture black, and how loud is the loudest sound (dB, None without a
+/// sound track), in what was recorded since `since`?
+fn check_recording(app: &AppHandle, since: SystemTime) -> Result<(bool, Option<f64>), String> {
+    let dir = buffer_dir(app)?;
+    let nothing = || crate::tr!("Aucune image enregistrée", "Nothing was recorded");
+    let segments: Vec<Segment> = replay_segments(&dir, SystemTime::now())
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|s| s.end > since)
+        .collect();
+    if segments.is_empty() {
+        return Err(nothing());
+    }
+    let list = dir.join("test.txt");
+    fs::write(&list, concat_list(&segments)).map_err(|e| e.to_string())?;
+    let run = |filters: &[&str]| {
+        Command::new("ffmpeg")
+            .args(["-hide_banner", "-nostdin", "-f", "concat", "-safe", "0", "-i"])
+            .arg(&list)
+            .args(filters)
+            .args(["-f", "null", "-"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .no_window()
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stderr).to_string())
+            .map_err(|e| e.to_string())
+    };
+    let video = run(&["-an", "-vf", "fps=2,scale=320:-2,blackframe=amount=98:threshold=20"]);
+    let audio = run(&["-vn", "-af", "volumedetect"]);
+    let _ = fs::remove_file(&list);
+    let (frames, black) = count_black_frames(&video?);
+    if frames == 0 {
+        return Err(nothing());
+    }
+    Ok((black >= frames, loudest_db(&audio?)))
+}
+
+/// Frames read, and how many were black, from ffmpeg's report.
+fn count_black_frames(report: &str) -> (usize, usize) {
+    let black = report.matches("pblack:").count();
+    let frames = report
+        .rsplit("frame=")
+        .next()
+        .filter(|_| report.contains("frame="))
+        .and_then(|rest| rest.split_whitespace().next()?.parse().ok())
+        .unwrap_or(0);
+    (frames, black)
+}
+
+/// volumedetect's max_volume.
+fn loudest_db(report: &str) -> Option<f64> {
+    report.split("max_volume:").nth(1)?.split_whitespace().next()?.parse().ok()
 }
 
 pub fn save_replay_clip(app: &AppHandle) -> Result<CaptureItem, String> {
@@ -3036,6 +3250,72 @@ fn notify_capture_result(app: &AppHandle, result: Result<CaptureItem, String>, k
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn spec(label: &str, sound: bool) -> PipelineSpec {
+        PipelineSpec { label: label.into(), sys: None, has_audio: sound, has_mic: false, args: Vec::new() }
+    }
+
+    #[test]
+    fn a_fallback_gives_way_to_what_stalled() {
+        let (best, sound, other, fallback) = (spec("A", true), spec("B", true), spec("C", true), spec("B", false));
+        let labels = |v: Vec<&PipelineSpec>| v.iter().map(|s| (s.label.clone(), s.has_audio)).collect::<Vec<_>>();
+        assert_eq!(
+            labels(second_chances(&[&best, &other, &sound], &fallback)),
+            [("A".into(), true), ("C".into(), true), ("B".into(), true), ("B".into(), false)]
+        );
+        // Already in the first ones: not twice.
+        assert_eq!(labels(second_chances(&[&sound], &fallback)), [("B".into(), true), ("B".into(), false)]);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_sound_needs_no_device() {
+        assert_eq!(resolve_system_audio_device("auto", &[]).as_deref(), Some(SYSTEM_SOUND));
+        assert_eq!(resolve_system_audio_device("Unplugged", &["Other".into()]).as_deref(), Some(SYSTEM_SOUND));
+        assert_eq!(resolve_system_audio_device("Other", &["Other".into()]).as_deref(), Some("Other"));
+        assert_eq!(resolve_system_audio_device("none", &["Other".into()]), None);
+        // The mic opens first, so the PC's sound starts with the picture.
+        let (inputs, _, _) = audio_graph(0, Some(SYSTEM_SOUND), Some("Mic"), false);
+        let mic = inputs.iter().position(|a| a == "audio=Mic");
+        assert!(mic.is_some() && mic < inputs.iter().position(|a| a == "pipe:0"));
+    }
+
+    #[test]
+    fn reads_the_clip_test_reports() {
+        let black = "[Parsed_blackframe_2 @ 0] frame:0 pblack:100 pts:0\n[Parsed_blackframe_2 @ 0] frame:1 pblack:100 pts:1\nframe=    2 fps=0.0 q=-0.0 Lsize=N/A";
+        assert_eq!(count_black_frames(black), (2, 2));
+        assert_eq!(count_black_frames("frame=   10 fps=0.0 q=-0.0"), (10, 0));
+        assert_eq!(count_black_frames("Error opening input"), (0, 0));
+        assert_eq!(loudest_db("[Parsed_volumedetect_0 @ 0] max_volume: -28.6 dB"), Some(-28.6));
+        assert_eq!(loudest_db("Output file does not contain any stream"), None);
+    }
+
+    /// Real screen and sound of this PC, in a temporary folder that is removed.
+    /// Run by hand: cargo test records_with_sound -- --ignored --nocapture
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore]
+    fn records_with_sound() {
+        let dir = std::env::temp_dir().join(format!("kuro-sound-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let specs = build_video_pipelines(60, "h264", "1", "23", None, Some(SYSTEM_SOUND), None, false);
+        let mut child = try_pipeline(&specs[0], "60", "30", &dir).map_err(|e| e.message).unwrap();
+        let begin = Instant::now();
+        overlay::play_chime("clip");
+        std::thread::sleep(Duration::from_secs(8));
+        let _ = child.kill();
+        let _ = child.wait();
+        let mut files: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "ts")).collect();
+        files.sort();
+        println!("{} after {:?}", specs[0].label, begin.elapsed());
+        for f in &files {
+            let out = Command::new("ffmpeg").args(["-hide_banner", "-i"]).arg(f).args(["-vn", "-af", "volumedetect", "-f", "null", "-"]).output().unwrap();
+            println!("{:?} loudest {:?} dB", f.file_name().unwrap(), loudest_db(&String::from_utf8_lossy(&out.stderr)));
+            let probe = Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "csv=p=0"]).arg(f).output().unwrap();
+            println!("  {}", String::from_utf8_lossy(&probe.stdout).split_whitespace().collect::<Vec<_>>().join(" | "));
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn at(secs: f64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs_f64(1_000_000.0 + secs)

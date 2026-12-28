@@ -2600,7 +2600,18 @@ pub fn get_replay_status(app: AppHandle) -> ReplayStatus {
 
 #[tauri::command(async)]
 pub fn start_replay_buffer(app: AppHandle) -> Result<ReplayStatus, String> {
-    capture::start_replay_buffer(&app)
+    // Asked by hand: stays on without a game, until stopped. Set first, or the
+    // watcher could stop it while it starts.
+    capture::set_manual_recording(true);
+    capture::start_replay_buffer(&app).inspect_err(|_| capture::set_manual_recording(false))
+}
+
+/// Records a few seconds and says whether picture and sound are really there.
+#[tauri::command]
+pub async fn test_capture(app: AppHandle) -> Result<crate::models::CaptureTest, String> {
+    tauri::async_runtime::spawn_blocking(move || capture::test_capture(&app))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2612,6 +2623,7 @@ pub async fn repair_capture(app: AppHandle) -> Result<ReplayStatus, String> {
 
 #[tauri::command(async)]
 pub fn stop_replay_buffer(app: AppHandle) -> ReplayStatus {
+    capture::set_manual_recording(false);
     capture::stop_replay_buffer(&app)
 }
 

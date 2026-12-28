@@ -20,6 +20,7 @@ export interface SettingEntry {
 
 const SETTINGS: SettingEntry[] = [
   { tab: "captures", label: ["Clips", "Clipping", "Clips", "Clips"], words: "replay medal record" },
+  { tab: "captures", label: ["Enregistrer aussi sans jeu", "Record without a game too", "Grabar también sin juego", "Auch ohne Spiel aufnehmen", "Nagrywaj też bez gry"], words: "replay desktop bureau" },
   { tab: "captures", label: ["Clipper uniquement le jeu", "Clip the game only", "Clipear solo el juego", "Nur das Spiel clippen", "Klipuj tylko grę"], words: "alt-tab", needs: "windows" },
   { tab: "captures", fold: "repair", label: ["Dépendances de capture", "Capture dependencies", "Dependencias de captura", "Aufnahme-Abhängigkeiten", "Zależności nagrywania"], words: "ffmpeg repair" },
   { tab: "captures", label: ["Raccourcis globaux (actifs en jeu)", "Global hotkeys (active in-game)", "Atajos globales (activos en juego)", "Globale Kürzel (im Spiel aktiv)"], words: "keyboard shortcut keys" },

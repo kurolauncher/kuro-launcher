@@ -1240,6 +1240,9 @@ fn follow_valorant_log(tail: &mut crate::valorant::LogTail) {
     }
 }
 
+/// How long the replay stays on once no game runs.
+const REPLAY_AFTER_GAME: Duration = Duration::from_secs(180);
+
 /// Replay buffer length wanted by the game being played (0 = the usual).
 fn ensure_buffer_override(app: &AppHandle, secs: u32, current: &mut u32) {
     if *current == secs {
@@ -1995,6 +1998,8 @@ pub fn start_background_watcher(app: AppHandle) {
         let mut valorant_log: Option<crate::valorant::LogTail> = None;
         let mut buffer_override = 0u32;
         let mut replay_retry_at: Option<Instant> = None;
+        let mut last_playing: Option<Instant> = None;
+        let mut sound_alerted = false;
 
         loop {
             std::thread::sleep(Duration::from_secs(5));
@@ -2059,16 +2064,26 @@ pub fn start_background_watcher(app: AppHandle) {
             let cooldown_secs = settings.capture.auto_clip_cooldown_secs.max(10) as u64;
             minecraft.tick(&app, &cooldown_guard, cooldown_secs, any_game_running);
 
-            // 1. Replay (unless turned off): make sure it runs, with sound, while a game does.
+            // 1. Replay (unless turned off): runs, with sound, while a game does.
+            let playing = any_game_running || (settings.capture.clips_enabled && optimizer::fullscreen_game_in_front());
+            if playing {
+                last_playing = Some(Instant::now());
+            }
             if settings.capture.clips_enabled {
-                let status = get_replay_status(&app);
-                // Started on a silent desktop, the replay falls back to video only
-                // (loopback audio sends nothing until something plays). A game
-                // always has an audio stream: restart once it runs to get its sound.
+                let mut status = get_replay_status(&app);
+                let on_desktop = settings.capture.record_without_game || crate::capture::wanted_without_game();
+                // Kept a while after the game: its last moments can still be
+                // clipped, and a game that restarts finds it running.
+                let keep = on_desktop
+                    || wanted_buffer > 0
+                    || last_playing.is_some_and(|t| t.elapsed() < REPLAY_AFTER_GAME);
+                if status.active && !keep {
+                    status = crate::capture::stop_replay_buffer(&app);
+                    let _ = app.emit("replay-status-changed", status.clone());
+                }
+                // The sound could not be opened: try again while the game runs.
                 if any_game_running
-                    && status.active
-                    && !status.audio_active
-                    && !settings.capture.audio_device.eq_ignore_ascii_case("none")
+                    && status.audio_missing
                     && audio_retries < 3
                     && last_audio_retry.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
                 {
@@ -2078,7 +2093,16 @@ pub fn start_background_watcher(app: AppHandle) {
                     let _ = start_replay_buffer(&app);
                     let _ = app.emit("replay-status-changed", get_replay_status(&app));
                 }
-                if any_game_running && !status.active && replay_retry_at.is_none_or(|t| Instant::now() >= t) {
+                if any_game_running && status.audio_missing && audio_retries >= 3 && !sound_alerted {
+                    sound_alerted = true;
+                    crate::overlay::show_overlay_notification(
+                        &app,
+                        "warning",
+                        crate::tr!("Clips sans son", "Clips without sound"),
+                        crate::tr!("Ouvre la page Clips pour tester", "Open the Clips page to test"),
+                    );
+                }
+                if (playing || on_desktop) && !status.active && replay_retry_at.is_none_or(|t| Instant::now() >= t) {
                     if start_replay_buffer(&app).is_ok() {
                         replay_failures = 0;
                         replay_retry_at = None;
@@ -2107,6 +2131,7 @@ pub fn start_background_watcher(app: AppHandle) {
                     }
                     valorant_state = None;
                     audio_retries = 0;
+                    sound_alerted = false;
                 }
                 set_active_game_telemetry(None);
                 crate::focus_log::clear();
