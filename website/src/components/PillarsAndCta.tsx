@@ -1,6 +1,6 @@
 import { KURO_LINKS, PALETTES, type PaletteConfig, type PaletteId } from "../data/kuroData";
 import type { ArticleId } from "../data/kuroBlog";
-import { getArticleHref, getBlogHref, getTagHref } from "../data/seo";
+import { getArticleHref, getBlogHref, getPrivacyHref, getTagHref } from "../data/seo";
 import { useI18n } from "../i18n";
 import { LanguageLinks } from "./LanguageLinks";
 import { Heart } from "lucide-react";
@@ -23,7 +23,7 @@ export function PillarsAndCta({
   onOpenArticle,
   onNavigateHome,
 }: PillarsAndCtaProps) {
-  const { t, homeHref } = useI18n();
+  const { locale, t, homeHref } = useI18n();
   return (
     <>
       {/* Principles Section */}
@@ -335,6 +335,9 @@ export function PillarsAndCta({
 
           <div className="mt-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-[13px] text-[#8e8e8e]">
             <span>© 2026 Kuro · PolyForm Noncommercial 1.0.0</span>
+            <a href={getPrivacyHref(locale)} className="text-[#b4b4b4] hover:text-white transition-colors">
+              {t.footer.privacy}
+            </a>
             <span>Tauri v2 (Rust) · React · TypeScript · Tailwind · Framer Motion</span>
           </div>
         </div>

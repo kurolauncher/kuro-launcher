@@ -1,18 +1,17 @@
 import { useEffect, useRef } from "react";
 import { Globe } from "lucide-react";
-import { getHomeHref } from "../data/seo";
 import { useI18n } from "../i18n";
 import { LOCALES, LOCALE_NAMES } from "../i18n/locales";
 
-/** Plain links to the home page in each language: crawlable, and they work without JavaScript. */
+/** Plain links to the home (or privacy) page in each language: crawlable, and they work without JavaScript. */
 export function LanguageLinks({ className, linkClassName }: { className: string; linkClassName: string }) {
-  const { locale, t } = useI18n();
+  const { locale, t, languageHref } = useI18n();
   return (
     <nav aria-label={t.footer.languages} className={className}>
       {LOCALES.map((l) => (
         <a
           key={l}
-          href={getHomeHref(undefined, l)}
+          href={languageHref(l)}
           hrefLang={l}
           lang={l}
           aria-current={l === locale ? "true" : undefined}

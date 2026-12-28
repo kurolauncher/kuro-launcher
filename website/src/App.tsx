@@ -7,8 +7,11 @@ import {
   getBlogHref,
   getHomeHref,
   getPageSeo,
+  getPrivacyHref,
+  getPrivacySeo,
   getTagHref,
   parseRoutePath,
+  type PageSeo,
   type RouteView,
 } from "./data/seo";
 import { Navbar } from "./components/Navbar";
@@ -24,13 +27,23 @@ import { I18nContext, type Messages } from "./i18n";
 import { en } from "./i18n/en";
 import type { Locale } from "./i18n/locales";
 import { FaqSection } from "./components/FaqSection";
+import { PrivacyPage } from "./components/PrivacyPage";
+import { LanguageLinks } from "./components/LanguageLinks";
+import type { PrivacyText } from "./privacy";
 import { DownloadHelp } from "./components/DownloadHelp";
 
 type AppView =
   | { kind: "home"; locale: Locale }
+  | { kind: "privacy"; locale: Locale }
   | { kind: "blog" }
   | { kind: "tag"; tag: TagId }
   | { kind: "article"; id: ArticleId; from: "home" | "blog" };
+
+function applySeo(seo: PageSeo) {
+  document.title = seo.title;
+  document.querySelector('meta[name="description"]')?.setAttribute("content", seo.description);
+  document.querySelector('link[rel="canonical"]')?.setAttribute("href", seo.canonical);
+}
 
 function routeToAppView(route: RouteView): AppView {
   if (route.kind === "article") {
@@ -39,7 +52,14 @@ function routeToAppView(route: RouteView): AppView {
   return route;
 }
 
-export default function App({ initialPath, messages = en }: { initialPath?: string; messages?: Messages }) {
+interface AppProps {
+  initialPath?: string;
+  messages?: Messages;
+  /** Loaded only when the visit starts on the privacy page (its links are full page loads) */
+  privacy?: PrivacyText;
+}
+
+export default function App({ initialPath, messages = en, privacy }: AppProps) {
   const [paletteId, setPaletteId] = useState<PaletteId>("sage");
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<LightboxImage | null>(null);
@@ -52,9 +72,10 @@ export default function App({ initialPath, messages = en }: { initialPath?: stri
 
   const palette = PALETTES[paletteId];
 
-  // Only the home page is translated; the blog is English
-  const locale: Locale = view.kind === "home" ? view.locale : "en";
-  const i18n = useMemo(() => ({ locale, t: messages }), [locale, messages]);
+  // The home and privacy pages are translated; the blog is English
+  const locale: Locale = "locale" in view ? view.locale : "en";
+  const onPrivacyPage = view.kind === "privacy";
+  const i18n = useMemo(() => ({ locale, t: messages, onPrivacyPage }), [locale, messages, onPrivacyPage]);
   /** The blog is in English: from a translated home page, load it afresh instead of keeping that language's menus. */
   const leaveLocale = useCallback(
     (href: string) => {
@@ -67,18 +88,16 @@ export default function App({ initialPath, messages = en }: { initialPath?: stri
 
   // Sync document head metadata on client route transitions
   useEffect(() => {
+    if (view.kind === "privacy") {
+      if (privacy) applySeo(getPrivacySeo(view.locale, privacy));
+      return;
+    }
     const seo = getPageSeo(
       view.kind === "article" ? { kind: "article", id: view.id } : view,
       messages
     );
-    document.title = seo.title;
-
-    const metaDesc = document.querySelector('meta[name="description"]');
-    if (metaDesc) metaDesc.setAttribute("content", seo.description);
-
-    const canonical = document.querySelector('link[rel="canonical"]');
-    if (canonical) canonical.setAttribute("href", seo.canonical);
-  }, [view, messages]);
+    applySeo(seo);
+  }, [view, messages, privacy]);
 
   // Support browser back/forward navigation
   useEffect(() => {
@@ -143,7 +162,7 @@ export default function App({ initialPath, messages = en }: { initialPath?: stri
       <div className="min-h-[100dvh] w-full bg-[#1f1f1f] text-[#f5f5f5] relative">
         <Navbar
           palette={palette}
-          isBlogActive={view.kind !== "home"}
+          isBlogActive={view.kind !== "home" && view.kind !== "privacy"}
           onOpenDownload={() => setDownloadOpen(true)}
           onOpenBlog={navigateToBlog}
           onNavigateHome={navigateToHome}
@@ -203,6 +222,24 @@ export default function App({ initialPath, messages = en }: { initialPath?: stri
               onNavigateHome={navigateToHome}
             />
           </main>
+        )}
+
+        {view.kind === "privacy" && privacy && <PrivacyPage text={privacy} palette={palette} />}
+
+        {/* The home page has its own footer */}
+        {view.kind !== "home" && (
+          <footer className="w-full max-w-[1280px] mx-auto px-5 sm:px-10 lg:px-14 pb-12 flex flex-wrap items-center justify-between gap-x-6 gap-y-4 text-[14px] text-[#b4b4b4]">
+            <a
+              href={getPrivacyHref(locale)}
+              aria-current={onPrivacyPage ? "page" : undefined}
+              className="hover:text-white transition-colors"
+            >
+              {messages.footer.privacy}
+            </a>
+            {onPrivacyPage && (
+              <LanguageLinks className="flex flex-wrap gap-x-6 gap-y-3" linkClassName="hover:text-white transition-colors" />
+            )}
+          </footer>
         )}
 
         <DownloadModal

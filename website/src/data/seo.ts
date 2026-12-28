@@ -7,6 +7,7 @@ import {
   type TagId,
 } from "./blogTags";
 import { en, type Messages } from "../i18n/en";
+import type { PrivacyText } from "../privacy";
 import { LOCALES, isLocale, type Locale } from "../i18n/locales";
 import { KURO_LINKS } from "./kuroData";
 import buildData from "./build-data.json";
@@ -32,6 +33,7 @@ export function absoluteUrl(path = ""): string {
 
 export type RouteView =
   | { kind: "home"; locale: Locale }
+  | { kind: "privacy"; locale: Locale }
   | { kind: "blog" }
   | { kind: "tag"; tag: TagId }
   | { kind: "article"; id: ArticleId };
@@ -44,6 +46,10 @@ export function getBasePrefix(): string {
 export function getHomeHref(hash?: string, locale: Locale = "en"): string {
   const prefix = locale === "en" ? getBasePrefix() : `${getBasePrefix()}${locale}/`;
   return hash ? `${prefix}${hash}` : prefix;
+}
+
+export function getPrivacyHref(locale: Locale = "en"): string {
+  return `${getHomeHref(undefined, locale)}privacy/`;
 }
 
 export function getBlogHref(): string {
@@ -79,6 +85,11 @@ export function parseRoutePath(pathname: string): RouteView {
 
   if (!rel) return { kind: "home", locale: "en" };
   if (isLocale(rel)) return { kind: "home", locale: rel };
+  if (rel === "privacy") return { kind: "privacy", locale: "en" };
+  if (rel.endsWith("/privacy")) {
+    const locale = rel.slice(0, -"/privacy".length);
+    if (isLocale(locale)) return { kind: "privacy", locale };
+  }
   if (rel === "blog") return { kind: "blog" };
   if (rel.startsWith("blog/tag/")) {
     const tag = getTagById(rel.slice("blog/tag/".length) as TagId);
@@ -119,10 +130,41 @@ export interface PageSeo {
 
 const homeUrl = (locale: Locale) => absoluteUrl(locale === "en" ? "" : `${locale}/`);
 
-const HOME_ALTERNATES = [
-  ...LOCALES.map((l) => ({ hreflang: l as string, href: homeUrl(l) })),
-  { hreflang: "x-default", href: homeUrl("en") },
+const alternates = (url: (locale: Locale) => string) => [
+  ...LOCALES.map((l) => ({ hreflang: l as string, href: url(l) })),
+  { hreflang: "x-default", href: url("en") },
 ];
+const HOME_ALTERNATES = alternates(homeUrl);
+
+const privacyUrl = (locale: Locale) => `${homeUrl(locale)}privacy/`;
+
+export function getPrivacySeo(locale: Locale, text: PrivacyText): PageSeo {
+  const canonical = privacyUrl(locale);
+  return {
+    routePath: locale === "en" ? "/privacy/" : `/${locale}/privacy/`,
+    title: text.seoTitle,
+    description: text.seoDescription,
+    canonical,
+    locale,
+    alternates: alternates(privacyUrl),
+    ogType: "website",
+    ogImage: COVER_IMAGE.url,
+    ogImageAlt: COVER_IMAGE.alt,
+    ogImageWidth: COVER_IMAGE.width,
+    ogImageHeight: COVER_IMAGE.height,
+    keywords: [],
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "WebPage",
+      "@id": `${canonical}#webpage`,
+      url: canonical,
+      name: text.seoTitle,
+      description: text.seoDescription,
+      inLanguage: locale,
+      isPartOf: { "@id": WEBSITE_ID },
+    },
+  };
+}
 
 const COVER_IMAGE = {
   url: absoluteUrl("kuro-cover.png"),
@@ -273,7 +315,7 @@ function articleSummaryNode(a: BlogArticle) {
 }
 
 /** `t` is only used by the home page, the one page that is translated. */
-export function getPageSeo(route: RouteView, t: Messages = en): PageSeo {
+export function getPageSeo(route: Exclude<RouteView, { kind: "privacy" }>, t: Messages = en): PageSeo {
   if (route.kind === "home") {
     const { locale } = route;
     const canonical = homeUrl(locale);

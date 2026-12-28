@@ -88,6 +88,7 @@ export interface Messages {
     github: string;
     release: string;
     languages: string;
+    privacy: string;
   };
   modal: {
     title: string;
@@ -255,6 +256,7 @@ export const en: Messages = {
     github: "GitHub Repository",
     release: "Latest Release",
     languages: "Languages",
+    privacy: "Privacy",
   },
   modal: {
     title: "Download Kuro",

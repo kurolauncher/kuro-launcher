@@ -202,6 +202,7 @@ export const fr: Messages = {
     github: "Dépôt GitHub",
     release: "Dernière version",
     languages: "Langues",
+    privacy: "Confidentialité",
   },
   modal: {
     title: "Télécharger Kuro",

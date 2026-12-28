@@ -113,7 +113,7 @@ async function main() {
     );
     html = html.replace("<!--app-html-->", appHtml);
     html = html.replace('<html lang="en"', `<html lang="${route.seo.locale ?? "en"}"`);
-    if (route.seo.alternates) {
+    if (route.hero) {
       // The hero screenshot is the home page's LCP element
       html = html.replace(
         "</title>",
