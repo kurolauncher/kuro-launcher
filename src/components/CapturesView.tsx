@@ -18,7 +18,8 @@ import {
   Trash2,
   X,
 } from "./icons";
-import type { CaptureItem, CaptureTest, ReplayStatus } from "../types";
+import type { CaptureItem, CaptureTest } from "../types";
+import { useReplayStore } from "../stores/replayStore";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { usePlatformInfo } from "../lib/platformInfo";
@@ -31,7 +32,6 @@ type CaptureFilter = "all" | "clip" | "auto" | "pinned" | "screenshot";
 
 interface CapturesViewProps {
   captures: CaptureItem[];
-  replayStatus: ReplayStatus;
   togglingReplay: boolean;
   savingClip: boolean;
   takingScreen: boolean;
@@ -244,7 +244,6 @@ function TestResult({ test }: { test: CaptureTest | { error: string } }) {
 
 export function CapturesView({
   captures,
-  replayStatus,
   togglingReplay,
   savingClip,
   takingScreen,
@@ -268,6 +267,7 @@ export function CapturesView({
     return () => dlog("mount", "CapturesView unmounted");
   }, []);
   const { pick, locale } = useI18n();
+  const replayStatus = useReplayStore((s) => s.status);
   const platform = usePlatformInfo();
   const [repair, setRepair] = useState<"idle" | "busy" | { error: string }>("idle");
   const [test, setTest] = useState<"busy" | CaptureTest | { error: string } | null>(null);
