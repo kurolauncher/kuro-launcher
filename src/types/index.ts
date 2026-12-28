@@ -155,6 +155,8 @@ export interface CaptureSettings {
   audio_device: string;
   mic_device: string;
   mic_noise_suppression: boolean;
+  /** PC sound and microphone also on their own tracks. */
+  separate_audio?: boolean;
   max_storage_gb: number;
   overlay_enabled: boolean;
   overlay_position: OverlayPosition;

@@ -888,6 +888,13 @@ fn vaapi_device() -> Option<String> {
     nodes.into_iter().next()
 }
 
+/// For a copy: the picture and every sound track (ffmpeg keeps one by default).
+/// The names show in editing software; without the extra tracks they do nothing.
+const EVERY_TRACK: [&str; 8] = [
+    "-map", "0:v:0", "-map", "0:a?",
+    "-metadata:s:a:1", "handler_name=PC", "-metadata:s:a:2", "handler_name=Micro",
+];
+
 /// Audio part of the filter graph: `(input args, filter chains, output maps)`.
 /// `first_idx` is the ffmpeg input index the first audio device will get.
 fn audio_graph(
@@ -895,6 +902,7 @@ fn audio_graph(
     sys: Option<&str>,
     mic: Option<&str>,
     mic_ns: bool,
+    separate: bool,
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
     let mic_filter = if mic_ns { ",highpass=f=80,afftdn=nf=-25" } else { "" };
     let norm = "aresample=async=1:first_pts=0,aformat=channel_layouts=stereo";
@@ -910,7 +918,15 @@ fn audio_graph(
     let mic_idx = mic.map(&mut add);
     let sys_idx = sys.map(&mut add);
 
+    // The mix stays the first track: players and Discord only play that one.
+    let mut tracks = vec!["[aout]"];
     let chain = match (sys_idx, mic_idx) {
+        (Some(si), Some(mi)) if separate => {
+            tracks.extend(["[st]", "[mt]"]);
+            format!(
+                "[{si}:a]{norm},asplit=2[sa][st];[{mi}:a]{norm}{mic_filter},asplit=2[ma][mt];[sa][ma]amix=inputs=2:duration=longest:dropout_transition=0[aout]"
+            )
+        }
         (Some(si), Some(mi)) => format!(
             "[{si}:a]{norm}[sa];[{mi}:a]{norm}{mic_filter}[ma];[sa][ma]amix=inputs=2:duration=longest:dropout_transition=0[aout]"
         ),
@@ -918,9 +934,11 @@ fn audio_graph(
         (None, Some(mi)) => format!("[{mi}:a]{norm}{mic_filter}[aout]"),
         (None, None) => return (inputs, Vec::new(), Vec::new()),
     };
-    let maps = ["-map", "[aout]", "-c:a", "aac", "-b:a", "160k", "-ac", "2"]
-        .iter()
-        .map(|s| s.to_string())
+    let maps = tracks
+        .into_iter()
+        .flat_map(|t| ["-map", t])
+        .chain(["-c:a", "aac", "-b:a", "160k", "-ac", "2"])
+        .map(str::to_string)
         .collect();
     (inputs, vec![chain], maps)
 }
@@ -942,6 +960,7 @@ fn build_video_pipelines(
     sys_audio: Option<&str>,
     mic_audio: Option<&str>,
     mic_ns: bool,
+    separate: bool,
 ) -> Vec<PipelineSpec> {
     #[cfg(not(target_os = "windows"))]
     let fps_str = fps.to_string();
@@ -956,7 +975,7 @@ fn build_video_pipelines(
         {
             let dda = format!("ddagrab=framerate={fps}:draw_mouse={draw_mouse}");
             let mut push_dda = |label: String, video_chain: String, enc_args: &Vec<String>| {
-                let (inputs, mut fc_parts, maps) = audio_graph(0, sys, mic, mic_ns);
+                let (inputs, mut fc_parts, maps) = audio_graph(0, sys, mic, mic_ns, separate);
                 fc_parts.insert(0, format!("{video_chain},setpts=PTS-STARTPTS[vout]"));
                 let mut args = vec!["-init_hw_device".to_string(), "d3d11va".to_string()];
                 args.extend(inputs);
@@ -1023,7 +1042,7 @@ fn build_video_pipelines(
             let light = *family == "x264";
             let input_fps = if light { fps_str.parse::<u32>().unwrap_or(30).min(30).to_string() } else { fps_str.clone() };
             args.extend(video_input_args(&input_fps, draw_mouse));
-            let (inputs, mut fc_parts, maps) = audio_graph(1, sys, mic, mic_ns);
+            let (inputs, mut fc_parts, maps) = audio_graph(1, sys, mic, mic_ns, separate);
             args.extend(inputs);
             let pix = if matches!(*family, "qsv" | "vaapi") { "nv12" } else { "yuv420p" };
             let scale = if light {
@@ -1259,6 +1278,7 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         sys_audio.as_deref(),
         mic_audio.as_deref(),
         cap_cfg.mic_noise_suppression,
+        cap_cfg.separate_audio,
     );
 
     let mut pipelines = pipelines;
@@ -1652,6 +1672,7 @@ pub fn save_replay_clip_with_meta(
             "-i",
         ])
         .arg(&concat_path)
+        .args(EVERY_TRACK)
         .args(["-c", "copy", "-movflags", "+faststart"])
         .arg(&out_path)
         .stdin(Stdio::null())
@@ -1963,6 +1984,7 @@ pub fn trim_clip(
             "-i",
         ])
         .arg(&canon_src)
+        .args(EVERY_TRACK)
         .args(["-c", "copy", "-movflags", "+faststart"])
         .arg(&out_path)
         .stdin(Stdio::null())
@@ -3275,9 +3297,24 @@ mod tests {
         assert_eq!(resolve_system_audio_device("Other", &["Other".into()]).as_deref(), Some("Other"));
         assert_eq!(resolve_system_audio_device("none", &["Other".into()]), None);
         // The mic opens first, so the PC's sound starts with the picture.
-        let (inputs, _, _) = audio_graph(0, Some(SYSTEM_SOUND), Some("Mic"), false);
+        let (inputs, _, _) = audio_graph(0, Some(SYSTEM_SOUND), Some("Mic"), false, false);
         let mic = inputs.iter().position(|a| a == "audio=Mic");
         assert!(mic.is_some() && mic < inputs.iter().position(|a| a == "pipe:0"));
+    }
+
+    #[test]
+    fn separate_sound_comes_after_the_mix() {
+        let maps = |sys, mic, separate| {
+            let (_, chains, maps) = audio_graph(0, sys, mic, false, separate);
+            let tracks: Vec<String> = maps.iter().filter(|m| m.starts_with('[')).cloned().collect();
+            // Every named output is used once: ffmpeg refuses the others.
+            assert!(tracks.iter().all(|t| chains[0].contains(t.as_str())));
+            tracks
+        };
+        assert_eq!(maps(Some("s"), Some("m"), true), ["[aout]", "[st]", "[mt]"]);
+        assert_eq!(maps(Some("s"), Some("m"), false), ["[aout]"]);
+        // A single source: nothing to separate.
+        assert_eq!(maps(Some("s"), None, true), ["[aout]"]);
     }
 
     #[test]
@@ -3298,7 +3335,7 @@ mod tests {
     fn records_with_sound() {
         let dir = std::env::temp_dir().join(format!("kuro-sound-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let specs = build_video_pipelines(60, "h264", "1", "23", None, Some(SYSTEM_SOUND), None, false);
+        let specs = build_video_pipelines(60, "h264", "1", "23", None, Some(SYSTEM_SOUND), None, false, false);
         let mut child = try_pipeline(&specs[0], "60", "30", &dir).map_err(|e| e.message).unwrap();
         let begin = Instant::now();
         overlay::play_chime("clip");

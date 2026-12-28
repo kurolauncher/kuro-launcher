@@ -1444,6 +1444,30 @@ export function SettingsView({
                     </div>
                   )}
 
+                  {(settings.capture.mic_device ?? "none") !== "none" && settings.capture.audio_device !== "none" && (
+                    <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-semibold text-white">
+                          {pick("Jeu et micro sur des pistes séparées", "Game and mic on separate tracks", "Juego y micro en pistas separadas", "Spiel und Mikro auf eigenen Spuren", "Gra i mikrofon na osobnych ścieżkach")}
+                        </div>
+                        <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                          {pick(
+                            "Pour régler leur volume à part dans un logiciel de montage. Le clip se lit et se partage comme avant, et pèse un peu plus lourd.",
+                            "To set their volumes apart in editing software. The clip plays and shares as before, and is a little larger.",
+                            "Para ajustar su volumen por separado al editar. El clip se ve y comparte como antes y pesa un poco más.",
+                            "Um ihre Lautstärke beim Schneiden getrennt einzustellen. Der Clip läuft und teilt sich wie bisher und ist etwas größer.",
+                            "Aby osobno ustawić głośność podczas montażu. Klip działa jak dotąd i jest nieco większy."
+                          )}
+                        </div>
+                      </div>
+                      <CorbelSwitch
+                        on={settings.capture.separate_audio ?? false}
+                        label={pick("Pistes séparées", "Separate tracks", "Pistas separadas", "Eigene Spuren", "Osobne ścieżki")}
+                        onChange={(v) => void applyCapturePatch({ separate_audio: v })}
+                      />
+                    </div>
+                  )}
+
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-white">

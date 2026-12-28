@@ -2756,6 +2756,7 @@ pub fn update_capture_settings(
             || prev.capture.custom_captures_dir != capture_settings.custom_captures_dir
             || prev.capture.audio_device != capture_settings.audio_device
             || prev.capture.mic_device != capture_settings.mic_device
+            || prev.capture.separate_audio != capture_settings.separate_audio
             || prev.capture.mic_noise_suppression != capture_settings.mic_noise_suppression);
 
     if let Err(e) = capture::sync_global_shortcuts(&app, &capture_settings) {

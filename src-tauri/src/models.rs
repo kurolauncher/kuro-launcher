@@ -199,6 +199,10 @@ pub struct CaptureSettings {
     pub mic_device: String,
     #[serde(default = "default_true")]
     pub mic_noise_suppression: bool,
+    /// Clips also carry the PC's sound and the microphone on their own tracks,
+    /// after the usual mix, to set their volumes when editing.
+    #[serde(default)]
+    pub separate_audio: bool,
     #[serde(default)]
     pub max_storage_gb: u32,
     #[serde(default = "default_true")]
@@ -241,6 +245,7 @@ impl Default for CaptureSettings {
             audio_device: default_audio_device(),
             mic_device: default_mic_device(),
             mic_noise_suppression: true,
+            separate_audio: false,
             max_storage_gb: 0,
             overlay_enabled: true,
             overlay_position: default_overlay_position(),
