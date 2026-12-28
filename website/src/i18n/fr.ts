@@ -24,7 +24,7 @@ export const fr: Messages = {
     badge: "Nouveau",
     announcement: "Vos victoires Fortnite clippées",
     title: "Découvrez Kuro Launcher",
-    subtitle: "Le launcher de jeux PC gratuit et tout-en-un, avec clips automatiques.",
+    subtitle: "Le launcher gratuit pour tous vos jeux PC, avec clips automatiques.",
     native: "Natif en Rust.",
     light: "Ultra-léger. Sans compte.",
     download: "Télécharger Kuro",
