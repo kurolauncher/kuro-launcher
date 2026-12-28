@@ -233,7 +233,7 @@ export function HeroSection({
             </a>
           </div>
 
-          <LiveStatsBar palette={palette} />
+          <LiveStatsBar />
         </div>
 
         {/* Real Kuro Desktop App Screenshot inside Luminous Studio Frame */}
