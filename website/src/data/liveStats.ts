@@ -48,8 +48,8 @@ export function useLiveStats(): LiveStats {
 }
 
 /** The most immediate player count that is still meaningful. */
-export function activePlayers(s: LiveStats, t: Messages["stats"]): { value: number; label: string; live: boolean } {
-  if (s.playing_now >= MIN_LIVE) return { value: s.playing_now, label: t.playingNow, live: true };
-  if (s.active_today >= MIN_LIVE) return { value: s.active_today, label: t.activeToday, live: true };
-  return { value: s.active_week, label: t.activeWeek, live: false };
+export function activePlayers(s: LiveStats, t: Messages["stats"]): { value: number; label: string } {
+  if (s.playing_now >= MIN_LIVE) return { value: s.playing_now, label: t.playingNow };
+  if (s.active_today >= MIN_LIVE) return { value: s.active_today, label: t.activeToday };
+  return { value: s.active_week, label: t.activeWeek };
 }
