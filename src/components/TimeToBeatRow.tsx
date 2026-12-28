@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink } from "./icons";
 import type { Game } from "../types";
 import { api, type GameTimes } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";

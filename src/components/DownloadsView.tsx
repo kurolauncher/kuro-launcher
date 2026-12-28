@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, HardDrive, Loader2, Play, Search } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, ExternalLink, HardDrive, Loader2, Play, Search } from "./icons";
 import type { Game } from "../types";
 import { api, formatSize, type DownloadItem, type SteamLibrary } from "../lib/tauri";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
+import { confirmSteamRestart } from "../lib/steamRestart";
 import { useI18n } from "../lib/i18n";
 import { GameCover } from "./GameCover";
 
@@ -37,15 +38,26 @@ function duration(secs: number): string {
   return h > 0 ? `${h} h ${m} min` : m > 0 ? `${m} min` : `${Math.ceil(secs)} s`;
 }
 
+/** Leaves out downloads that disappeared because they were cancelled. */
+async function reallyFinished(gone: DownloadItem[]): Promise<DownloadItem[]> {
+  const nearlyDone = (d: DownloadItem) => d.bytes_total > 0 && d.bytes_done / d.bytes_total >= 0.9;
+  // A cancelled Steam install is back among the games that aren't installed.
+  const missing = gone.some((d) => d.source === "steam" && !d.is_update)
+    ? await api
+        .getUninstalledSteamGames()
+        .then((list) => new Set(list.map((g) => g.appid ?? g.id)))
+        .catch(() => null)
+    : null;
+  return gone.filter((d) => (d.source === "steam" && !d.is_update && missing ? !missing.has(d.appid) : nearlyDone(d)));
+}
+
 /** All downloads and updates across stores, plus installing Steam games. */
 export function DownloadsView({
   games,
-  onClose,
   onPlay,
   onOpenDetails,
 }: {
   games: Game[];
-  onClose: () => void;
   onPlay?: (g: Game) => void;
   onOpenDetails?: (g: Game) => void;
 }) {
@@ -77,7 +89,10 @@ export function DownloadsView({
           const done = [...previous.current.values()].filter(
             (d) => !ids.has(d.id) && (d.state === "downloading" || d.state === "installing" || d.state === "verifying")
           );
-          if (done.length) setFinished((f) => [...done, ...f].slice(0, 10));
+          if (done.length)
+            void reallyFinished(done).then((ok) => {
+              if (alive && ok.length) setFinished((f) => [...ok, ...f].slice(0, 10));
+            });
           previous.current = new Map(list.map((d) => [d.id, d]));
           // Unchanged (nothing downloading): no re-render of the page.
           setItems((prev) => (JSON.stringify(prev) === JSON.stringify(list) ? prev : list));
@@ -124,6 +139,7 @@ export function DownloadsView({
 
   const startInstall = async (g: Game) => {
     const appid = g.appid ?? g.id;
+    if (!(await confirmSteamRestart(pick))) return;
     setStarting((s) => new Set(s).add(appid));
     try {
       await api.startSteamDownload(appid, g.name, library);
@@ -140,6 +156,7 @@ export function DownloadsView({
       void api.openStoreDownloads(d.source).catch(() => {});
       return;
     }
+    if (!(await confirmSteamRestart(pick))) return;
     setStarting((s) => new Set(s).add(d.id));
     try {
       await api.resumeSteamDownload(d.appid);
@@ -149,14 +166,6 @@ export function DownloadsView({
       setNotice({ text: String(e), error: true });
     }
   };
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const byId = useMemo(() => new Map(games.map((g) => [g.id, g])), [games]);
   const active = (items ?? []).filter((d) => d.state === "downloading" || d.state === "installing" || d.state === "verifying");
@@ -270,7 +279,7 @@ export function DownloadsView({
       exit="leave"
       className="fixed inset-0 z-20 flex flex-col bg-zinc-950 pt-[84px] overflow-hidden"
     >
-      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar">
+      <div className="flex-1 min-h-0 overflow-y-auto">
         <div className="w-full max-w-6xl mx-auto px-8 pb-12">
           <div className="pt-[4vh] pb-6">
             <h2 className="text-[2.6rem] font-extrabold leading-none tracking-tight text-white">

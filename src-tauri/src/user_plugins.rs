@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
-use crate::storage::{load_settings, save_settings_to_disk};
+use crate::storage::{load_settings, lock_settings, save_settings_to_disk};
 
 /// Plugin API version this build implements. A plugin asking for a newer one
 /// is listed but not loaded.
@@ -224,6 +224,7 @@ pub fn set_user_plugin_enabled(app: AppHandle, id: String, enabled: bool) -> Res
     if !valid_id(&id) {
         return Err(format!("Invalid plugin id: {id}"));
     }
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.enabled_user_plugins.retain(|p| p != &id);
     if enabled {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Blocks, FolderOpen } from "lucide-react";
+import { Blocks, FolderOpen } from "./icons";
 import type { PluginInfo } from "../types";
 import { api } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";

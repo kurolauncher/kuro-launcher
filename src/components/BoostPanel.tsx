@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, Loader2, RotateCcw } from "lucide-react";
+import { ChevronDown, Loader2, RotateCcw } from "./icons";
 import type { BoostPreset, BoostSettings, BoostStatus, CacheCleanResult, PlatformInfo } from "../types";
 import { api } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";

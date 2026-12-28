@@ -1,16 +1,16 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { Download, Gamepad2, ImagePlus, LayoutGrid, List, Play, Plus, RotateCcw, RotateCw, Rows3, Search, Square, Star } from "lucide-react";
-import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { motion } from "framer-motion";
+import { Check, ChevronDown, Download, Gamepad2, LayoutGrid, List, MoreHorizontal, Play, Plus, RotateCw, Square, Star, type Icon } from "./icons";
 import type { Game, GameCollection, GameSource, LibrarySortMode } from "../types";
 import { formatLastPlayed, formatPlaytime, formatSize, resolveImageSrc } from "../lib/tauri";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
 import { CollectionMenu } from "./CollectionMenu";
-import { CategorySidebar } from "./CategorySidebar";
-import { GameCover, gameHeroSrc, gameLogoSrc } from "./GameCover";
+import { CollectionSidebar } from "./CollectionSidebar";
+import { GameCover } from "./GameCover";
 import { dlog } from "../lib/debug";
 import { fallbackArt } from "../lib/fallbackArt";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
+import { ESCAPE_LAYER, useEscape } from "../lib/escape";
 import { useI18n } from "../lib/i18n";
 
 type FilterKind = "all" | "favorites" | GameSource;
@@ -34,80 +34,71 @@ interface LibraryGridProps {
   onToggleFavorite: (game: Game) => void;
   collections: GameCollection[];
   onChangeCollections: (next: GameCollection[]) => void;
+  onDeleteCollection: (id: string) => void;
   onOpenSettings: () => void;
   onClose: () => void;
   onRefresh?: () => void;
-  /** Games whose cover was changed by the user. */
-  customCoverIds?: Set<string>;
-  /** Sets a game's cover; an empty url restores the original. */
-  onSetCover?: (gameId: string, url: string) => Promise<void>;
   refreshing?: boolean;
-  /** Mouse hover selects the card (swaps the page art); keyboard/gamepad focus always does. */
-  hoverSelect?: boolean;
 }
 
 type CardProps = Parameters<typeof LibraryCardInner>[0];
 
-/** Cards re-render only when what they show changes. Their callbacks are
- * fresh closures each parent render, but they go through the grid's latest-props
- * ref, so a skipped re-render never calls a stale handler. */
-const PAGE = 48;
-const CHUNK = 16;
-
-// Grid geometry, matching gap-x-6 / gap-y-7 and the old minmax(150px, 1fr) columns.
+// Grid geometry, in px. Everything is computed from the width: measuring cards
+// would force a layout of the whole page on every scrolled row.
 const GAP_X = 24;
-const GAP_Y = 28;
+const GAP_Y = 24;
 const MIN_COL = 150;
+/** Name and info line under a cover. */
+const CARD_TEXT = 48;
+const LIST_ROW = 72;
 const OVERSCAN_ROWS = 2;
 
 /**
- * Renders only the rows of `items` near the scroller's viewport (all cards have
- * the same height), so a 500+ game library paints a few dozen cards, not all.
+ * Renders only the rows of `items` near the scroller's viewport, so a 500+ game
+ * library paints a few dozen cards, not all. Each card is placed on its own:
+ * a new row never moves, or re-lays out, the ones already there.
  */
-function VirtualGrid<T>({
+function VirtualGrid<T extends { id: string }>({
   items,
   scroller,
+  list = false,
   render,
 }: {
   items: T[];
   scroller: RefObject<HTMLDivElement | null>;
+  /** One full-width row per item instead of cards. */
+  list?: boolean;
   render: (item: T) => ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const [rowH, setRowH] = useState(0);
-  const [range, setRange] = useState<[number, number]>([0, 4]);
-  const cols = Math.max(1, Math.floor((width + GAP_X) / (MIN_COL + GAP_X)));
+  const [range, setRange] = useState<[number, number]>([0, 0]);
+  const cols = list ? 1 : Math.max(1, Math.floor((width + GAP_X) / (MIN_COL + GAP_X)));
+  const colW = list ? width : (width - GAP_X * (cols - 1)) / cols;
+  const cardH = list ? LIST_ROW : Math.round(colW * 1.5) + CARD_TEXT;
+  const rowH = list ? LIST_ROW : cardH + GAP_Y;
   const rows = Math.ceil(items.length / cols);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     setWidth(el.clientWidth);
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    const ro = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
-  // Row height = a rendered card's height (it follows the column width) + the gap.
   useLayoutEffect(() => {
-    const card = ref.current?.querySelector<HTMLElement>("[data-pad-card]");
-    if (!card) return;
-    const h = card.offsetHeight + GAP_Y;
-    if (Math.abs(h - rowH) > 0.5) setRowH(h);
-  });
-
-  useEffect(() => {
     const sc = scroller.current;
-    if (!sc || !rowH) return;
+    if (!sc || !width) return;
     let raf = 0;
     const update = () => {
       raf = 0;
       const el = ref.current;
       if (!el) return;
       const top = el.getBoundingClientRect().top - sc.getBoundingClientRect().top;
-      const a = Math.max(0, Math.floor(-top / rowH) - OVERSCAN_ROWS);
-      const b = Math.min(rows, Math.ceil((sc.clientHeight - top) / rowH) + OVERSCAN_ROWS);
+      const a = Math.min(rows, Math.max(0, Math.floor(-top / rowH) - OVERSCAN_ROWS));
+      const b = Math.max(a, Math.min(rows, Math.ceil((sc.clientHeight - top) / rowH) + OVERSCAN_ROWS));
       setRange((r) => (r[0] === a && r[1] === b ? r : [a, b]));
     };
     const onScroll = () => {
@@ -121,29 +112,41 @@ function VirtualGrid<T>({
       sc.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
     };
-  }, [scroller, rowH, rows, cols]);
+  }, [scroller, width, rowH, rows]);
 
-  const [a, b] = rowH ? [Math.min(range[0], rows), Math.max(Math.min(range[1], rows), Math.min(range[0], rows))] : [0, Math.min(rows, 4)];
+  const first = range[0] * cols;
   return (
-    <div ref={ref} style={{ height: rowH ? Math.max(0, rows * rowH - GAP_Y) : undefined }}>
-      <div
-        className="grid gap-x-6 gap-y-7"
-        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, transform: `translateY(${a * rowH}px)` }}
-      >
-        {items.slice(a * cols, b * cols).map(render)}
-      </div>
+    <div ref={ref} className="relative" style={{ height: Math.max(0, rows * rowH - (list ? 0 : GAP_Y)) }}>
+      {items.slice(first, range[1] * cols).map((item, i) => {
+        const n = first + i;
+        return (
+          <div
+            key={item.id}
+            className="absolute"
+            style={{
+              left: (n % cols) * (colW + GAP_X),
+              top: Math.floor(n / cols) * rowH,
+              width: colW,
+              height: cardH,
+              contain: "layout style size",
+            }}
+          >
+            {render(item)}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
+/** Cards re-render only when what they show changes. Their callbacks are
+ * fresh closures each parent render, but they go through the grid's latest-props
+ * ref, so a skipped re-render never calls a stale handler. */
 const LibraryCard = memo(LibraryCardInner, (a: CardProps, b: CardProps) =>
   a.game === b.game &&
   a.isRunning === b.isRunning &&
-  a.collections === b.collections &&
   a.dragFrom === b.dragFrom &&
-  a.hasCustomCover === b.hasCustomCover &&
-  !a.onChangeCover === !b.onChangeCover &&
-  !a.onResetCover === !b.onResetCover
+  a.info === b.info
 );
 
 function LibraryCardInner({
@@ -154,13 +157,8 @@ function LibraryCardInner({
   onStop,
   onFocus,
   onToggleFavorite,
-  collections,
-  onChangeCollections,
-  onHover,
   dragFrom,
-  hasCustomCover = false,
-  onChangeCover,
-  onResetCover,
+  info,
 }: {
   game: Game;
   isRunning: boolean;
@@ -169,17 +167,15 @@ function LibraryCardInner({
   onStop: () => void;
   onFocus: () => void;
   onToggleFavorite: () => void;
-  collections: GameCollection[];
-  onChangeCollections: (next: GameCollection[]) => void;
-  onHover?: (mouse: boolean) => void;
   /** Section the card sits in (grouped view): makes it draggable. */
   dragFrom?: string;
-  hasCustomCover?: boolean;
-  onChangeCover?: () => void;
-  onResetCover?: () => void;
+  /** Line under the name: what the library is sorted by. */
+  info: string;
 }) {
   const { pick } = useI18n();
   const [imgIdx, setImgIdx] = useState(0);
+  // The buttons exist only on the card in use: hundreds of hidden ones made scrolling heavy.
+  const [active, setActive] = useState(false);
 
   const candidates = useMemo(() => {
     const raw: string[] = [];
@@ -208,6 +204,10 @@ function LibraryCardInner({
 
   return (
     <div
+      onMouseEnter={() => setActive(true)}
+      onMouseLeave={(e) => setActive(e.currentTarget.contains(document.activeElement))}
+      onFocus={() => setActive(true)}
+      onBlur={(e) => setActive(e.currentTarget.matches(":hover"))}
       onClick={onSelect}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -219,17 +219,15 @@ function LibraryCardInner({
       tabIndex={0}
       aria-label={game.name}
       data-pad-card
-      onMouseEnter={() => onHover?.(true)}
       draggable={dragFrom !== undefined}
       onDragStart={(e) => {
         if (dragFrom === undefined) return;
         e.dataTransfer.setData("application/x-kuro-game", JSON.stringify({ id: game.id, from: dragFrom }));
         e.dataTransfer.effectAllowed = "move";
       }}
-      onFocus={() => onHover?.(false)}
       className="group cursor-pointer flex flex-col rounded-xl focus:outline-none"
     >
-      <div className="relative aspect-[2/3] rounded-xl overflow-hidden bg-white/[0.04] transition-[transform,box-shadow] duration-200 group-hover:scale-[1.04] group-hover:shadow-[0_18px_40px_rgba(0,0,0,0.7)] group-focus:scale-[1.04] group-focus:shadow-[0_18px_40px_rgba(0,0,0,0.7)]">
+      <div className="relative aspect-[2/3] rounded-xl overflow-hidden bg-white/[0.04] transition-transform duration-150 ease-out group-hover:scale-[1.03] group-focus:scale-[1.03]">
         {src ? (
           <img
             src={src}
@@ -240,7 +238,7 @@ function LibraryCardInner({
             // a library of 1000+ games doesn't fetch and decode everything at once.
             loading="lazy"
             decoding="async"
-            className={`w-full h-full object-cover ${isUninstalledSteam ? "opacity-75 group-hover:opacity-100" : ""}`}
+            className={`w-full h-full object-cover ${isUninstalledSteam ? "opacity-50 group-hover:opacity-100" : ""}`}
           />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center bg-zinc-900/80">
@@ -263,59 +261,10 @@ function LibraryCardInner({
           />
         )}
 
-        {/* Subtle hover vignette */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent invisible group-hover:visible group-focus:visible" />
-
-        {/* Uninstalled Steam badge */}
-        {isUninstalledSteam && (
-          <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/80 border border-white/15 text-[10px] font-semibold text-amber-300">
-            {pick("Non installé", "Not installed", "No instalado", "Nicht installiert")}
-          </span>
-        )}
-
-        {/* Collections */}
-        <CollectionMenu
-          gameId={game.id}
-          collections={collections}
-          onChange={onChangeCollections}
-          className="absolute top-2.5 right-11 invisible group-hover:visible group-focus:visible focus-within:visible"
-        />
-
-        {/* Change the cover image */}
-        {onChangeCover && (
-          <div className="absolute bottom-2.5 left-2.5 flex items-center gap-1 invisible group-hover:visible group-focus:visible">
-            <button
-              type="button"
-              data-pad-skip
-              tabIndex={-1}
-              onClick={(e) => {
-                e.stopPropagation();
-                onChangeCover();
-              }}
-              title={pick("Changer l'image", "Change image", "Cambiar imagen", "Bild ändern", "Zmień obraz")}
-              className="w-7 h-7 rounded-full bg-black/60 text-white/80 hover:text-white flex items-center justify-center"
-            >
-              <ImagePlus className="w-3.5 h-3.5" />
-            </button>
-            {hasCustomCover && onResetCover && (
-              <button
-                type="button"
-                data-pad-skip
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onResetCover();
-                }}
-                title={pick("Image d'origine", "Original image", "Imagen original", "Originalbild", "Oryginalny obraz")}
-                className="w-7 h-7 rounded-full bg-black/60 text-white/80 hover:text-white flex items-center justify-center"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        )}
+        {active && <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />}
 
         {/* Favorite toggle */}
+        {(active || game.is_favorite) && (
         <button
           data-pad-skip
           data-pad-action="favorite"
@@ -332,13 +281,14 @@ function LibraryCardInner({
           className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center ${
             game.is_favorite
               ? "bg-black/60 text-amber-400"
-              : "bg-black/50 text-white/75 hover:text-white invisible group-hover:visible group-focus:visible"
+              : "bg-black/50 text-white/75 hover:text-white"
           }`}
         >
           <Star
             className={`w-3.5 h-3.5 ${game.is_favorite ? "fill-amber-400" : ""}`}
           />
         </button>
+        )}
 
         {/* Minimal Play / Stop action */}
         {isRunning ? (
@@ -351,7 +301,7 @@ function LibraryCardInner({
                 onStop();
               }}
               title={`${pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")} ${game.name}`}
-              className="w-7 h-7 rounded-full bg-black/70 text-white flex items-center justify-center shadow-lg transition-all duration-200 hover:bg-black hover:scale-105"
+              className="w-7 h-7 rounded-full bg-black/70 text-white flex items-center justify-center shadow-lg hover:bg-black"
             >
               <Square className="w-2.5 h-2.5 fill-current rounded-[2px]" strokeWidth={2} />
             </button>
@@ -364,12 +314,12 @@ function LibraryCardInner({
                 onFocus();
               }}
               title={pick("Revenir au jeu", "Back to game", "Volver al juego", "Zurück zum Spiel", "Wróć do gry")}
-              className="w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg transition-all duration-200 hover:bg-zinc-100 hover:scale-105"
+              className="w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg hover:bg-zinc-100"
             >
               <Gamepad2 className="w-4 h-4" strokeWidth={2} />
             </button>
           </div>
-        ) : isUninstalledSteam ? (
+        ) : !active ? null : isUninstalledSteam ? (
           <button
             data-pad-skip
             data-pad-action="play"
@@ -397,19 +347,16 @@ function LibraryCardInner({
               onPlay();
             }}
             title={`${pick("Lancer", "Launch", "Iniciar", "Starten", "Uruchom")} ${game.name}`}
-            className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg invisible group-hover:visible group-focus:visible hover:scale-105"
+            className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-lg"
           >
             <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
           </button>
         )}
       </div>
 
-      <span className="mt-2.5 text-[13px] leading-normal font-medium text-white/65 group-hover:text-white truncate transition-colors">
-        {game.name}
-      </span>
-      {/* Always present so every card has the same height (VirtualGrid rows). */}
-      <span className="h-[15px] text-[10px] leading-[15px] text-amber-300/80 truncate">
-        {isUninstalledSteam && pick("Non téléchargé", "Not downloaded", "No descargado", "Nicht heruntergeladen", "Nie pobrano")}
+      <span className="mt-2 text-sm leading-5 font-medium text-white/85 group-hover:text-white truncate">{game.name}</span>
+      <span className={`text-xs leading-[18px] truncate ${isRunning ? "text-emerald-300" : "text-white/50"}`}>
+        {isRunning ? pick("En cours", "Running", "En curso", "Läuft", "Uruchomiona") : info}
       </span>
     </div>
   );
@@ -424,6 +371,7 @@ export function LibraryGrid({
   runningGameIds,
   initialFilter = "all",
   defaultSort = "recent",
+  hasFriendsDock,
   onSelectGame,
   onOpenDetails,
   onPlayGame,
@@ -432,13 +380,11 @@ export function LibraryGrid({
   onToggleFavorite,
   collections,
   onChangeCollections,
+  onDeleteCollection,
   onOpenSettings,
   onClose,
   onRefresh,
   refreshing = false,
-  customCoverIds,
-  onSetCover,
-  hoverSelect = false,
 }: LibraryGridProps) {
   useEffect(() => {
     dlog("mount", "LibraryGrid mounted");
@@ -491,6 +437,15 @@ export function LibraryGrid({
     setSort(defaultSort);
   }, [defaultSort]);
 
+  // One thing is shown at a time: everything, the favorites, a store or a collection.
+  const view = activeCollection ?? filter;
+  const showView = (id: string) => {
+    setSearch("");
+    const isCollection = collections.some((c) => c.id === id);
+    setActiveCollection(isCollection ? id : null);
+    setFilter(isCollection ? "all" : (id as FilterKind));
+  };
+
   const combinedGames = useMemo(() => {
     if (!showUninstalled || uninstalledGames.length === 0) return games;
     const seen = new Set(games.map((g) => g.id));
@@ -498,189 +453,163 @@ export function LibraryGrid({
     return [...games, ...extras];
   }, [games, uninstalledGames, showUninstalled]);
 
+  // Typing stays instant: the grid follows as soon as it can.
+  const query = useDeferredValue(search.trim().toLowerCase());
+  const byName = useMemo(() => {
+    const { compare } = new Intl.Collator(undefined, { sensitivity: "base" });
+    return (a: Game, b: Game) => compare(a.name, b.name);
+  }, []);
+  const orderedGames = useMemo(
+    () =>
+      [...combinedGames].sort((a, b) => {
+        if (sort === "name") return byName(a, b);
+        if (sort === "playtime") return b.playtime_minutes - a.playtime_minutes || byName(a, b);
+        if (sort === "size") return b.size_on_disk - a.size_on_disk || byName(a, b);
+        return b.last_played - a.last_played || byName(a, b);
+      }),
+    [combinedGames, sort, byName]
+  );
+  const activeCollectionObj = collections.find((c) => c.id === activeCollection) ?? null;
   const filteredGames = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const list = combinedGames.filter((g) => {
-      if (filter === "favorites" && !g.is_favorite) return false;
-      if (activeCollection && !collections.find((c) => c.id === activeCollection)?.game_ids.includes(g.id)) {
-        return false;
-      }
-      if (filter !== "all" && filter !== "favorites" && g.source !== filter) {
-        return false;
-      }
-      if (q && !g.name.toLowerCase().includes(q)) return false;
-      return true;
-    });
-
-    list.sort((a, b) => {
-      if (sort === "name") return a.name.localeCompare(b.name);
-      if (sort === "playtime") {
-        return b.playtime_minutes - a.playtime_minutes || a.name.localeCompare(b.name);
-      }
-      if (sort === "size") {
-        return b.size_on_disk - a.size_on_disk || a.name.localeCompare(b.name);
-      }
-      return b.last_played - a.last_played || a.name.localeCompare(b.name);
-    });
-    return list;
-  }, [combinedGames, search, filter, sort, activeCollection, collections]);
+    // A search looks through the whole library, whatever is selected on the left.
+    if (query) return orderedGames.filter((g) => g.name.toLowerCase().includes(query));
+    if (activeCollectionObj) {
+      const ids = new Set(activeCollectionObj.game_ids);
+      return orderedGames.filter((g) => ids.has(g.id));
+    }
+    if (filter === "favorites") return orderedGames.filter((g) => g.is_favorite);
+    return filter === "all" ? orderedGames : orderedGames.filter((g) => g.source === filter);
+  }, [orderedGames, query, filter, activeCollectionObj]);
 
   // Grouped view: one section per collection, then the rest (like Steam's).
+  const isGrouped = grouped && view === "all" && !query && collections.length > 0;
   const sections = useMemo(() => {
-    if (!grouped) return [{ id: "all", name: "", games: filteredGames }];
+    if (!isGrouped) return [{ id: "all", name: "", games: filteredGames }];
     const placed = new Set<string>();
-    const out = collections
-      .filter((c) => !activeCollection || c.id === activeCollection)
-      .map((c) => {
-        const games = filteredGames.filter((g) => c.game_ids.includes(g.id));
-        games.forEach((g) => placed.add(g.id));
-        return { id: c.id, name: c.name, games };
-      })
-      // Empty collections stay listed (drop targets) unless a search narrows the list.
-      .filter((sec) => sec.games.length > 0 || !search.trim());
+    // Empty collections stay listed: they are drop targets.
+    const out = collections.map((c) => {
+      const ids = new Set(c.game_ids);
+      const games = filteredGames.filter((g) => ids.has(g.id));
+      games.forEach((g) => placed.add(g.id));
+      return { id: c.id, name: c.name, games };
+    });
     const rest = filteredGames.filter((g) => !placed.has(g.id));
     if (rest.length > 0) {
-      out.push({ id: "__rest", name: pick("Sans catégorie", "Uncategorized", "Sin categoría", "Ohne Kategorie", "Bez kategorii"), games: rest });
+      out.push({ id: "__rest", name: pick("Sans collection", "In no collection", "Sin colección", "Ohne Sammlung", "Bez kolekcji"), games: rest });
     }
     return out;
-  }, [grouped, filteredGames, collections, activeCollection, search, pick]);
+  }, [isGrouped, filteredGames, collections, pick]);
 
-  // Big libraries: first screenful at once, the rest in idle chunks (below).
   const scroller = useRef<HTMLDivElement>(null);
-  // List view: rows mount in idle chunks (the grid is virtualized instead).
-  const [limit, setLimit] = useState(PAGE);
-  useEffect(() => setLimit(PAGE), [filter, sort, search, grouped, activeCollection, displayMode]);
-  const shownSections = useMemo(() => {
-    let left = limit;
-    return sections.map((sec) => {
-      const games = sec.games.slice(0, Math.max(0, left));
-      left -= games.length;
-      return { ...sec, games, total: sec.games.length };
-    });
-  }, [sections, limit]);
-  const totalCount = sections.reduce((n, sec) => n + sec.games.length, 0);
-  const hasMore = limit < totalCount;
-  // Mount the rest in small idle chunks right away, so nothing is created while scrolling.
-  useEffect(() => {
-    if (!hasMore || displayMode !== "list") return;
-    const ric = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 16));
-    const cancel = window.cancelIdleCallback ?? window.clearTimeout;
-    const id = ric(() => setLimit((n) => n + CHUNK));
-    return () => cancel(id);
-  }, [hasMore, limit, displayMode]);
+  // Another list starts at its top.
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [view, sort, query, displayMode]);
 
-  const filters = useMemo<{ id: FilterKind; label: string }[]>(() => {
-    const present = new Set<GameSource>(games.map((g) => g.source));
-    const platformFilters = PLATFORM_ORDER.filter((src) => present.has(src)).map(
-      (src) => ({
-        id: src as FilterKind,
-        label:
-          src === "local"
-            ? pick("Locaux", "Local", "Locales", "Lokal")
-            : PLATFORM_LABELS[src],
-      })
-    );
-    return [
-      { id: "all", label: pick("Tous", "All", "Todos", "Alle") },
-      { id: "favorites", label: pick("Favoris", "Favorites", "Favoritos", "Favoriten") },
-      ...platformFilters,
-    ];
-  }, [games, pick]);
+  // Left column: the library, then the stores when there are several.
+  const { libraryViews, storeViews } = useMemo(() => {
+    const bySource = new Map<GameSource, number>();
+    let favorites = 0;
+    for (const g of combinedGames) {
+      bySource.set(g.source, (bySource.get(g.source) ?? 0) + 1);
+      if (g.is_favorite) favorites += 1;
+    }
+    const stores = PLATFORM_ORDER.filter((src) => bySource.has(src)).map((src) => ({
+      id: src as string,
+      label: src === "local" ? pick("Ajoutés à la main", "Added by hand", "Añadidos a mano", "Selbst hinzugefügt", "Dodane ręcznie") : PLATFORM_LABELS[src],
+      count: bySource.get(src) ?? 0,
+    }));
+    return {
+      libraryViews: [
+        { id: "all", label: pick("Tous les jeux", "All games", "Todos los juegos", "Alle Spiele", "Wszystkie gry"), count: combinedGames.length },
+        { id: "favorites", label: pick("Favoris", "Favorites", "Favoritos", "Favoriten", "Ulubione"), count: favorites },
+      ],
+      storeViews: stores.length > 1 ? stores : [],
+    };
+  }, [combinedGames, pick]);
 
-  // Backdrop follows the hovered game, as in the fullscreen mode.
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
-  // Hovering swaps the page-wide art and re-renders the grid: wait until the
-  // pointer settles, and ignore cards merely sliding under it while scrolling.
-  const hoverTimer = useRef<number | undefined>(undefined);
-  const scrollingUntil = useRef(0);
-  const hoverSoon = (id: string, mouse = false) => {
-    if (mouse && !hoverSelect) return;
-    window.clearTimeout(hoverTimer.current);
-    if (performance.now() < scrollingUntil.current) return;
-    hoverTimer.current = window.setTimeout(() => setHoveredId(id), 120);
-  };
-  // While scrolling, cards sliding under the pointer would each run their hover
-  // scale + shadow; turning pointer events off skips those repaints.
+  // While scrolling, cards sliding under the pointer would each light up. A cover
+  // over the grid stops that, and changes one element instead of restyling all.
+  const shield = useRef<HTMLDivElement>(null);
   const scrollEnd = useRef<number | undefined>(undefined);
-  const onGridScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    scrollingUntil.current = performance.now() + 200;
-    window.clearTimeout(hoverTimer.current);
-    const el = e.currentTarget;
-    el.dataset.scrolling = "";
+  const onGridScroll = () => {
+    if (shield.current) shield.current.style.display = "block";
     window.clearTimeout(scrollEnd.current);
-    scrollEnd.current = window.setTimeout(() => delete el.dataset.scrolling, 150);
+    scrollEnd.current = window.setTimeout(() => {
+      if (shield.current) shield.current.style.display = "none";
+    }, 120);
   };
-  useEffect(() => () => {
-    window.clearTimeout(hoverTimer.current);
-    window.clearTimeout(scrollEnd.current);
-  }, []);
+  useEffect(() => () => window.clearTimeout(scrollEnd.current), []);
 
-  const pickCover = async (gameId: string) => {
-    if (!onSetCover) return;
-    const selected = await openFileDialog({
-      multiple: false,
-      title: pick("Choisir l'image du jeu", "Choose the game's image", "Elegir la imagen del juego", "Bild des Spiels wählen", "Wybierz obraz gry"),
-      filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }],
-    });
-    if (typeof selected === "string" && selected) await onSetCover(gameId, selected);
-  };
-  const [moreOpen, setMoreOpen] = useState(false);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const moreRef = useRef<HTMLDivElement>(null);
+  const [menuOpen, setMenuOpen] = useState<"sort" | "more" | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEscape(ESCAPE_LAYER.popover, menuOpen !== null, () => setMenuOpen(null));
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!menuOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (!moreRef.current?.contains(e.target as Node)) setMoreOpen(false);
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(null);
     };
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
-  }, [moreOpen]);
-  const [logoFailed, setLogoFailed] = useState<string | null>(null);
-  const backdropGame = combinedGames.find((g) => g.id === hoveredId) ?? filteredGames[0] ?? null;
+  }, [menuOpen]);
 
   const sorts: { id: LibrarySortMode; label: string }[] = [
-    { id: "recent", label: pick("Récents", "Recent", "Recientes", "Zuletzt") },
-    { id: "playtime", label: pick("Temps", "Time", "Tiempo", "Spielzeit") },
-    { id: "name", label: "A–Z" },
-    { id: "size", label: pick("Taille", "Size", "Tamaño", "Größe") },
+    { id: "recent", label: pick("Joués récemment", "Recently played", "Jugados recientemente", "Zuletzt gespielt", "Ostatnio grane") },
+    { id: "playtime", label: pick("Temps de jeu", "Playtime", "Tiempo de juego", "Spielzeit", "Czas gry") },
+    { id: "name", label: pick("Nom (A–Z)", "Name (A–Z)", "Nombre (A–Z)", "Name (A–Z)", "Nazwa (A–Z)") },
+    { id: "size", label: pick("Taille sur le disque", "Size on disk", "Tamaño en disco", "Größe auf dem Datenträger", "Rozmiar na dysku") },
   ];
 
-  const chip = (active: boolean) =>
-    `h-8 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition ${
-      active ? "bg-accent text-zinc-950" : "bg-black/50 text-white/70 hover:text-white hover:bg-black/70"
-    }`;
-  const countOf = (id: FilterKind) =>
-    id === "all"
-      ? combinedGames.length
-      : id === "favorites"
-        ? combinedGames.filter((g) => g.is_favorite).length
-        : combinedGames.filter((g) => g.source === id).length;
-  // A few chips in the row (All, Favorites, the 3 biggest stores, the active
-  // one); the rest goes behind the "+" button.
-  const storeFilters = filters
-    .filter((f) => f.id !== "all" && f.id !== "favorites")
-    .sort((a, b) => countOf(b.id) - countOf(a.id));
-  const shownStores = storeFilters.slice(0, 3);
-  if (!shownStores.some((f) => f.id === filter)) {
-    const active = storeFilters.find((f) => f.id === filter);
-    if (active) shownStores.push(active);
-  }
-  const visibleFilters = [
-    ...filters.filter((f) => f.id === "all" || f.id === "favorites"),
-    ...shownStores,
-  ];
-  const hiddenFilters = storeFilters.filter((f) => !shownStores.includes(f));
-  const activeCollectionObj = collections.find((c) => c.id === activeCollection) ?? null;
-  const banner = backdropGame;
-  const bannerLogo = banner ? gameLogoSrc(banner) : null;
-  const bannerRunning = banner ? runningGameIds.has(banner.id) : false;
-  const tool = (active: boolean) =>
-    `w-8 h-8 rounded-full flex items-center justify-center transition ${
-      active ? "bg-accent text-zinc-950" : "text-white/60 hover:text-white"
-    }`;
+  // Under each name: the value the games are sorted by.
+  const infoOf = (g: Game) => {
+    if (g.source === "steam" && !g.install_dir) return pick("Non installé", "Not installed", "No instalado", "Nicht installiert", "Niezainstalowana");
+    if (sort === "size") return g.size_on_disk > 0 ? formatSize(g.size_on_disk) : "—";
+    if (sort === "playtime") return g.playtime_minutes > 0 ? formatPlaytime(g.playtime_minutes) : formatLastPlayed(0);
+    return formatLastPlayed(g.last_played);
+  };
+  const title = query
+    ? pick("Résultats", "Results", "Resultados", "Ergebnisse", "Wyniki")
+    : (activeCollectionObj?.name ?? [...libraryViews, ...storeViews].find((v) => v.id === filter)?.label ?? "");
+  const option = (key: string, label: string, on: boolean, run: () => void) => (
+    <button
+      key={key}
+      type="button"
+      role="menuitemradio"
+      aria-checked={on}
+      onClick={run}
+      className={`w-full h-10 px-3 rounded-xl flex items-center gap-3 text-sm hover:bg-white/[0.08] ${on ? "text-white font-semibold" : "text-white/70"}`}
+    >
+      <span className="flex-1 text-left truncate">{label}</span>
+      <Check className={`w-3.5 h-3.5 ${on ? "" : "invisible"}`} />
+    </button>
+  );
+  const toolButton = (label: string, ToolIcon: Icon, on: boolean, run: () => void) => (
+    <button
+      type="button"
+      onClick={run}
+      title={label}
+      aria-label={label}
+      aria-pressed={on}
+      className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${on ? "bg-white/[0.14] text-white" : "text-white/55 hover:text-white hover:bg-white/[0.08]"}`}
+    >
+      <ToolIcon className="w-[18px] h-[18px]" />
+    </button>
+  );
+  const popover = "absolute right-0 top-12 z-30 rounded-2xl bg-zinc-900 p-1.5 shadow-[0_24px_64px_rgba(0,0,0,0.85)]";
 
-  const latest = useRef({ onSelectGame, onClose, onPlayGame, onStopGame, onFocusGame, onToggleFavorite, onChangeCollections, onSetCover, pickCover, hoverSoon });
-  latest.current = { onSelectGame, onClose, onPlayGame, onStopGame, onFocusGame, onToggleFavorite, onChangeCollections, onSetCover, pickCover, hoverSoon };
+  // The game page opens over the library: filters and scroll are kept behind it.
+  const openGame = (game: Game) => {
+    if (onOpenDetails) {
+      onOpenDetails(game);
+      return;
+    }
+    onSelectGame(game);
+    onClose();
+  };
+
+  const latest = useRef({ openGame, onPlayGame, onStopGame, onFocusGame, onToggleFavorite });
+  latest.current = { openGame, onPlayGame, onStopGame, onFocusGame, onToggleFavorite };
 
   return (
     <motion.section
@@ -689,246 +618,127 @@ export function LibraryGrid({
       initial="hidden"
       animate="shown"
       exit="leave"
-      className="fixed inset-0 z-20 flex flex-col bg-zinc-950 pt-[84px] overflow-hidden"
+      className={`fixed inset-0 z-20 flex flex-col bg-zinc-950 pt-[84px] overflow-hidden ${hasFriendsDock ? "pr-14" : ""}`}
     >
-      {/* Page-wide art of the hovered game, fading into the page like the home screen */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[78vh]">
-        <AnimatePresence initial={false}>
-          {banner && (
-            <motion.img
-              key={banner.id}
-              src={gameHeroSrc(banner)}
-              alt=""
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 0.55 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.45 }}
-              onError={(e) => (e.currentTarget.style.display = "none")}
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-          )}
-        </AnimatePresence>
-        <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/75 to-zinc-950/10" />
-        <div className="absolute inset-0 bg-gradient-to-r from-zinc-950/85 via-zinc-950/30 to-transparent" />
-      </div>
-
       <div className="relative flex flex-col flex-1 min-h-0">
-        <div ref={scroller} onScroll={onGridScroll} className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-[4vw] pb-10 [&[data-scrolling]_*]:pointer-events-none">
-          {/* Hovered game, presented like the home hero */}
-          {banner && (
-            <div className="pt-[6vh] pb-8 min-h-[34vh] flex flex-col justify-end items-start">
-              {bannerLogo && logoFailed !== banner.id ? (
-                <img
-                  key={banner.id}
-                  src={bannerLogo}
-                  alt={banner.name}
-                  onError={() => setLogoFailed(banner.id)}
-                  className="max-h-[13vh] max-w-[380px] object-contain object-left drop-shadow-[0_6px_20px_rgba(0,0,0,0.6)]"
-                />
-              ) : (
-                <span className="text-[clamp(2rem,3.6vw,3.4rem)] font-extrabold leading-none tracking-tight text-white max-w-[55vw] [text-shadow:0_4px_18px_rgba(0,0,0,0.75)]">
-                  {banner.name}
-                </span>
-              )}
-              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-white/70">
-                <span className="font-semibold text-white">{PLATFORM_LABELS[banner.source] ?? banner.source}</span>
-                {banner.playtime_minutes > 0 && <span>{formatPlaytime(banner.playtime_minutes)}</span>}
-                {banner.last_played > 0 && <span>{formatLastPlayed(banner.last_played)}</span>}
-              </div>
-              <div className="mt-5 flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => (bannerRunning ? onFocusGame(banner) : onPlayGame(banner))}
-                  className="h-12 px-9 rounded-full bg-white text-zinc-950 inline-flex items-center gap-2.5 text-[15px] font-bold hover:bg-zinc-200 transition"
-                >
-                  {bannerRunning ? <Gamepad2 className="w-[18px] h-[18px]" /> : <Play className="w-4 h-4 fill-current" />}
-                  {bannerRunning
-                    ? pick("Revenir au jeu", "Back to game", "Volver al juego", "Zurück zum Spiel", "Wróć do gry")
-                    : pick("Jouer", "Play", "Jugar", "Spielen", "Graj")}
-                </button>
-                {bannerRunning && (
-                  <button
-                    type="button"
-                    onClick={() => onStopGame(banner)}
-                    title={pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")}
-                    className="w-12 h-12 rounded-full bg-black/50 hover:bg-white/15 flex items-center justify-center text-white transition"
-                  >
-                    <Square className="w-3.5 h-3.5 fill-current" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onOpenDetails) {
-                      onOpenDetails(banner);
-                      return;
-                    }
-                    onSelectGame(banner);
-                    onClose();
-                  }}
-                  className="h-12 px-6 rounded-full bg-black/50 hover:bg-white/15 text-[15px] font-semibold text-white transition"
-                >
-                  {pick("Voir la fiche", "View details", "Ver detalles", "Details", "Szczegóły")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleFavorite(banner)}
-                  title={pick("Favori", "Favorite", "Favorito", "Favorit", "Ulubione")}
-                  className="w-12 h-12 rounded-full bg-black/50 hover:bg-white/15 flex items-center justify-center transition"
-                >
-                  <Star className={`w-[18px] h-[18px] ${banner.is_favorite ? "fill-white text-white" : "text-white/85"}`} />
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="flex items-start gap-7">
-          <CategorySidebar
+        <div ref={scroller} onScroll={onGridScroll} className="relative flex-1 min-h-0 overflow-y-auto px-[4vw] pb-10">
+          <div ref={shield} className="fixed inset-0 z-10 hidden" />
+          <div className="flex items-start gap-8">
+          <CollectionSidebar
             games={combinedGames}
+            search={search}
+            onSearch={setSearch}
+            libraryViews={libraryViews}
+            storeViews={storeViews}
             collections={collections}
-            active={activeCollection}
-            onSelect={setActiveCollection}
+            active={query ? null : view}
+            onSelect={showView}
             onChange={onChangeCollections}
+            onDelete={onDeleteCollection}
           />
           <div className="flex-1 min-w-0">
-          {/* Filters as one row of chips, tools on the right */}
-          <div className="py-3 flex items-start gap-3">
-            <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
-              {visibleFilters.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={filter === f.id}
-                  onClick={() => setFilter(f.id)}
-                  className={chip(filter === f.id)}
-                >
-                  {f.label}
-                  <span className="ml-1.5 tabular-nums opacity-50">{countOf(f.id)}</span>
-                </button>
-              ))}
-              {/* Other stores behind one button */}
-              {hiddenFilters.length > 0 && (
-              <div ref={moreRef} className="relative shrink-0">
+          <div className="sticky top-0 z-20 bg-zinc-950 pt-5 pb-4 flex items-center gap-1">
+            <h1 className="min-w-0 flex-1 flex items-baseline gap-2.5">
+              <span className="text-2xl leading-10 font-bold tracking-tight text-white truncate">{title}</span>
+              <span className="text-sm text-white/50 tabular-nums shrink-0">
+                {pick(
+                  `${filteredGames.length} ${filteredGames.length > 1 ? "jeux" : "jeu"}`,
+                  `${filteredGames.length} ${filteredGames.length === 1 ? "game" : "games"}`,
+                  `${filteredGames.length} ${filteredGames.length === 1 ? "juego" : "juegos"}`,
+                  `${filteredGames.length} ${filteredGames.length === 1 ? "Spiel" : "Spiele"}`,
+                  `Gry: ${filteredGames.length}`
+                )}
+              </span>
+            </h1>
+
+            <div ref={menuRef} className="flex items-center gap-1 shrink-0">
+              <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setMoreOpen((o) => !o)}
-                  title={pick("Plus de plateformes", "More platforms", "Más plataformas", "Mehr Plattformen", "Więcej platform")}
-                  className={`h-8 min-w-8 px-2.5 rounded-full inline-flex items-center justify-center gap-1 text-xs font-semibold transition ${
-                    moreOpen ? "bg-accent text-zinc-950" : "bg-black/50 text-white/70 hover:text-white hover:bg-black/70"
-                  }`}
+                  onClick={() => setMenuOpen((o) => (o === "sort" ? null : "sort"))}
+                  aria-expanded={menuOpen === "sort"}
+                  title={pick("Trier par", "Sort by", "Ordenar por", "Sortieren nach", "Sortuj według")}
+                  className="h-10 px-3.5 rounded-xl inline-flex items-center gap-2 text-sm font-medium text-white/80 hover:text-white hover:bg-white/[0.08] transition-colors"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span className="tabular-nums">{hiddenFilters.length}</span>
+                  {sorts.find((s) => s.id === sort)?.label}
+                  <ChevronDown className={`w-3.5 h-3.5 text-white/50 transition-transform duration-150 ${menuOpen === "sort" ? "rotate-180" : ""}`} />
                 </button>
-                {moreOpen && (
-                  <div className="absolute left-0 top-10 z-30 w-64 max-h-[60vh] overflow-y-auto no-scrollbar rounded-2xl bg-zinc-900 shadow-[0_24px_64px_rgba(0,0,0,0.8)] p-1.5">
-                    <div className="px-3 pt-2 pb-1 text-[11px] font-semibold text-white/40">
-                      {pick("Plateformes", "Platforms", "Plataformas", "Plattformen", "Platformy")}
-                    </div>
-                    {hiddenFilters.map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => {
-                          setFilter(f.id);
-                          setMoreOpen(false);
-                        }}
-                        className="w-full h-9 px-3 rounded-xl flex items-center justify-between text-sm text-white/80 hover:text-white hover:bg-white/[0.06]"
-                      >
-                        <span className="truncate">{f.label}</span>
-                        <span className="text-xs tabular-nums text-white/35">{countOf(f.id)}</span>
-                      </button>
-                    ))}
+                {menuOpen === "sort" && (
+                  <div role="menu" data-pad-scope className={`${popover} w-60`}>
+                    {sorts.map((s) =>
+                      option(s.id, s.label, sort === s.id, () => {
+                        setSort(s.id);
+                        setMenuOpen(null);
+                      })
+                    )}
                   </div>
                 )}
               </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
+              {toolButton(pick("Grille", "Grid", "Cuadrícula", "Raster", "Siatka"), LayoutGrid, displayMode === "grid", () => handleSetDisplayMode("grid"))}
+              {toolButton(pick("Liste", "List", "Lista", "Liste", "Lista"), List, displayMode === "list", () => handleSetDisplayMode("list"))}
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={pick("Rechercher...", "Search...", "Buscar...", "Suchen...", "Szukaj...")}
-                  className="w-44 h-8 pl-8 pr-3 rounded-full bg-black/50 text-xs text-white placeholder:text-white/35 focus:outline-none focus:bg-black/70"
-                />
-              </div>
-              <div className="inline-flex rounded-full bg-black/50 p-0.5 gap-0.5">
-                {sorts.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setSort(s.id)}
-                    className={`px-3 h-7 rounded-full text-xs font-medium transition ${
-                      sort === s.id ? "bg-accent text-zinc-950 font-semibold" : "text-white/60 hover:text-white"
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-              <div className="inline-flex rounded-full bg-black/50 p-0.5 gap-0.5">
-                <button type="button" onClick={() => handleSetDisplayMode("grid")} className={tool(displayMode === "grid")} title={pick("Vue grille", "Grid view", "Vista de cuadrícula", "Rasteransicht", "Siatka")}>
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                </button>
-                <button type="button" onClick={() => handleSetDisplayMode("list")} className={tool(displayMode === "list")} title={pick("Vue liste", "List view", "Vista de lista", "Listenansicht", "Lista")}>
-                  <List className="w-3.5 h-3.5" />
-                </button>
-                {collections.length > 0 && (
-                  <button type="button" onClick={toggleGrouped} className={tool(grouped)} title={pick("Grouper par catégorie", "Group by category", "Agrupar por categoría", "Nach Kategorie gruppieren", "Grupuj według kategorii")}>
-                    <Rows3 className="w-3.5 h-3.5" />
-                  </button>
+                {toolButton(pick("Options", "Options", "Opciones", "Optionen", "Opcje"), MoreHorizontal, menuOpen === "more", () => setMenuOpen((o) => (o === "more" ? null : "more")))}
+                {menuOpen === "more" && (
+                  <div role="menu" data-pad-scope className={`${popover} w-72`}>
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="w-full h-10 px-3 rounded-xl flex items-center gap-3 text-sm text-white/70 hover:text-white hover:bg-white/[0.08]"
+                    >
+                      <Plus className="w-4 h-4" />
+                      {pick("Ajouter un jeu", "Add a game", "Añadir un juego", "Spiel hinzufügen", "Dodaj grę")}
+                    </button>
+                    {onRefresh && (
+                      <button
+                        type="button"
+                        onClick={onRefresh}
+                        disabled={refreshing}
+                        className="w-full h-10 px-3 rounded-xl flex items-center gap-3 text-sm text-white/70 hover:text-white hover:bg-white/[0.08]"
+                      >
+                        <RotateCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
+                        {pick("Rechercher de nouveaux jeux", "Look for new games", "Buscar juegos nuevos", "Nach neuen Spielen suchen", "Szukaj nowych gier")}
+                      </button>
+                    )}
+                    <div className="my-1.5 mx-3 h-px bg-white/[0.07]" />
+                    {onToggleShowUninstalled &&
+                      option(
+                        "uninstalled",
+                        loadingUninstalled
+                          ? pick("Chargement…", "Loading…", "Cargando…", "Wird geladen…", "Wczytywanie…")
+                          : pick("Voir aussi les jeux non installés", "Also show uninstalled games", "Ver también los no instalados", "Auch nicht installierte Spiele", "Pokaż też niezainstalowane"),
+                        showUninstalled,
+                        onToggleShowUninstalled
+                      )}
+                    {collections.length > 0 &&
+                      option("grouped", pick("Regrouper par collection", "Group by collection", "Agrupar por colección", "Nach Sammlung gruppieren", "Grupuj według kolekcji"), grouped, () => {
+                        toggleGrouped();
+                        if (view !== "all") showView("all");
+                      })}
+                  </div>
                 )}
               </div>
-              {onToggleShowUninstalled && (
-                <button
-                  type="button"
-                  onClick={onToggleShowUninstalled}
-                  title={pick("Jeux non installés", "Uninstalled games", "Juegos no instalados", "Nicht installierte Spiele", "Niezainstalowane gry")}
-                  className={`w-9 h-9 rounded-full flex items-center justify-center transition ${
-                    showUninstalled ? "bg-accent text-zinc-950" : "bg-black/50 text-white/60 hover:text-white"
-                  }`}
-                >
-                  <Download className={`w-4 h-4 ${loadingUninstalled ? "animate-bounce" : ""}`} />
-                </button>
-              )}
-              {onRefresh && (
-                <button
-                  type="button"
-                  onClick={onRefresh}
-                  title={pick("Actualiser la bibliothèque", "Refresh library", "Actualizar biblioteca", "Bibliothek aktualisieren", "Odśwież bibliotekę")}
-                  className="w-9 h-9 rounded-full bg-black/50 text-white/60 hover:text-white flex items-center justify-center transition"
-                >
-                  <RotateCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                title={pick("Ajouter un jeu (.exe)", "Add a game (.exe)", "Añadir juego (.exe)", "Spiel hinzufügen (.exe)", "Dodaj grę (.exe)")}
-                className="w-9 h-9 rounded-full bg-black/50 text-white/60 hover:text-white flex items-center justify-center transition"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
             </div>
           </div>
-
-          <div className="pt-4">
+          <div>
           {filteredGames.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center">
               <p className="py-16 text-sm text-white/45">
-                {activeCollectionObj && activeCollectionObj.game_ids.length === 0 && !search.trim()
+                {activeCollectionObj && activeCollectionObj.game_ids.length === 0 && !query
                   ? pick(
-                      "Catégorie vide : glissez des jeux sur son nom à gauche",
-                      "Empty category: drag games onto its name on the left",
-                      "Categoría vacía: arrastra juegos a su nombre a la izquierda",
-                      "Leere Kategorie: Spiele auf ihren Namen links ziehen",
-                      "Pusta kategoria: przeciągnij gry na jej nazwę po lewej"
+                      "Collection vide : glissez des jeux sur son nom à gauche",
+                      "Empty collection: drag games onto its name on the left",
+                      "Colección vacía: arrastra juegos a su nombre a la izquierda",
+                      "Leere Sammlung: Spiele auf ihren Namen links ziehen",
+                      "Pusta kolekcja: przeciągnij gry na jej nazwę po lewej"
                     )
+                  : filter === "favorites" && !query
+                    ? pick(
+                        "Aucun favori : cliquez sur l'étoile d'un jeu",
+                        "No favorites yet: click the star on a game",
+                        "Sin favoritos: pulsa la estrella de un juego",
+                        "Noch keine Favoriten: Klick auf den Stern eines Spiels",
+                        "Brak ulubionych: kliknij gwiazdkę przy grze"
+                      )
                   : pick("Aucun jeu trouvé", "No games found", "No se encontraron juegos", "Keine Spiele gefunden", "Nie znaleziono gier")}
               </p>
             </div>
@@ -938,7 +748,7 @@ export function LibraryGrid({
                 <section
                   key={sec.id}
                   onDragOver={(e) => {
-                    if (!grouped || !e.dataTransfer.types.includes("application/x-kuro-game")) return;
+                    if (!isGrouped || !e.dataTransfer.types.includes("application/x-kuro-game")) return;
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "move";
                     if (dropTarget !== sec.id) setDropTarget(sec.id);
@@ -954,7 +764,7 @@ export function LibraryGrid({
                     const { id, from } = JSON.parse(raw) as { id: string; from: string };
                     if (!from || from === sec.id) return;
                     // Onto a collection: added (and moved out of the one it came from).
-                    // Onto "Uncategorized": taken out of its collection.
+                    // Onto "In no collection": taken out of its collection.
                     onChangeCollections(
                       collections.map((c) => {
                         if (c.id === sec.id && !c.game_ids.includes(id)) return { ...c, game_ids: [...c.game_ids, id] };
@@ -998,20 +808,14 @@ export function LibraryGrid({
                         game={game}
                         isRunning={runningGameIds.has(game.id)}
                         onSelect={() => {
-                          latest.current.onSelectGame(game);
-                          latest.current.onClose();
+                          latest.current.openGame(game);
                         }}
                         onPlay={() => latest.current.onPlayGame(game)}
                         onStop={() => latest.current.onStopGame(game)}
                         onFocus={() => latest.current.onFocusGame(game)}
                         onToggleFavorite={() => latest.current.onToggleFavorite(game)}
-                        collections={collections}
-                        onChangeCollections={(next) => latest.current.onChangeCollections(next)}
-                        onHover={(mouse) => latest.current.hoverSoon(game.id, mouse)}
-                        dragFrom={grouped ? sec.id : ""}
-                        hasCustomCover={customCoverIds?.has(game.id) ?? false}
-                        onChangeCover={onSetCover ? () => void latest.current.pickCover(game.id) : undefined}
-                        onResetCover={onSetCover ? () => void latest.current.onSetCover?.(game.id, "") : undefined}
+                        dragFrom={isGrouped ? sec.id : ""}
+                        info={infoOf(game)}
                       />
                     )}
                   />
@@ -1027,45 +831,33 @@ export function LibraryGrid({
                 <span className="text-right">{pick("Taille", "Size", "Tamaño", "Größe", "Rozmiar")}</span>
                 <span />
               </div>
-              {shownSections.flatMap((sec) => [
-                ...(sec.name
-                  ? [
-                      <h3 key={`h-${sec.id}`} className="mt-5 mb-2 px-3 text-base font-semibold text-white/85">
+              {sections.map((sec) => (
+                <section key={sec.id}>
+                  {sec.name && (
+                      <h3 className="mt-5 mb-2 px-3 text-base font-semibold text-white/85">
                         {sec.name}
-                        <span className="ml-2 text-sm font-medium text-white/35 tabular-nums">{sec.total}</span>
-                      </h3>,
-                    ]
-                  : []),
-                ...sec.games.map((game) => {
+                        <span className="ml-2 text-sm font-medium text-white/35 tabular-nums">{sec.games.length}</span>
+                      </h3>
+                  )}
+                  <VirtualGrid list items={sec.games} scroller={scroller} render={(game) => {
                   const running = runningGameIds.has(game.id);
                   const isUninstalled = game.source === "steam" && !game.install_dir;
                   return (
                     <div
-                      key={game.id}
                       data-pad-card
                       tabIndex={0}
-                      onMouseEnter={() => hoverSoon(game.id, true)}
-                      onFocus={() => hoverSoon(game.id)}
                       draggable
                       onDragStart={(e) => {
-                        e.dataTransfer.setData("application/x-kuro-game", JSON.stringify({ id: game.id, from: grouped ? sec.id : "" }));
+                        e.dataTransfer.setData("application/x-kuro-game", JSON.stringify({ id: game.id, from: isGrouped ? sec.id : "" }));
                         e.dataTransfer.effectAllowed = "move";
                       }}
-                      onClick={() => {
-                        onSelectGame(game);
-                        onClose();
-                      }}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        if (running) onFocusGame(game);
-                        else onPlayGame(game);
-                      }}
-                      className={`group grid grid-cols-[minmax(0,1fr)_110px_90px_90px_150px] items-center gap-4 px-3 py-2 rounded-xl cursor-pointer outline-none transition-colors hover:bg-white/[0.06] focus:bg-white/[0.06] ${
+                      onClick={() => openGame(game)}
+                      className={`group grid grid-cols-[minmax(0,1fr)_110px_90px_90px_150px] items-center gap-4 px-3 h-[72px] rounded-xl cursor-pointer outline-none hover:bg-white/[0.06] focus:bg-white/[0.06] ${
                         isUninstalled ? "opacity-70 hover:opacity-100" : ""
                       }`}
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="relative w-10 aspect-[2/3] rounded-md overflow-hidden bg-zinc-900 shrink-0 ring-0 group-hover:ring-2 group-hover:ring-white transition-shadow">
+                        <div className="relative w-10 aspect-[2/3] rounded-md overflow-hidden bg-zinc-900 shrink-0 ">
                           <GameCover game={game} />
                         </div>
                         <div className="min-w-0">
@@ -1103,7 +895,7 @@ export function LibraryGrid({
                           gameId={game.id}
                           collections={collections}
                           onChange={onChangeCollections}
-                          className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
+                          className="opacity-60 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
                         />
                         <button
                           type="button"
@@ -1169,8 +961,9 @@ export function LibraryGrid({
                       </div>
                     </div>
                   );
-                }),
-              ])}
+                  }} />
+                </section>
+              ))}
             </div>
           )}
           </div>

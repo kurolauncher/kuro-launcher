@@ -1,4 +1,4 @@
-import { Package } from "lucide-react";
+import { Package } from "../components/icons";
 import { useI18n } from "../lib/i18n";
 import { CorbelSwitch } from "../components/SettingsView";
 import { BUILTIN_PLUGINS } from "./builtin";

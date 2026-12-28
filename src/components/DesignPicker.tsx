@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check } from "./icons";
 import type { UiDesign } from "../lib/uiDesign";
 import { useI18n } from "../lib/i18n";
 

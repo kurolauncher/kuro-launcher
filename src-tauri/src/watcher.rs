@@ -29,7 +29,7 @@ use crate::ocr;
 use crate::optimizer;
 use crate::overlay;
 use crate::steam_local::{detect_active_steam_account, detect_steam_path, scan_steam_games};
-use crate::storage::{load_settings, save_settings_to_disk};
+use crate::storage::{load_settings, lock_settings, save_settings_to_disk};
 
 const KNOWN_EXTERNAL_GAMES: &[(&str, &str)] = &[
     ("valorant-win64-shipping.exe", "Valorant"),
@@ -96,7 +96,7 @@ extern "system" {
 }
 
 #[cfg(target_os = "windows")]
-fn current_local_date_time() -> (String, String) {
+pub(crate) fn current_local_date_time() -> (String, String) {
     let mut st = WinLocalTime {
         year: 0,
         month: 0,
@@ -117,7 +117,7 @@ fn current_local_date_time() -> (String, String) {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn current_local_date_time() -> (String, String) {
+pub(crate) fn current_local_date_time() -> (String, String) {
     if let Ok(out) = std::process::Command::new("date").arg("+%Y-%m-%d %H:%M").output() {
         let s = String::from_utf8_lossy(&out.stdout);
         if let Some((d, t)) = s.trim().split_once(' ') {
@@ -130,7 +130,7 @@ fn current_local_date_time() -> (String, String) {
         .unwrap_or(0);
     let mins = (secs / 60) % 60;
     let hours = (secs / 3600) % 24;
-    (crate::commands::today_ymd(), format!("{hours:02}:{mins:02}"))
+    (crate::commands::utc_ymd(), format!("{hours:02}:{mins:02}"))
 }
 
 fn try_claim_cooldown(guard: &CooldownGuard, cooldown_secs: u64) -> bool {
@@ -819,12 +819,14 @@ fn start_dota2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
 /// At startup: CS2 auto-clips on (once, like Medal), and Kuro's GSI config
 /// kept up to date in the game folder (official Valve integration, VAC-safe).
 pub fn ensure_cs2_gsi(app: &AppHandle) {
+    let edit = lock_settings();
     let mut settings = load_settings(app);
     if !settings.capture.cs2_auto_enabled_once {
         settings.capture.cs2_auto_enabled_once = true;
         settings.capture.auto_clip_cs2_gsi = true;
-        let _ = crate::storage::save_settings_to_disk(app, &settings);
+        let _ = save_settings_to_disk(app, &settings);
     }
+    drop(edit);
     if settings.capture.auto_clip_cs2_gsi {
         let _ = install_cs2_gsi_config();
     }
@@ -2205,7 +2207,10 @@ pub fn start_background_watcher(app: AppHandle) {
             }
 
             // 2. Live Per-Game Daily Playtime & Session Tracker
-            let today = today_ymd();
+            // Read again under the lock: the settings may have changed since the
+            // start of this turn (the boost above can take a while).
+            let edit = lock_settings();
+            settings = load_settings(&app);
             let mut dirty = false;
             for id in &running_ids {
                 game_started_at.entry(id.clone()).or_insert_with(Instant::now);
@@ -2230,6 +2235,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 *entry += 5;
                 if *entry >= 60 {
                     *entry -= 60;
+                    let today = today_ymd();
                     let day_map = settings
                         .game_daily_playtime
                         .entry(id.clone())
@@ -2277,6 +2283,13 @@ pub fn start_background_watcher(app: AppHandle) {
                     dirty = true;
                 }
             }
+            if dirty {
+                let _ = save_settings_to_disk(&app, &settings);
+            }
+            drop(edit);
+            if dirty {
+                let _ = app.emit("playtime-updated", ());
+            }
             active_secs.retain(|id, _| running_ids.contains(id));
             game_started_at.retain(|id, _| running_ids.contains(id));
 
@@ -2294,11 +2307,6 @@ pub fn start_background_watcher(app: AppHandle) {
                 }
             }
             active_non_steam_sessions.retain(|id, _| running_ids.contains(id));
-
-            if dirty {
-                let _ = save_settings_to_disk(&app, &settings);
-                let _ = app.emit("playtime-updated", ());
-            }
 
             let replay_active = get_replay_status(&app).active;
             if !replay_active {

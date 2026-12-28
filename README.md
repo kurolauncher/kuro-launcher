@@ -57,7 +57,7 @@ It is built with Tauri and Rust: a small native app, not an Electron wrapper.
   on the other account; Kuro never sees or stores a password.
 - **New installs show up by themselves**, without restarting Kuro.
 
-### Optional plugins (Settings → Plugins, all off by default)
+### Optional plugins (Settings → Advanced → Plugins, all off by default)
 | Category | Plugins |
 | --- | --- |
 | Minecraft | Prism Launcher, CurseForge, Modrinth App, OneClient, NoRisk Client, Horizon, ATLauncher, GDLauncher, Lunar / Dawn / Feather / Badlion |
@@ -67,7 +67,7 @@ It is built with Tauri and Rust: a small native app, not an Electron wrapper.
 ### Community plugins
 Write your own in JavaScript: new pages in the navigation, settings, reactions to games starting and
 exiting, or an **overhaul** that restyles Kuro and replaces its navigation, Start page and library.
-Drop the plugin folder into the plugins folder and turn it on in Settings → Plugins. Guide, API reference
+Drop the plugin folder into the plugins folder and turn it on in Settings → Advanced → Plugins. Guide, API reference
 and examples: [docs/plugins](docs/plugins/README.md).
 
 ### Instant replay and auto-clips
@@ -133,7 +133,10 @@ Kuro then updates itself. Clips need **FFmpeg** on your `PATH`.
 
 ## Privacy
 
-- Kuro runs on your PC. It has no account and no analytics.
+- Kuro runs on your PC and needs no account.
+- **Anonymous usage stats are on by default.** They contain a random install id, the Kuro version, your system and
+  update channel, the games you launch, from which launcher and for how long, and the number of clips saved. The server keeps your country,
+  never your IP address, and Kuro never sends your name, accounts or files. Turn them off in Settings → Advanced.
 - It never stores your Steam password. The account switcher uses Steam's own "Remember me".
 - A Streamable password, if you add one, is encrypted with Windows' DPAPI and readable only by your Windows session.
 - The time to finish a game comes from IGDB through Kuro's own server, which gets the game's name or Steam id and

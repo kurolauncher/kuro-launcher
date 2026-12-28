@@ -1652,9 +1652,13 @@ fn clips_off_error() -> String {
 
 /// Turns every clip feature on or off at once (settings view and tray).
 pub fn set_clips_enabled(app: &AppHandle, enabled: bool) -> Result<crate::models::AppSettings, String> {
-    let mut settings = load_settings(app);
-    settings.capture.clips_enabled = enabled;
-    crate::storage::save_settings_to_disk(app, &settings)?;
+    let settings = {
+        let _edit = crate::storage::lock_settings();
+        let mut settings = load_settings(app);
+        settings.capture.clips_enabled = enabled;
+        crate::storage::save_settings_to_disk(app, &settings)?;
+        settings
+    };
     apply_clips_enabled(app, &settings.capture);
     let _ = app.emit("capture-settings-changed", settings.clone());
     Ok(settings)
@@ -2863,7 +2867,7 @@ pub fn delete_capture(app: &AppHandle, path: String) -> Result<(), String> {
     let fname = canon_target
         .file_name()
         .map(|s| s.to_string_lossy().to_string());
-    fs::remove_file(canon_target).map_err(|e| format!("Suppression impossible: {e}"))?;
+    crate::platform::move_to_trash(&canon_target)?;
     if let Some(f) = fname {
         remove_meta_entry(&base, &f);
     }
@@ -2904,7 +2908,13 @@ pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Res
         Ok(Some(sc))
     };
 
-    let clip_shortcut = register_opt(clip_str, "Clip")?;
+    let clip_shortcut = match register_opt(clip_str, "Clip") {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = gs.unregister_all();
+            return Err(e);
+        }
+    };
     let screenshot_shortcut = match register_opt(screen_str, "Screenshot") {
         Ok(v) => v,
         Err(e) => {

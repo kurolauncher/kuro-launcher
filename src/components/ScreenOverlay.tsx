@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Bookmark, Camera, Link2, Mic, Sparkles } from "lucide-react";
+import { Bookmark, Camera, Link2, Mic, Sparkles } from "./icons";
 import type { OverlayToastPayload } from "../types";
 import { api } from "../lib/tauri";
 import { ClipIcon } from "./BrandLogo";

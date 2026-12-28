@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Loader2, Plus, Search, X } from "lucide-react";
+import { Check, Loader2, Plus, Search, X } from "./icons";
 import type { RobloxExperience } from "../types";
 import { api } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";

@@ -1,229 +1,72 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open } from "@tauri-apps/plugin-dialog";
-import { AnimatePresence, motion } from "framer-motion";
-import {
-  Camera,
-  Check,
-  Image as ImageIcon,
-  Maximize2,
-  Minus,
-  Play,
-  RotateCcw,
-  Search,
-  User,
-  X,
-} from "lucide-react";
-import type {
-  Game,
-  ProfileAccentRing,
-  ProfileCustomization,
-  ProfileStatusMode,
-  SteamProfile,
-} from "../types";
-import { personaStateLabel, resolveImageSrc } from "../lib/tauri";
+import { Download, Maximize2, Minus, Play, Search, X } from "./icons";
+import type { Game } from "../types";
+import { resolveImageSrc } from "../lib/tauri";
 import { PLATFORM_LABELS } from "../lib/platforms";
 import { fallbackArt } from "../lib/fallbackArt";
-import { getActiveLanguage, pickText, useI18n } from "../lib/i18n";
+import { useI18n } from "../lib/i18n";
+import { ESCAPE_LAYER, useEscape } from "../lib/escape";
 import { usePluginRegistry } from "../plugins/host";
 
 interface TopBarProps {
   allGames: Game[];
-  profile: SteamProfile | null;
-  profileCustom?: ProfileCustomization;
-  showGameAndProfile?: boolean;
-  showProfile?: boolean;
   onSelectGame: (game: Game) => void;
   onPlayGame: (game: Game) => void;
   onOpenLibrary: () => void;
-  onRefreshSocial: () => void;
-  onUpdateProfileCustom: (next: ProfileCustomization) => Promise<void>;
   onEnterBigScreen: () => void;
-  extra?: React.ReactNode;
+  onOpenDownloads?: () => void;
+  downloadsOpen?: boolean;
+  /** Downloads in progress; null when nothing is. */
+  download?: DownloadProgress | null;
+  /** Shown first, left of the search (the classic design's quick games). */
+  leading?: React.ReactNode;
+  /** The profile menu. */
+  children?: React.ReactNode;
 }
 
-type PickFn = (fr: string, en: string, es?: string, de?: string, pl?: string) => string;
-
-const DEFAULT_PROFILE_CUSTOM: ProfileCustomization = {
-  display_name: "",
-  avatar_path: "",
-  banner_path: "",
-  status_mode: "auto",
-  status_text: "",
-  accent_ring: "none",
-};
-
-const RING_CLASSES: Record<ProfileAccentRing, string> = {
-  none: "",
-  white: "ring-2 ring-white/90",
-  emerald: "ring-2 ring-emerald-400",
-  sky: "ring-2 ring-sky-400",
-  amber: "ring-2 ring-amber-400",
-  violet: "ring-2 ring-violet-400",
-};
-
-const RING_SWATCHES: { id: ProfileAccentRing; label: string; bg: string }[] = [
-  { id: "none", label: "Aucun", bg: "bg-zinc-800 border border-white/20" },
-  { id: "white", label: "Blanc", bg: "bg-white" },
-  { id: "emerald", label: "Vert", bg: "bg-emerald-400" },
-  { id: "sky", label: "Bleu", bg: "bg-sky-400" },
-  { id: "amber", label: "Ambre", bg: "bg-amber-400" },
-  { id: "violet", label: "Violet", bg: "bg-violet-400" },
-];
-
-const STATUS_MODES: { id: ProfileStatusMode; label: string; dot: string }[] = [
-  { id: "auto", label: "Auto", dot: "bg-zinc-400" },
-  { id: "online", label: "En ligne", dot: "bg-emerald-400" },
-  { id: "busy", label: "Occupé", dot: "bg-rose-400" },
-  { id: "away", label: "Absent", dot: "bg-amber-400" },
-  { id: "offline", label: "Hors ligne", dot: "bg-zinc-500" },
-];
-
-function ringLabel(id: ProfileAccentRing, pick: PickFn): string {
-  switch (id) {
-    case "white":
-      return pick("Blanc", "White", "Blanco", "Weiß");
-    case "emerald":
-      return pick("Vert", "Green", "Verde", "Grün");
-    case "sky":
-      return pick("Bleu", "Blue", "Azul", "Blau");
-    case "amber":
-      return pick("Ambre", "Amber", "Ámbar", "Bernstein");
-    case "violet":
-      return pick("Violet", "Violet", "Violeta", "Violett");
-    default:
-      return pick("Aucun", "None", "Ninguno", "Keiner");
-  }
+export interface DownloadProgress {
+  count: number;
+  /** 0 to 100, over all of them. */
+  percent: number;
 }
 
-function modeLabel(id: ProfileStatusMode, pick: PickFn): string {
-  switch (id) {
-    case "online":
-      return pick("En ligne", "Online", "En línea", "Online");
-    case "busy":
-      return pick("Occupé", "Busy", "Ocupado", "Beschäftigt");
-    case "away":
-      return pick("Absent", "Away", "Ausente", "Abwesend");
-    case "offline":
-      return pick("Hors ligne", "Offline", "Desconectado", "Offline");
-    default:
-      return "Auto";
-  }
-}
-
-function resolveStatusDisplay(
-  profile: SteamProfile | null,
-  custom: ProfileCustomization
-): { dotClass: string; text: string } {
-  const lang = getActiveLanguage();
-  const pk: PickFn = (fr, en, es, de, pl) => pickText(lang, fr, en, es, de, pl);
-  const manualText = custom.status_text.trim();
-  if (custom.status_mode !== "auto") {
-    switch (custom.status_mode) {
-      case "online":
-        return { dotClass: "bg-emerald-400", text: manualText || modeLabel("online", pk) };
-      case "busy":
-        return { dotClass: "bg-rose-400", text: manualText || modeLabel("busy", pk) };
-      case "away":
-        return { dotClass: "bg-amber-400", text: manualText || modeLabel("away", pk) };
-      case "offline":
-        return { dotClass: "bg-zinc-500", text: manualText || modeLabel("offline", pk) };
-    }
-  }
-
-  const isInGame = Boolean(profile?.game_extra_info);
-  const isOnline = (profile?.persona_state ?? 0) > 0;
-  const dotClass = isInGame
-    ? "bg-emerald-400"
-    : isOnline
-      ? "bg-sky-400"
-      : "bg-zinc-500";
-  const text =
-    manualText ||
-    (profile
-      ? personaStateLabel(profile.persona_state, profile.game_extra_info)
-      : pk("Détection...", "Detecting...", "Detectando...", "Erkennung..."));
-  return { dotClass, text };
-}
+const PILL =
+  "pointer-events-auto h-11 flex items-center justify-center rounded-2xl bg-zinc-900 hover:text-white hover:bg-zinc-800 shadow-[0_10px_30px_rgba(0,0,0,0.5)] transition-colors";
 
 export function TopBar({
   allGames,
-  profile,
-  profileCustom,
-  showGameAndProfile = true,
-  showProfile = true,
   onSelectGame,
   onPlayGame,
   onOpenLibrary,
-  onRefreshSocial,
-  onUpdateProfileCustom,
   onEnterBigScreen,
-  extra,
+  onOpenDownloads,
+  downloadsOpen = false,
+  download = null,
+  leading,
+  children,
 }: TopBarProps) {
   const { pick } = useI18n();
   const pluginItems = usePluginRegistry().topBar;
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [savingProfile, setSavingProfile] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const searchExpanded = searchOpen || searchQuery.length > 0;
-  const [draft, setDraft] = useState<ProfileCustomization>(
-    profileCustom ?? DEFAULT_PROFILE_CUSTOM
-  );
-  const profileContainerRef = useRef<HTMLDivElement>(null);
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setSearchQuery("");
+  };
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const activeCustom = profileCustom ?? DEFAULT_PROFILE_CUSTOM;
-
-  useEffect(() => {
-    setDraft(activeCustom);
-  }, [
-    activeCustom.display_name,
-    activeCustom.avatar_path,
-    activeCustom.banner_path,
-    activeCustom.status_mode,
-    activeCustom.status_text,
-    activeCustom.accent_ring,
-  ]);
-
-  useEffect(() => {
-    if (!profileOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (
-        profileContainerRef.current &&
-        !profileContainerRef.current.contains(e.target as Node)
-      ) {
-        setProfileOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setProfileOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [profileOpen]);
-
-  useEffect(() => {
-    if (!showGameAndProfile) {
-      setProfileOpen(false);
-      setSearchOpen(false);
-    }
-  }, [showGameAndProfile]);
+  useEscape(ESCAPE_LAYER.popover, searchOpen, closeSearch);
 
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        // Opening the panel focuses the box; already open: start over.
+        setSearchOpen(true);
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
-        setSearchOpen(true);
       }
     };
     window.addEventListener("keydown", onGlobalKey);
@@ -237,7 +80,7 @@ export function TopBar({
         searchContainerRef.current &&
         !searchContainerRef.current.contains(e.target as Node)
       ) {
-        setSearchOpen(false);
+        closeSearch();
       }
     };
     window.addEventListener("mousedown", onPointerDown);
@@ -256,57 +99,15 @@ export function TopBar({
       .slice(0, 10);
   }, [allGames, searchQuery]);
 
-  const effectiveAvatar = resolveImageSrc(
-    activeCustom.avatar_path || profile?.avatar_url
-  );
-  const effectiveName =
-    activeCustom.display_name.trim() || profile?.persona_name || "Steam";
-  const effectiveRingClass =
-    RING_CLASSES[activeCustom.accent_ring] ?? RING_CLASSES.none;
-  const effectiveStatus = resolveStatusDisplay(profile, activeCustom);
-
-  const draftAvatar = resolveImageSrc(draft.avatar_path || profile?.avatar_url);
-  const draftBanner = resolveImageSrc(draft.banner_path);
-  const draftName = draft.display_name.trim() || profile?.persona_name || "Steam";
-  const draftRingClass = RING_CLASSES[draft.accent_ring] ?? RING_CLASSES.none;
-  const draftStatus = resolveStatusDisplay(profile, draft);
-
-  const handleBrowseImage = async (target: "avatar_path" | "banner_path") => {
-    const selected = await open({
-      multiple: false,
-      title:
-        target === "avatar_path"
-          ? pickText(getActiveLanguage(), "Choisir un avatar personnalisé", "Choose a custom avatar", "Elegir un avatar personalizado", "Eigenen Avatar wählen", "Wybierz własny awatar")
-          : pickText(getActiveLanguage(), "Choisir une bannière de profil", "Choose a profile banner", "Elegir un banner de perfil", "Profilbanner wählen", "Wybierz baner profilu"),
-      filters: [
-        { name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] },
-      ],
-    });
-    if (typeof selected === "string" && selected) {
-      setDraft((prev) => ({ ...prev, [target]: selected }));
-    }
-  };
-
-  const handleSaveProfile = async () => {
-    setSavingProfile(true);
-    try {
-      await onUpdateProfileCustom(draft);
-      setProfileOpen(false);
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
-  const handleResetProfile = async () => {
-    setSavingProfile(true);
-    try {
-      setDraft(DEFAULT_PROFILE_CUSTOM);
-      await onUpdateProfileCustom(DEFAULT_PROFILE_CUSTOM);
-      setProfileOpen(false);
-    } finally {
-      setSavingProfile(false);
-    }
-  };
+  const downloadsLabel = download
+    ? pick(
+        `Téléchargements : ${download.count} en cours, ${Math.round(download.percent)} %`,
+        `Downloads: ${download.count} running, ${Math.round(download.percent)}%`,
+        `Descargas: ${download.count} en curso, ${Math.round(download.percent)} %`,
+        `Downloads: ${download.count} aktiv, ${Math.round(download.percent)} %`,
+        `Pobieranie: ${download.count} w toku, ${Math.round(download.percent)}%`
+      )
+    : pick("Téléchargements", "Downloads", "Descargas", "Downloads", "Pobieranie");
 
   const handleMinimize = () => {
     void getCurrentWindow().minimize();
@@ -324,68 +125,66 @@ export function TopBar({
         className="fixed top-0 inset-x-0 h-14 z-30 select-none"
       />
 
-      {/* Aligned Top-Right Pills + Home Search + Discreet Window Controls */}
-      <header className="fixed top-4 right-[4vw] z-40 flex items-center gap-2.5 pointer-events-none">
-        {extra}
+      {/* Aligned Top-Right Pills + Search + Discreet Window Controls */}
+      <header data-topbar className="fixed top-4 right-[4vw] z-40 flex items-center gap-2.5 pointer-events-none">
+        {leading}
         {pluginItems.map(({ key, component: Item }) => (
           <div key={key} className="pointer-events-auto">
             <Item />
           </div>
         ))}
-        {showGameAndProfile && (
-          <div ref={searchContainerRef} className="pointer-events-auto relative">
-            {/* Collapsed to an icon until used (click or Ctrl+K) */}
-            <div
-              onClick={() => searchInputRef.current?.focus()}
-              title={searchExpanded ? undefined : pick("Rechercher (Ctrl+K)", "Search (Ctrl+K)", "Buscar (Ctrl+K)", "Suchen (Strg+K)", "Szukaj (Ctrl+K)")}
-              className={`h-11 flex items-center gap-2 rounded-full bg-black shadow-[0_10px_30px_rgba(0,0,0,0.65)] transition-all duration-200 ${
-                searchExpanded ? "w-64 px-3.5" : "w-11 justify-center cursor-pointer text-white/65 hover:text-white"
-              }`}
+        <div ref={searchContainerRef} className="pointer-events-auto relative">
+            {/* The box is in the panel below: the bar keeps its width when it opens. */}
+            <button
+              type="button"
+              onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+              title={pick("Rechercher (Ctrl+K)", "Search (Ctrl+K)", "Buscar (Ctrl+K)", "Suchen (Strg+K)", "Szukaj (Ctrl+K)")}
+              className={`${PILL} w-11 ${searchOpen ? "text-white" : "text-white/70"}`}
             >
-              <Search className={`w-4 h-4 shrink-0 ${searchExpanded ? "text-white/45" : ""}`} strokeWidth={1.85} />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onFocus={() => setSearchOpen(true)}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setSearchOpen(true);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    setSearchOpen(false);
-                    searchInputRef.current?.blur();
-                  } else if (e.key === "Enter" && searchResults.length > 0) {
-                    onSelectGame(searchResults[0]);
-                    setSearchOpen(false);
-                  }
-                }}
-                placeholder={pick(
-                  `Rechercher (${allGames.length})...`,
-                  `Search (${allGames.length})...`,
-                  `Buscar (${allGames.length})...`,
-                  `Suchen (${allGames.length})...`
-                )}
-                className={`bg-transparent text-xs text-white placeholder:text-white/40 focus:outline-none ${
-                  searchExpanded ? "w-full" : "w-0 absolute opacity-0"
-                }`}
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="text-white/45 hover:text-white shrink-0"
-                  aria-label="Clear"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+              <Search className="w-[18px] h-[18px]" />
+            </button>
 
             {searchOpen && (
-              <div className="absolute right-0 top-[52px] w-80 max-h-96 overflow-y-auto rounded-2xl bg-black border border-white/15 shadow-[0_24px_64px_rgba(0,0,0,0.88)] p-1.5 z-50">
-                <div className="px-2.5 py-1.5 flex items-center justify-between text-[10px] uppercase tracking-wider text-white/40">
+              <div className="absolute right-0 top-[52px] w-80 max-h-[70vh] overflow-y-auto rounded-3xl bg-zinc-900 shadow-[0_24px_64px_rgba(0,0,0,0.85)] p-1.5 z-50">
+                <div className="h-10 px-3 mb-1 flex items-center gap-2 rounded-xl bg-white/[0.08]">
+                  <Search className="w-4 h-4 shrink-0 text-white/45" strokeWidth={1.85} />
+                  <input
+                    ref={searchInputRef}
+                    autoFocus
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        closeSearch();
+                      } else if (e.key === "Enter" && searchResults.length > 0) {
+                        onSelectGame(searchResults[0]);
+                        closeSearch();
+                      }
+                    }}
+                    placeholder={pick(
+                      `Rechercher (${allGames.length})...`,
+                      `Search (${allGames.length})...`,
+                      `Buscar (${allGames.length})...`,
+                      `Suchen (${allGames.length})...`
+                    )}
+                    className="flex-1 min-w-0 bg-transparent text-sm text-white placeholder:text-white/40 focus:outline-none"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery("");
+                        searchInputRef.current?.focus();
+                      }}
+                      className="text-white/45 hover:text-white shrink-0"
+                      aria-label={pick("Effacer", "Clear", "Borrar", "Löschen", "Wyczyść")}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="px-2.5 py-1.5 flex items-center justify-between text-[11px] text-white/50">
                   <span>
                     {searchQuery.trim()
                       ? pick(`${searchResults.length} résultat(s)`, `${searchResults.length} match(es)`)
@@ -394,7 +193,7 @@ export function TopBar({
                   <button
                     type="button"
                     onClick={() => {
-                      setSearchOpen(false);
+                      closeSearch();
                       onOpenLibrary();
                     }}
                     className="text-white/65 hover:text-white underline"
@@ -421,7 +220,7 @@ export function TopBar({
                             type="button"
                             onClick={() => {
                               onSelectGame(game);
-                              setSearchOpen(false);
+                              closeSearch();
                             }}
                             className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
                           >
@@ -439,7 +238,7 @@ export function TopBar({
                             type="button"
                             onClick={() => {
                               onPlayGame(game);
-                              setSearchOpen(false);
+                              closeSearch();
                             }}
                             title={pick("Lancer", "Play")}
                             className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-full bg-white text-zinc-950 flex items-center justify-center hover:bg-zinc-200 transition shrink-0"
@@ -453,315 +252,65 @@ export function TopBar({
                 )}
               </div>
             )}
-          </div>
+        </div>
+
+        {onOpenDownloads && (
+          <button
+            type="button"
+            onClick={onOpenDownloads}
+            aria-label={downloadsLabel}
+            title={downloadsLabel}
+            className={`${PILL} relative w-11 ${downloadsOpen ? "text-white" : "text-white/70"}`}
+          >
+            <Download className="w-[18px] h-[18px]" />
+            {download && (
+              <svg viewBox="0 0 44 44" aria-hidden="true" className="absolute inset-0 -rotate-90">
+                <circle cx="22" cy="22" r="17" fill="none" stroke="currentColor" strokeOpacity="0.15" strokeWidth="2.5" />
+                <circle
+                  cx="22"
+                  cy="22"
+                  r="17"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  pathLength={100}
+                  strokeDasharray={`${Math.max(2, download.percent)} 100`}
+                  className="transition-[stroke-dasharray] duration-700"
+                />
+              </svg>
+            )}
+          </button>
         )}
 
-        {showGameAndProfile && showProfile && (
-          <div ref={profileContainerRef} className="pointer-events-auto relative">
-            {/* Avatar only; name, status and editing live in the popover */}
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={() => {
-                if (!profileOpen) onRefreshSocial();
-                setProfileOpen((v) => !v);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  if (!profileOpen) onRefreshSocial();
-                  setProfileOpen((v) => !v);
-                }
-              }}
-              title={`${effectiveName} · ${effectiveStatus.text}`}
-              className="w-11 h-11 flex items-center justify-center rounded-full bg-black shadow-[0_10px_30px_rgba(0,0,0,0.65)] cursor-pointer hover:bg-zinc-900 transition-colors"
-            >
-              <div className="relative w-7 h-7 rounded-full overflow-visible shrink-0">
-                <div className={`w-7 h-7 rounded-full overflow-hidden bg-zinc-800 ${effectiveRingClass}`}>
-                  {effectiveAvatar ? (
-                    <img src={effectiveAvatar} alt={effectiveName} className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-white/65">
-                      <User className="w-3.5 h-3.5" />
-                    </div>
-                  )}
-                </div>
-                {(profile || activeCustom.status_mode !== "auto") && (
-                  <span
-                    className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-black ${effectiveStatus.dotClass}`}
-                  />
-                )}
-              </div>
-            </div>
-
-            {/* Profile Customization Popover */}
-            <AnimatePresence>
-              {profileOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                  className="absolute right-0 top-[52px] z-50 w-[320px] rounded-2xl bg-black border border-white/10 shadow-[0_24px_64px_rgba(0,0,0,0.88)] overflow-hidden"
-                >
-                  {/* Live Banner Preview Header */}
-                  <div className="relative h-16 bg-zinc-900 overflow-hidden">
-                    {draftBanner ? (
-                      <img
-                        src={draftBanner}
-                        alt={pickText(getActiveLanguage(), "Bannière de profil", "Profile banner", "Banner de perfil", "Profilbanner", "Baner profilu")}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-zinc-900 via-zinc-950 to-black" />
-                    )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
-
-                    <div className="absolute top-2 right-2 flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => void handleBrowseImage("banner_path")}
-                        title={pick("Changer la bannière", "Change banner", "Cambiar banner", "Banner ändern")}
-                        className="w-7 h-7 rounded-full bg-black/70 hover:bg-black text-white/80 hover:text-white flex items-center justify-center transition"
-                      >
-                        <ImageIcon className="w-3.5 h-3.5" />
-                      </button>
-                      {draft.banner_path && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDraft((prev) => ({ ...prev, banner_path: "" }))
-                          }
-                          title={pick("Retirer la bannière", "Remove banner", "Quitar banner", "Banner entfernen")}
-                          className="w-7 h-7 rounded-full bg-black/70 hover:bg-black text-white/80 hover:text-white flex items-center justify-center transition"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Avatar & Identity Preview */}
-                  <div className="px-4 pb-4 -mt-7 relative flex flex-col gap-3.5">
-                    <div className="flex items-end gap-3">
-                      <button
-                        type="button"
-                        onClick={() => void handleBrowseImage("avatar_path")}
-                        title={pick("Choisir un avatar local", "Choose a local avatar", "Elegir avatar local", "Lokalen Avatar wählen")}
-                        className="relative group/av w-14 h-14 rounded-full shrink-0 focus:outline-none"
-                      >
-                        <div
-                          className={`w-14 h-14 rounded-full overflow-hidden bg-zinc-900 border-2 border-black ${draftRingClass}`}
-                        >
-                          {draftAvatar ? (
-                            <img
-                              src={draftAvatar}
-                              alt={draftName}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-white/60">
-                              <User className="w-6 h-6" />
-                            </div>
-                          )}
-                        </div>
-                        <span className="absolute inset-0 rounded-full bg-black/60 opacity-0 group-hover/av:opacity-100 transition-opacity flex items-center justify-center text-white">
-                          <Camera className="w-4 h-4" />
-                        </span>
-                        <span
-                          className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-black ${draftStatus.dotClass}`}
-                        />
-                      </button>
-
-                      <div className="min-w-0 flex-1 pb-0.5">
-                        <div className="text-sm font-semibold text-white truncate">
-                          {draftName}
-                        </div>
-                        <div className="text-[11px] text-white/55 truncate">
-                          {draftStatus.text}
-                        </div>
-                      </div>
-
-                      {draft.avatar_path && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDraft((prev) => ({ ...prev, avatar_path: "" }))
-                          }
-                          title={pick("Revenir à l'avatar Steam", "Back to Steam avatar", "Volver al avatar de Steam", "Zurück zum Steam-Avatar")}
-                          className="mb-1 text-[10px] text-white/50 hover:text-white transition"
-                        >
-                          {pick("Avatar défaut", "Default avatar", "Avatar por defecto", "Standard-Avatar")}
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Display Name Input */}
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-medium uppercase tracking-wider text-white/45">
-                        {pick("Pseudo affiché", "Display name", "Nombre visible", "Anzeigename")}
-                      </label>
-                      <input
-                        type="text"
-                        value={draft.display_name}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            display_name: e.target.value,
-                          }))
-                        }
-                        placeholder={profile?.persona_name ?? pick("Pseudo Steam", "Steam name", "Nombre de Steam", "Steam-Name")}
-                        maxLength={32}
-                        className="w-full h-8 px-3 rounded-lg bg-white/[0.06] border border-white/10 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/30 transition"
-                      />
-                    </div>
-
-                    {/* Custom Status Text */}
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-medium uppercase tracking-wider text-white/45">
-                        {pick("Statut personnalisé", "Custom status", "Estado personalizado", "Eigener Status")}
-                      </label>
-                      <input
-                        type="text"
-                        value={draft.status_text}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            status_text: e.target.value,
-                          }))
-                        }
-                        placeholder={pick("Automatique (Steam / Jeu actif)", "Automatic (Steam / Active game)", "Automático (Steam / Juego activo)", "Automatisch (Steam / Aktives Spiel)")}
-                        maxLength={48}
-                        className="w-full h-8 px-3 rounded-lg bg-white/[0.06] border border-white/10 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/30 transition"
-                      />
-                    </div>
-
-                    {/* Presence Mode Selector */}
-                    <div className="flex flex-col gap-1.5">
-                      <span className="text-[10px] font-medium uppercase tracking-wider text-white/45">
-                        {pick("Présence", "Presence", "Presencia", "Präsenz")}
-                      </span>
-                      <div className="flex flex-wrap gap-1">
-                        {STATUS_MODES.map((m) => {
-                          const active = draft.status_mode === m.id;
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() =>
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  status_mode: m.id,
-                                }))
-                              }
-                              className={`inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full text-[11px] font-medium transition ${
-                                active
-                                  ? "bg-accent text-zinc-950 font-semibold"
-                                  : "bg-white/[0.06] text-white/65 hover:text-white hover:bg-white/[0.12]"
-                              }`}
-                            >
-                              {m.id !== "auto" && (
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full ${m.dot}`}
-                                />
-                              )}
-                              <span>{modeLabel(m.id, pick)}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Accent Ring Selector */}
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
-                      <span className="text-[10px] font-medium uppercase tracking-wider text-white/45">
-                        {pick("Contour d'avatar", "Avatar ring", "Borde de avatar", "Avatar-Rahmen")}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        {RING_SWATCHES.map((sw) => {
-                          const active = draft.accent_ring === sw.id;
-                          return (
-                            <button
-                              key={sw.id}
-                              type="button"
-                              onClick={() =>
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  accent_ring: sw.id,
-                                }))
-                              }
-                              title={ringLabel(sw.id, pick)}
-                              aria-label={ringLabel(sw.id, pick)}
-                              className={`w-5 h-5 rounded-full ${sw.bg} transition-transform ${
-                                active
-                                  ? "ring-2 ring-white ring-offset-2 ring-offset-black scale-110"
-                                  : "opacity-75 hover:opacity-100"
-                              }`}
-                            />
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Footer Actions */}
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
-                      <button
-                        type="button"
-                        disabled={savingProfile}
-                        onClick={() => void handleResetProfile()}
-                        className="inline-flex items-center gap-1.5 px-3 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-medium text-white/75 hover:text-white transition disabled:opacity-50"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        <span>{pick("Réinitialiser", "Reset", "Restablecer", "Zurücksetzen")}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={savingProfile}
-                        onClick={() => void handleSaveProfile()}
-                        className="inline-flex items-center gap-1.5 px-4 h-8 rounded-full bg-white hover:bg-zinc-100 text-[11px] font-semibold text-zinc-950 transition disabled:opacity-50"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>
-                          {savingProfile
-                            ? pick("Enregistrement...", "Saving...", "Guardando...", "Speichern...")
-                            : pick("Enregistrer", "Save", "Guardar", "Speichern")}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        )}
+        {children}
 
         {/* Discreet Frameless Window Controls */}
-        <div className="pointer-events-auto h-11 flex items-center gap-0.5 px-1.5 rounded-full bg-black border-0 shadow-[0_10px_30px_rgba(0,0,0,0.65)]">
+        <div className="pointer-events-auto h-11 flex items-center gap-0.5 pl-1">
           <button
             type="button"
             onClick={handleMinimize}
             title={pick("Minimiser", "Minimize", "Minimizar", "Minimieren")}
             aria-label={pick("Minimiser la fenêtre", "Minimize window", "Minimizar ventana", "Fenster minimieren")}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 transition"
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 transition"
           >
-            <Minus className="w-3.5 h-3.5" strokeWidth={1.85} />
+            <Minus className="w-4 h-4" strokeWidth={1.85} />
           </button>
           <button
             type="button"
             onClick={onEnterBigScreen}
             title={pick("Mode plein écran", "Fullscreen mode", "Modo pantalla completa", "Vollbildmodus", "Tryb pełnoekranowy")}
             aria-label={pick("Mode plein écran", "Fullscreen mode", "Modo pantalla completa", "Vollbildmodus", "Tryb pełnoekranowy")}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 transition"
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 transition"
           >
-            <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+            <Maximize2 className="w-4 h-4" strokeWidth={1.85} />
           </button>
           <button
             type="button"
             onClick={handleClose}
             title={pick("Fermer", "Close", "Cerrar", "Schließen")}
             aria-label={pick("Fermer la fenêtre", "Close window", "Cerrar ventana", "Fenster schließen")}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/15 transition"
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-white/65 hover:text-white hover:bg-white/15 transition"
           >
             <X className="w-3.5 h-3.5" strokeWidth={1.85} />
           </button>

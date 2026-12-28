@@ -9,6 +9,7 @@ mod diagnostics;
 mod discord_rpc;
 mod dlss;
 mod downloads;
+mod duplicate_games;
 mod epic_local;
 mod extra_launchers;
 mod focus_log;

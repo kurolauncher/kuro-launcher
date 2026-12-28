@@ -97,9 +97,9 @@ export function ActivityHeatmap({
 
     const now = new Date();
     const endUtc = Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate()
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
     );
     const totalDays = 371;
     const out: ActivityDay[] = [];

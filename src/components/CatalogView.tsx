@@ -1,10 +1,13 @@
+import { formatPrice } from "../lib/intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, Download, ExternalLink, Gift, Loader2, Play, Search, X } from "lucide-react";
+import { Check, Download, ExternalLink, Gift, Loader2, Play, Search, X } from "./icons";
 import type { Game } from "../types";
 import { api, type CatalogHome, type CatalogItem, type CatalogOffer } from "../lib/tauri";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
+import { confirmSteamRestart } from "../lib/steamRestart";
 import { useI18n } from "../lib/i18n";
+import { ESCAPE_LAYER, useEscape } from "../lib/escape";
 
 const CDN = "https://cdn.cloudflare.steamstatic.com/steam/apps";
 
@@ -101,12 +104,10 @@ function CatalogCover({ item }: { item: CatalogItem }) {
 /** The whole store catalog: every store, owned or not, launcher installed or not. */
 export function CatalogView({
   games,
-  onClose,
   onPlay,
   onOpenDownloads,
 }: {
   games: Game[];
-  onClose: () => void;
   onPlay: (g: Game) => void;
   onOpenDownloads: () => void;
 }) {
@@ -144,15 +145,8 @@ export function CatalogView({
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (open) setOpen(null);
-      else onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, open]);
+  // The page itself is closed by App.
+  useEscape(ESCAPE_LAYER.sheet, open !== null, () => setOpen(null));
 
   // Search every store, debounced.
   useEffect(() => {
@@ -230,7 +224,7 @@ export function CatalogView({
     if (!o || o.price < 0) return null;
     if (o.price === 0) return pick("Gratuit", "Free", "Gratis", "Kostenlos", "Darmowe");
     try {
-      return new Intl.NumberFormat(fr ? "fr-FR" : "en-US", { style: "currency", currency: o.currency || "EUR" }).format(o.price);
+      return formatPrice(o.price, fr ? "fr-FR" : "en-US", o.currency || "EUR");
     } catch {
       return `${o.price.toFixed(2)} ${o.currency}`;
     }
@@ -299,7 +293,7 @@ export function CatalogView({
       exit="leave"
       className="fixed inset-0 z-20 flex flex-col bg-zinc-950 pt-[84px] overflow-hidden"
     >
-      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar">
+      <div className="flex-1 min-h-0 overflow-y-auto">
         <div className="w-full max-w-7xl mx-auto px-8 pb-16">
           <div className="pt-[4vh] pb-6 flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -449,6 +443,7 @@ function CatalogDetails({
   const hero = item.steam_appid ? `${CDN}/${item.steam_appid}/header.jpg` : item.image;
 
   const download = async () => {
+    if (!(await confirmSteamRestart(pick))) return;
     if (!item.steam_appid) return;
     setBusy(true);
     setError(null);
@@ -530,7 +525,7 @@ function CatalogDetails({
                 <button
                   key={`${o.store}_${i}`}
                   type="button"
-                  onClick={() => void openOffer(o.url).catch(() => {})}
+                  onClick={() => void openOffer(o.url).catch((e) => setError(String(e)))}
                   className="flex items-center gap-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] px-3.5 py-2.5 text-left"
                 >
                   <span className="text-sm text-white font-medium flex-1 truncate">{o.store}</span>

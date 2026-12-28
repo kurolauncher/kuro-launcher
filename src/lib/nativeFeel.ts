@@ -37,8 +37,13 @@ export function installNativeFeel() {
           const box = [...document.querySelectorAll<HTMLInputElement>("input[placeholder]")].find(
             (i) => i.offsetParent !== null && i.type !== "password" && !i.disabled
           );
-          box?.focus();
-          box?.select();
+          if (box) {
+            box.focus();
+            box.select();
+          } else {
+            // No box on this page: the search of the top bar.
+            window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+          }
         }
       }
     },

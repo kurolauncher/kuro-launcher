@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, Manager};
 
 use crate::models::AppSettings;
@@ -8,6 +8,18 @@ use crate::models::AppSettings;
 /// In-memory copy of launcher_data.json. Every command and the background
 /// watcher read settings constantly; only saves touch the disk.
 static CACHE: Mutex<Option<AppSettings>> = Mutex::new(None);
+
+/// Held from the load to the save of every change (see `lock_settings`).
+static EDIT: Mutex<()> = Mutex::new(());
+
+/// Take this before a load-change-save of the settings and keep it until the
+/// save. Without it, two changes made at the same time (a switch in the UI and
+/// the watcher adding a minute of play) each save their own copy, and the last
+/// one wipes the other. Not reentrant: release it before calling code that
+/// changes the settings too, and never wait on the main thread while holding it.
+pub fn lock_settings() -> MutexGuard<'static, ()> {
+    EDIT.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
