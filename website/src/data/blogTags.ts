@@ -181,6 +181,7 @@ export const BLOG_TAGS: BlogTag[] = [
 export const ARTICLE_TAGS: Record<ArticleId, TagId[]> = {
   "all-games-one-launcher": ["guides", "multi-launcher", "steam", "epic-games", "battle-net"],
   "valorant-auto-clip": ["guides", "valorant", "auto-clips", "instant-replay"],
+  "fortnite-auto-clip": ["guides", "auto-clips", "instant-replay", "epic-games"],
   "more-fps-gaming-laptop": ["guides", "fps-boost"],
   "playnite-gog-galaxy-alternative": ["multi-launcher", "linux-macos", "auto-clips"],
   "record-gameplay-without-fps-loss": ["guides", "instant-replay", "fps-boost"],

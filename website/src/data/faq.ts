@@ -16,9 +16,14 @@ export const HOME_FAQ: FaqItem[] = [
       "Kuro’s full source code is public on GitHub and every installer is built from it by GitHub Actions. The Windows installer isn't code-signed yet, and Windows SmartScreen shows “Windows protected your PC” for any new unsigned app. Click More info, then Run anyway. Updates are verified with a signature before they install.",
   },
   {
+    question: "Does Kuro collect data?",
+    answer:
+      "Kuro needs no account and your library, clips and settings stay on your PC. It sends anonymous usage stats: a random install ID, version, system, update channel, games launched, play time and clip counts. The server adds your country and never stores your IP address. You can turn this off in Settings → System. The live counters on this site come from these stats.",
+  },
+  {
     question: "Which game launchers and stores does Kuro support?",
     answer:
-      "Steam, Epic Games, Riot Games (VALORANT, League of Legends, TFT), Battle.net, Ubisoft Connect, EA App, GOG, Xbox / Microsoft Store, Rockstar Games Launcher, RecompLauncher and Prism Launcher. You can also add any local .exe game by hand.",
+      "Steam, Epic Games, Riot Games (VALORANT, League of Legends, TFT), Battle.net, Ubisoft Connect, EA App, GOG, Xbox / Microsoft Store, Rockstar Games Launcher, Roblox (Bloxstrap and Fishstrap too), RecompLauncher and Prism Launcher. You can also add any local .exe game by hand.",
   },
   {
     question: "Does Kuro work on Linux and macOS?",

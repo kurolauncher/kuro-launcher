@@ -16,7 +16,15 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-function buildSeoHead(seo, rssUrl) {
+/** hreflang entries of a page; untranslated pages only point to themselves. */
+function alternatesOf(seo) {
+  return seo.alternates ?? [
+    { hreflang: "en", href: seo.canonical },
+    { hreflang: "x-default", href: seo.canonical },
+  ];
+}
+
+function buildSeoHead(seo, rssUrl, ogLocales) {
   const title = escapeHtml(seo.title);
   const desc = escapeHtml(seo.description);
   const canonical = escapeHtml(seo.canonical);
@@ -30,8 +38,7 @@ function buildSeoHead(seo, rssUrl) {
     `<meta name="description" content="${desc}" />`,
     `<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />`,
     `<link rel="canonical" href="${canonical}" />`,
-    `<link rel="alternate" hreflang="en" href="${canonical}" />`,
-    `<link rel="alternate" hreflang="x-default" href="${canonical}" />`,
+    ...alternatesOf(seo).map((a) => `<link rel="alternate" hreflang="${a.hreflang}" href="${escapeHtml(a.href)}" />`),
     `<link rel="alternate" type="application/rss+xml" title="Kuro Blog" href="${escapeHtml(rssUrl)}" />`,
   ];
   if (seo.keywords?.length) {
@@ -40,7 +47,10 @@ function buildSeoHead(seo, rssUrl) {
   lines.push(
     `<meta property="og:type" content="${escapeHtml(seo.ogType)}" />`,
     `<meta property="og:site_name" content="Kuro Launcher" />`,
-    `<meta property="og:locale" content="en_US" />`,
+    `<meta property="og:locale" content="${ogLocales[seo.locale ?? "en"]}" />`,
+    ...(seo.alternates ? Object.keys(ogLocales).filter((l) => l !== seo.locale) : []).map(
+      (l) => `<meta property="og:locale:alternate" content="${ogLocales[l]}" />`
+    ),
     `<meta property="og:title" content="${title}" />`,
     `<meta property="og:description" content="${desc}" />`,
     `<meta property="og:url" content="${canonical}" />`,
@@ -88,21 +98,22 @@ async function main() {
   const template = fs.readFileSync(templatePath, "utf8");
 
   const entryUrl = pathToFileURL(path.join(ssrDir, "entry-server.js")).href;
-  const { render, getPrerenderRoutes, getFeedData } = await import(entryUrl);
-  const routes = getPrerenderRoutes();
+  const { render, getPrerenderRoutes, getFeedData, OG_LOCALES } = await import(entryUrl);
+  const routes = await getPrerenderRoutes();
   const feed = getFeedData();
   const rssUrl = `${feed.blog}rss.xml`;
 
   for (const route of routes) {
-    const appHtml = render(route.pathname);
-    const seoHead = buildSeoHead(route.seo, rssUrl);
+    const appHtml = await render(route.pathname);
+    const seoHead = buildSeoHead(route.seo, rssUrl, OG_LOCALES);
 
     let html = template.replace(
       /<!--seo-start-->[\s\S]*?<!--seo-end-->/,
       seoHead
     );
     html = html.replace("<!--app-html-->", appHtml);
-    if (route.outFile === "index.html") {
+    html = html.replace('<html lang="en"', `<html lang="${route.seo.locale ?? "en"}"`);
+    if (route.hero) {
       // The hero screenshot is the home page's LCP element
       html = html.replace(
         "</title>",
@@ -127,14 +138,16 @@ async function main() {
     <loc>${escapeHtml(r.seo.canonical)}</loc>
     <lastmod>${r.lastmod}</lastmod>
     <changefreq>${r.changefreq}</changefreq>
-    <priority>${r.priority}</priority>${r.outFile === "index.html" ? homeImages : ""}
+    <priority>${r.priority}</priority>${(r.seo.alternates ?? [])
+        .map((a) => `\n    <xhtml:link rel="alternate" hreflang="${a.hreflang}" href="${escapeHtml(a.href)}" />`)
+        .join("")}${r.outFile === "index.html" ? homeImages : ""}
   </url>`
     )
     .join("\n");
   write(
     "sitemap.xml",
     `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:xhtml="http://www.w3.org/1999/xhtml">
 ${urlNodes}
 </urlset>
 `
@@ -247,6 +260,9 @@ https://:version.:project.pages.dev/*
 
 /screenshots/*
   Cache-Control: public, max-age=2592000
+
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
 
 /.well-known/traffic-advice
   Content-Type: application/trafficadvice+json
