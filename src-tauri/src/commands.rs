@@ -1550,10 +1550,9 @@ fn uninstall_app_inner(app: AppHandle) -> Result<(), String> {
                             let uninstall_cmd: String =
                                 entry.get_value("UninstallString").unwrap_or_default();
                             if !uninstall_cmd.trim().is_empty() {
-                                let mut cmd = Command::new("cmd");
-                                cmd.args(["/C", &uninstall_cmd]);
-                                crate::platform::no_window(&mut cmd);
-                                let _ = cmd.spawn();
+                                let (program, args) = crate::windows_native::split_command(&uninstall_cmd);
+                                crate::windows_native::shell_run(&program, &args, None, false)
+                                    .map_err(|e| crate::tr!("Désinstallation impossible : {e}", "Couldn't uninstall: {e}"))?;
                                 app.exit(0);
                                 return Ok(());
                             }
@@ -1563,13 +1562,11 @@ fn uninstall_app_inner(app: AppHandle) -> Result<(), String> {
             }
         }
 
+        // Not installed (a copied Kuro.exe): show the file, a program can't
+        // delete itself without looking like malware.
         if let Ok(exe_path) = std::env::current_exe() {
-            let exe_str = exe_path.to_string_lossy().replace('"', "");
-            let script = format!("timeout /t 2 /nobreak >nul & del /f /q \"{exe_str}\"");
-            let mut cmd = Command::new("cmd");
-            cmd.args(["/C", &script]);
-            crate::platform::no_window(&mut cmd);
-            let _ = cmd.spawn();
+            use std::os::windows::process::CommandExt;
+            let _ = Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", exe_path.display())).spawn();
         }
     }
 

@@ -191,7 +191,9 @@ pub fn start_gamepad_thread(app: AppHandle) {
         let mut start_down = false;
 
         loop {
-            let event = gilrs.next_event_blocking(Some(Duration::from_millis(50)));
+            // An event wakes it at once. The short wait is only to repeat a held direction.
+            let wait = if held.is_some() { Duration::from_millis(50) } else { Duration::from_secs(5) };
+            let event = gilrs.next_event_blocking(Some(wait));
 
             if let Some(ev) = event {
                 // Kept up to date with navigation off too: Settings shows it.

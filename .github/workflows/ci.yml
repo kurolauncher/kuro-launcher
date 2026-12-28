@@ -1,10 +1,17 @@
 name: CI (Windows, macOS & Linux)
 
+# Branches with a pull request are checked by the pull request. A push there used to
+# start the same three jobs a second time. No pull request yet: run it by hand.
 on:
   push:
-    branches: ["**"]
-    tags-ignore: ["**"]
+    branches: [master, dev]
   pull_request:
+  workflow_dispatch:
+
+# A new push to a pull request stops the check of the previous one.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   check:

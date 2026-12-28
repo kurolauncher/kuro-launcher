@@ -1967,7 +1967,7 @@ pub fn start_background_watcher(app: AppHandle) {
     let ocr_tx = spawn_ocr_worker(app.clone(), Arc::clone(&cooldown_guard));
 
     std::thread::spawn(move || {
-        let mut active_secs: HashMap<String, u64> = HashMap::new();
+        let mut active_ms: HashMap<String, u64> = HashMap::new();
         let mut game_started_at: HashMap<String, Instant> = HashMap::new();
         // Games whose launcher was already closed (or left alone) this session.
         let mut launcher_checked: HashSet<String> = HashSet::new();
@@ -1995,9 +1995,14 @@ pub fn start_background_watcher(app: AppHandle) {
         let mut valorant_log: Option<crate::valorant::LogTail> = None;
         let mut buffer_override = 0u32;
         let mut replay_retry_at: Option<Instant> = None;
+        let mut last_turn = Instant::now();
 
         loop {
             std::thread::sleep(Duration::from_secs(5));
+            // The time since the last turn, not always 5 s: a turn's own work adds
+            // up. Capped: a PC back from sleep wasn't playing meanwhile.
+            let turn_ms = last_turn.elapsed().min(Duration::from_secs(30)).as_millis() as u64;
+            last_turn = Instant::now();
             loops += 1;
 
             // A game installed or removed while Kuro is open: refresh the library.
@@ -2116,7 +2121,7 @@ pub fn start_background_watcher(app: AppHandle) {
                     crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
                     None,
                 );
-                active_secs.clear();
+                active_ms.clear();
                 game_started_at.clear();
                 active_non_steam_sessions.clear();
                 stat_mtimes.clear();
@@ -2231,10 +2236,10 @@ pub fn start_background_watcher(app: AppHandle) {
                         .insert(id.clone(), (now_secs, gname, loc_date, loc_hhmm));
                 }
 
-                let entry = active_secs.entry(id.clone()).or_insert(0);
-                *entry += 5;
-                if *entry >= 60 {
-                    *entry -= 60;
+                let entry = active_ms.entry(id.clone()).or_insert(0);
+                *entry += turn_ms;
+                if *entry >= 60_000 {
+                    *entry -= 60_000;
                     let today = today_ymd();
                     let day_map = settings
                         .game_daily_playtime
@@ -2290,7 +2295,7 @@ pub fn start_background_watcher(app: AppHandle) {
             if dirty {
                 let _ = app.emit("playtime-updated", ());
             }
-            active_secs.retain(|id, _| running_ids.contains(id));
+            active_ms.retain(|id, _| running_ids.contains(id));
             game_started_at.retain(|id, _| running_ids.contains(id));
 
             // "Close the launcher once the game is running": 45 s in, when it
