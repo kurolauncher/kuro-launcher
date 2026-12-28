@@ -8,6 +8,7 @@
 // GET  /dashboard?key=…   Private dashboard (key = STATS_KEY secret).
 // GET  /api/summary?key=… Same numbers as JSON.
 
+import { deleteOldStats, plusDeleted } from "./retention.js";
 import { gameTimes } from "./times.js";
 
 const TYPES = new Set(["start", "active", "launch", "session", "clip"]);
@@ -33,6 +34,9 @@ export default {
     } catch (e) {
       return new Response("Error", { status: 500 });
     }
+  },
+  async scheduled(_event, env) {
+    await deleteOldStats(env.DB);
   },
 };
 
@@ -93,7 +97,7 @@ async function summary(env) {
   const [
     users, newToday, new7, dau, wau, mau, launchesToday, launches7, launchesAll, minutesAll, minutes7, clipsAuto, clipsManual,
   ] = await Promise.all([
-    one(env, "SELECT COUNT(*) FROM installs"),
+    one(env, `SELECT COUNT(*) + ${plusDeleted("installs")} FROM installs`),
     one(env, "SELECT COUNT(*) FROM installs WHERE first_day = ?1", d0),
     one(env, "SELECT COUNT(*) FROM installs WHERE first_day >= ?1", d7),
     one(env, "SELECT COUNT(*) FROM installs WHERE last_day = ?1", d0),
@@ -101,11 +105,11 @@ async function summary(env) {
     one(env, "SELECT COUNT(*) FROM installs WHERE last_day >= ?1", d30),
     one(env, "SELECT COUNT(*) FROM events WHERE type = 'launch' AND day = ?1", d0),
     one(env, "SELECT COUNT(*) FROM events WHERE type = 'launch' AND day >= ?1", d7),
-    one(env, "SELECT COUNT(*) FROM events WHERE type = 'launch'"),
-    one(env, "SELECT COALESCE(SUM(value), 0) FROM events WHERE type = 'session'"),
+    one(env, `SELECT COUNT(*) + ${plusDeleted("launches")} FROM events WHERE type = 'launch'`),
+    one(env, `SELECT COALESCE(SUM(value), 0) + ${plusDeleted("minutes")} FROM events WHERE type = 'session'`),
     one(env, "SELECT COALESCE(SUM(value), 0) FROM events WHERE type = 'session' AND day >= ?1", d7),
-    one(env, "SELECT COUNT(*) FROM events WHERE type = 'clip' AND source = 'auto'"),
-    one(env, "SELECT COUNT(*) FROM events WHERE type = 'clip' AND source = 'manual'"),
+    one(env, `SELECT COUNT(*) + ${plusDeleted("clips_auto")} FROM events WHERE type = 'clip' AND source = 'auto'`),
+    one(env, `SELECT COUNT(*) + ${plusDeleted("clips_manual")} FROM events WHERE type = 'clip' AND source = 'manual'`),
   ]);
   const [daily, topGames, topSources, byOs, byVersion, byChannel, byCountry, clipGames] = await Promise.all([
     all(
@@ -174,11 +178,11 @@ async function publicStats(url, env, ctx) {
   const hit = await caches.default.match(key);
   if (hit) return hit;
   const [users, activeToday, activeWeek, launches, minutes, playing, downloads] = await Promise.all([
-    one(env, "SELECT COUNT(*) FROM installs"),
+    one(env, `SELECT COUNT(*) + ${plusDeleted("installs")} FROM installs`),
     one(env, "SELECT COUNT(*) FROM installs WHERE last_day = ?1", today()),
     one(env, "SELECT COUNT(*) FROM installs WHERE last_day >= ?1", daysAgo(6)),
-    one(env, "SELECT COUNT(*) FROM events WHERE type = 'launch'"),
-    one(env, "SELECT COALESCE(SUM(value), 0) FROM events WHERE type = 'session'"),
+    one(env, `SELECT COUNT(*) + ${plusDeleted("launches")} FROM events WHERE type = 'launch'`),
+    one(env, `SELECT COALESCE(SUM(value), 0) + ${plusDeleted("minutes")} FROM events WHERE type = 'session'`),
     one(env, PLAYING_SQL, daysAgo(1), Date.now() - 4 * 3600000),
     downloadCount(ctx),
   ]);

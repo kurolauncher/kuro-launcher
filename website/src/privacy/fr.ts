@@ -18,7 +18,7 @@ Elles sont activées par défaut. Elles nous indiquent combien de personnes util
 - la version de Kuro, votre système (Windows, macOS ou Linux) et votre canal de mise à jour
 - le démarrage de Kuro, puis un signal par jour tant qu'il reste ouvert
 - les jeux que vous lancez depuis Kuro, par leur titre, et le launcher d'où ils viennent
-- le titre de chaque jeu que Kuro voit en cours, même si vous l'avez lancé ailleurs, et le nombre de minutes jouées. Cela inclut les jeux que vous masquez de votre statut Discord.
+- le titre de chaque jeu que Kuro voit en cours, même si vous l'avez lancé ailleurs, et le nombre de minutes jouées. Les jeux que vous masquez de votre statut Discord ne sont pas envoyés.
 - l'enregistrement d'un clip, s'il était automatique, et pour quel jeu. Le clip lui-même n'est jamais envoyé.
 
 Notre serveur ajoute la date, l'heure et votre pays. Le pays est déduit de votre adresse IP, que nous n'enregistrons pas.
@@ -69,7 +69,7 @@ Le site et notre serveur de statistiques sont hébergés par **Cloudflare**, qui
 
 Là où nous le demandons, Clarity repose sur votre consentement. Pour le reste, nous nous appuyons sur notre intérêt légitime à comprendre comment Kuro et son site sont utilisés, et à les améliorer. Nous ne vendons pas ces données et n'affichons aucune publicité.
 
-Les statistiques d'utilisation n'ont pour l'instant pas de date de suppression automatique. Vous pouvez demander la suppression des vôtres à tout moment.
+Nous supprimons chaque statistique d'utilisation au bout de 13 mois, et la fiche de votre installation 13 mois après votre dernière utilisation de Kuro. Nous ne gardons ensuite que des totaux généraux, comme le nombre de parties lancées. Vous pouvez demander la suppression des vôtres à tout moment.
 
 Microsoft, Cloudflare et GitHub peuvent traiter des données hors de votre pays, notamment aux États-Unis.
 

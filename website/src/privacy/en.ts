@@ -19,7 +19,7 @@ The stats are on by default. They tell us how many people use Kuro, which versio
 - the Kuro version, your system (Windows, macOS or Linux) and your update channel
 - when Kuro starts, and once a day while it keeps running
 - the games you launch from Kuro, by title, and the launcher they come from
-- the title of each game Kuro sees running, even if you started it elsewhere, and how many minutes you played. This includes games you hide from your Discord status.
+- the title of each game Kuro sees running, even if you started it elsewhere, and how many minutes you played. Games you hide from your Discord status are left out.
 - when a clip is saved, whether it was automatic, and for which game. The clip itself is never sent.
 
 Our server adds the date, the time and your country. Your country is worked out from your IP address, which we do not store.
@@ -70,7 +70,7 @@ The site and our stats server are hosted by **Cloudflare**, which processes IP a
 
 Where we ask for it, Clarity relies on your consent. For the rest, we rely on our legitimate interest in understanding how Kuro and its site are used, and in improving them. We don't sell this data, and we show no ads.
 
-Usage stats currently have no automatic deletion date. You can ask us to delete yours at any time.
+We delete each usage stat after 13 months, and your installation's record 13 months after you last used Kuro. After that, we keep only overall totals, such as the number of games launched. You can ask us to delete yours at any time.
 
 Microsoft, Cloudflare and GitHub may process data outside your country, including in the United States.
 

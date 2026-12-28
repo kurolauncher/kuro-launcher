@@ -18,7 +18,7 @@ Die Statistiken sind standardmäßig aktiviert. Sie zeigen uns, wie viele Leute 
 - die Kuro-Version, dein System (Windows, macOS oder Linux) und deinen Update-Kanal
 - den Start von Kuro und danach ein Signal pro Tag, solange es läuft
 - die Spiele, die du über Kuro startest, mit Titel, und den Launcher, aus dem sie stammen
-- den Titel jedes Spiels, das Kuro laufen sieht, auch wenn du es anderswo gestartet hast, und die gespielten Minuten. Das gilt auch für Spiele, die du aus deinem Discord-Status ausblendest.
+- den Titel jedes Spiels, das Kuro laufen sieht, auch wenn du es anderswo gestartet hast, und die gespielten Minuten. Spiele, die du aus deinem Discord-Status ausblendest, werden nicht gesendet.
 - wann ein Clip gespeichert wird, ob automatisch, und für welches Spiel. Der Clip selbst wird nie gesendet.
 
 Unser Server ergänzt Datum, Uhrzeit und dein Land. Das Land wird aus deiner IP-Adresse abgeleitet, die wir nicht speichern.
@@ -69,7 +69,7 @@ Die Website und unser Statistikserver laufen bei **Cloudflare**, das IP-Adressen
 
 Wo wir danach fragen, beruht Clarity auf deiner Einwilligung. Im Übrigen stützen wir uns auf unser berechtigtes Interesse, zu verstehen, wie Kuro und die Website genutzt werden, und beides zu verbessern. Wir verkaufen diese Daten nicht und zeigen keine Werbung.
 
-Für Nutzungsstatistiken gibt es derzeit kein automatisches Löschdatum. Du kannst die Löschung deiner Daten jederzeit verlangen.
+Wir löschen jede Nutzungsstatistik nach 13 Monaten und den Eintrag deiner Installation 13 Monate, nachdem du Kuro zuletzt genutzt hast. Danach behalten wir nur Gesamtzahlen, etwa die Anzahl der Spielstarts. Du kannst die Löschung deiner Daten jederzeit verlangen.
 
 Microsoft, Cloudflare und GitHub können Daten außerhalb deines Landes verarbeiten, auch in den USA.
 

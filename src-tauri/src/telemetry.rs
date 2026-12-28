@@ -1,8 +1,9 @@
 //! Anonymous usage stats, so the team knows how many people use Kuro and what
 //! they play: a random id per install (no account, no name, no IP stored),
 //! the version, OS and update channel, plus game launches, play time and
-//! clips. Off with Settings → "Share anonymous usage stats". Team builds
-//! (debug or KURO_INTERNAL) never send anything.
+//! clips. Games kept out of the Discord status are never sent. Off with
+//! Settings → "Share anonymous usage stats". Team builds (debug or
+//! KURO_INTERNAL) never send anything.
 //!
 //! Server: stats-worker/ (Cloudflare Worker + D1, https://stats.kurolauncher.xyz).
 
@@ -10,6 +11,7 @@ use serde_json::{json, Value};
 use std::sync::Mutex;
 use tauri::AppHandle;
 
+use crate::models::{AppSettings, Game};
 use crate::storage::{load_settings, save_settings_to_disk};
 
 const ENDPOINT: &str = "https://stats.kurolauncher.xyz/v1/events";
@@ -74,19 +76,66 @@ pub fn start(app: &AppHandle) {
     });
 }
 
+/// Whether a library game with this title is kept out of the Discord status.
+/// By title, because the watcher and the clips know a running game only by its name.
+fn is_hidden(title: &str, games: &[Game], settings: &AppSettings) -> bool {
+    games
+        .iter()
+        .any(|g| g.name.eq_ignore_ascii_case(title) && crate::discord_rpc::hidden_from_status(g, settings))
+}
+
+/// Sends an event about a game, unless the player hides that game.
+fn send_for_game(app: &AppHandle, game: Option<&str>, event: Value) {
+    if !enabled(app) {
+        return;
+    }
+    if game.is_some_and(|t| is_hidden(t, &crate::commands::get_games_cached(app), &load_settings(app))) {
+        return;
+    }
+    send(app, vec![event]);
+}
+
 /// A game started from Kuro: which launcher and which game.
 pub fn game_launched(app: &AppHandle, source: &str, game: &str) {
-    send(app, vec![json!({ "type": "launch", "source": source, "game": game })]);
+    send_for_game(app, Some(game), json!({ "type": "launch", "source": source, "game": game }));
 }
 
 /// A play session ended (minutes played).
 pub fn session(app: &AppHandle, game: &str, minutes: u64) {
     if minutes > 0 {
-        send(app, vec![json!({ "type": "session", "game": game, "value": minutes })]);
+        send_for_game(app, Some(game), json!({ "type": "session", "game": game, "value": minutes }));
     }
 }
 
 /// A clip was saved, automatically or by the player.
 pub fn clip(app: &AppHandle, auto: bool, game: Option<&str>) {
-    send(app, vec![json!({ "type": "clip", "source": if auto { "auto" } else { "manual" }, "game": game })]);
+    let source = if auto { "auto" } else { "manual" };
+    send_for_game(app, game, json!({ "type": "clip", "source": source, "game": game }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(id: &str, name: &str) -> Game {
+        serde_json::from_value(json!({
+            "id": id, "appid": null, "name": name, "source": "epic", "size_on_disk": 0,
+            "last_played": 0, "playtime_minutes": 0, "playtime_2weeks_minutes": 0,
+            "exe_path": null, "install_dir": null, "hero_url": "", "logo_url": "",
+            "cover_url": "", "icon_url": "", "is_favorite": false, "tag": ""
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn games_hidden_from_discord_are_left_out() {
+        let games = [game("a", "Hades"), game("b", "Celeste")];
+        let settings = AppSettings { discord_hidden: vec!["a".into()], ..Default::default() };
+        assert!(is_hidden("Hades", &games, &settings));
+        assert!(is_hidden("HADES", &games, &settings));
+        assert!(!is_hidden("Celeste", &games, &settings));
+        // Seen running, but not in the library: nothing says it is hidden
+        assert!(!is_hidden("Tetris", &games, &settings));
+        assert!(!is_hidden("Hades", &games, &AppSettings::default()));
+    }
 }
