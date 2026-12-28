@@ -23,14 +23,25 @@ async function getJson(url) {
   }
 }
 
-const [release, live] = await Promise.all([
-  getJson("https://api.github.com/repos/Kurolauncher/kuro-launcher/releases/latest"),
+const [releases, live] = await Promise.all([
+  getJson("https://api.github.com/repos/Kurolauncher/kuro-launcher/releases?per_page=100"),
   getJson("https://stats.kurolauncher.xyz/v1/public"),
 ]);
 
 const stats = { ...FALLBACK.stats };
 for (const key of Object.keys(stats)) if (Number.isFinite(live?.[key])) stats[key] = live[key];
-const version = /^v?(\d+\.\d+\.\d+)$/.exec(release?.tag_name ?? "")?.[1] ?? FALLBACK.version;
+
+// GitHub often rate-limits the stats Worker's shared address, so count the downloads here too.
+// Installers only: latest.json and .app.tar.gz are fetched by the updater.
+if (releases) {
+  const downloads = releases
+    .flatMap((r) => r.assets)
+    .filter((a) => /\.(exe|msi|dmg|AppImage|deb|rpm)$/.test(a.name))
+    .reduce((sum, a) => sum + a.download_count, 0);
+  stats.downloads = Math.max(downloads, stats.downloads);
+}
+const latest = releases?.find((r) => !r.prerelease && !r.draft);
+const version = /^v?(\d+\.\d+\.\d+)$/.exec(latest?.tag_name ?? "")?.[1] ?? FALLBACK.version;
 
 fs.writeFileSync(out, `${JSON.stringify({ version, stats }, null, 2)}\n`);
 console.log(`build-data: v${version}, ${JSON.stringify(stats)}`);
