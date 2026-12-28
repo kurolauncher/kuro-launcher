@@ -1488,8 +1488,8 @@ pub fn restore_after_game() -> BoostStatus {
    Real-time boost: detects games Kuro did not launch (fullscreen foreground app)
    ------------------------------------------------------------------------- */
 
-/// Foreground window's process, and whether that window covers its whole
-/// monitor (exclusive or borderless fullscreen: how games run).
+/// Foreground window's process, when that window covers its whole monitor
+/// (exclusive or borderless fullscreen: how games run).
 #[cfg(target_os = "windows")]
 fn detect_foreground_pid_and_info() -> Option<(u32, String, Option<String>, bool)> {
     use windows::Win32::Foundation::RECT;
@@ -1520,6 +1520,11 @@ fn detect_foreground_pid_and_info() -> Option<(u32, String, Option<String>, bool
             && rect.top <= mi.rcMonitor.top
             && rect.right >= mi.rcMonitor.right
             && rect.bottom >= mi.rcMonitor.bottom;
+        // On the desktop there is nothing more to know: looking the process up
+        // every 2 s is what costs.
+        if !fullscreen {
+            return None;
+        }
         (pid, fullscreen)
     };
 

@@ -314,6 +314,13 @@ export const api = {
   getGameAchievements: (appid: string) =>
     invoke<GameAchievementsSummary | null>("get_game_achievements", { appid }),
   resetCustomHeroes: () => invoke<AppSettings>("reset_custom_heroes"),
+  saveRecapImage: (path: string, png: Uint8Array) =>
+    invoke<void>("save_recap_image", { path, png: Array.from(png) }),
+  exportSettingsBackup: (path: string, kept: Record<string, string>) =>
+    invoke<void>("export_settings_backup", { path, interface: kept }),
+  importSettingsBackup: (path: string) =>
+    invoke<{ interface: Record<string, string> }>("import_settings_backup", { path }),
+  restartApp: () => invoke<void>("restart_app"),
   openAppDataFolder: () => invoke<void>("open_app_data_folder"),
   updateCaptureSettings: (captureSettings: CaptureSettings) =>
     invoke<AppSettings>("update_capture_settings", { captureSettings }),

@@ -39,6 +39,7 @@ mod steam_accounts;
 #[cfg(target_os = "windows")]
 mod system_sound;
 mod protect;
+mod settings_backup;
 mod storage;
 mod telemetry;
 mod thumbs;
@@ -176,6 +177,10 @@ pub fn run() {
             updates::check_update,
             updates::install_update,
             thumbs::clip_thumbnail,
+            thumbs::save_recap_image,
+            settings_backup::export_settings_backup,
+            settings_backup::import_settings_backup,
+            settings_backup::restart_app,
             get_steam_path,
             get_epic_path,
             get_launcher_diagnostics,
