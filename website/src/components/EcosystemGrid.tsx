@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 import { ECOSYSTEM_CARDS, type PaletteConfig } from "../data/kuroData";
 import type { ArticleId } from "../data/kuroBlog";
 import { getArticleHref, getBlogHref } from "../data/seo";
+import { useI18n } from "../i18n";
 import { ArticleCover } from "./ArticleCover";
 
 interface EcosystemGridProps {
@@ -15,10 +16,11 @@ export function EcosystemGrid({
   onOpenArticle,
   onOpenBlog,
 }: EcosystemGridProps) {
+  const { t } = useI18n();
   return (
     <section id="ecosystem" className="py-16 sm:py-24">
       <div className="u-shell">
-        <h2 className="sr-only">Supported PC Launchers &amp; Architecture</h2>
+        <h2 className="sr-only">{t.ecosystem.heading}</h2>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {ECOSYSTEM_CARDS.map((card) => (
@@ -41,13 +43,13 @@ export function EcosystemGrid({
                   className="block text-[12px] font-medium"
                   style={{ color: palette.accentHex }}
                 >
-                  {card.category}
+                  {t.ecosystem.cards[card.id].category}
                 </span>
                 <h3
                   className="mt-2.5 font-semibold text-[23px] sm:text-[26px] lg:text-[30px] leading-[1.06] tracking-[-0.04em] text-[#f5f5f5]"
                   style={{ textWrap: "balance" }}
                 >
-                  {card.title}
+                  {t.ecosystem.cards[card.id].title}
                 </h3>
               </div>
             </a>
@@ -65,7 +67,7 @@ export function EcosystemGrid({
             className="inline-flex items-center gap-2 text-[14px] font-semibold hover:opacity-70 transition-opacity"
             style={{ color: palette.accentHex }}
           >
-            <span>View all articles</span>
+            <span>{t.ecosystem.viewAll}</span>
             <ArrowRight className="w-4 h-4" />
           </a>
         </div>

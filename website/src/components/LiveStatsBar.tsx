@@ -1,22 +1,22 @@
 import type { PaletteConfig } from "../data/kuroData";
 import { activePlayers, useLiveStats } from "../data/liveStats";
-
-const format = (n: number) => n.toLocaleString("en-US");
+import { useI18n } from "../i18n";
 
 /** Live counters under the download button, from Kuro's anonymous usage stats. */
 export function LiveStatsBar({ palette }: { palette: PaletteConfig }) {
   const stats = useLiveStats();
-  const active = activePlayers(stats);
+  const { locale, t } = useI18n();
+  const active = activePlayers(stats, t.stats);
   const items = [
     active,
-    { value: stats.games_launched, label: "games launched", live: false },
-    { value: stats.hours_played, label: "hours played", live: false },
-    { value: stats.downloads, label: "downloads", live: false },
+    { value: stats.games_launched, label: t.stats.launched, live: false },
+    { value: stats.hours_played, label: t.stats.hours, live: false },
+    { value: stats.downloads, label: t.stats.downloads, live: false },
   ];
 
   return (
     <ul
-      aria-label="Kuro in numbers"
+      aria-label={t.stats.label}
       className="kuro-rise mt-10 mx-auto max-w-[760px] grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-6"
     >
       {items.map((item, i) => (
@@ -31,9 +31,9 @@ export function LiveStatsBar({ palette }: { palette: PaletteConfig }) {
                 <span className="relative w-2 h-2 rounded-full" style={{ backgroundColor: palette.accentHex }} />
               </span>
             )}
-            {format(item.value)}
+            {item.value.toLocaleString(locale)}
           </span>
-          <span className="text-[13px] text-[#b4b4b4]">{item.label}</span>
+          <span className="text-[13px] text-center text-[#b4b4b4]">{item.label}</span>
         </li>
       ))}
     </ul>

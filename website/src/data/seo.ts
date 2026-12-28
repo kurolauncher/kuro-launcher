@@ -6,7 +6,8 @@ import {
   getTagById,
   type TagId,
 } from "./blogTags";
-import { HOME_FAQ } from "./faq";
+import { en, type Messages } from "../i18n/en";
+import { LOCALES, isLocale, type Locale } from "../i18n/locales";
 import { KURO_LINKS } from "./kuroData";
 import buildData from "./build-data.json";
 
@@ -30,7 +31,7 @@ export function absoluteUrl(path = ""): string {
 }
 
 export type RouteView =
-  | { kind: "home" }
+  | { kind: "home"; locale: Locale }
   | { kind: "blog" }
   | { kind: "tag"; tag: TagId }
   | { kind: "article"; id: ArticleId };
@@ -40,8 +41,8 @@ export function getBasePrefix(): string {
   return base.endsWith("/") ? base : `${base}/`;
 }
 
-export function getHomeHref(hash?: string): string {
-  const prefix = getBasePrefix();
+export function getHomeHref(hash?: string, locale: Locale = "en"): string {
+  const prefix = locale === "en" ? getBasePrefix() : `${getBasePrefix()}${locale}/`;
   return hash ? `${prefix}${hash}` : prefix;
 }
 
@@ -76,7 +77,8 @@ export function parseRoutePath(pathname: string): RouteView {
   }
   rel = rel.replace(/\/+$/, "").replace(/^index\.html$/, "");
 
-  if (!rel) return { kind: "home" };
+  if (!rel) return { kind: "home", locale: "en" };
+  if (isLocale(rel)) return { kind: "home", locale: rel };
   if (rel === "blog") return { kind: "blog" };
   if (rel.startsWith("blog/tag/")) {
     const tag = getTagById(rel.slice("blog/tag/".length) as TagId);
@@ -88,7 +90,7 @@ export function parseRoutePath(pathname: string): RouteView {
     if (match) return { kind: "article", id: match.id };
     return { kind: "blog" };
   }
-  return { kind: "home" };
+  return { kind: "home", locale: "en" };
 }
 
 export interface PageSeo {
@@ -96,6 +98,10 @@ export interface PageSeo {
   title: string;
   description: string;
   canonical: string;
+  /** Page language, English when omitted */
+  locale?: Locale;
+  /** The same page in other languages (hreflang) */
+  alternates?: { hreflang: string; href: string }[];
   ogType: "website" | "article";
   ogImage: string;
   ogImageAlt: string;
@@ -110,6 +116,13 @@ export interface PageSeo {
   };
   jsonLd: Record<string, unknown>;
 }
+
+const homeUrl = (locale: Locale) => absoluteUrl(locale === "en" ? "" : `${locale}/`);
+
+const HOME_ALTERNATES = [
+  ...LOCALES.map((l) => ({ hreflang: l as string, href: homeUrl(l) })),
+  { hreflang: "x-default", href: homeUrl("en") },
+];
 
 const COVER_IMAGE = {
   url: absoluteUrl("kuro-cover.png"),
@@ -162,8 +175,7 @@ const SOFTWARE_APP = {
   softwareVersion: SOFTWARE_VERSION,
   isAccessibleForFree: true,
   license: "https://polyformproject.org/licenses/noncommercial/1.0.0/",
-  description:
-    "Free, lightweight PC game launcher built with Tauri v2 (Rust) for Windows, macOS and Linux: every store in one library, Medal-style auto-clips, zero-copy GPU instant replay, Kuro Boost, playtime stats and Discord Rich Presence.",
+  description: en.seo.softwareDescription,
   featureList: [
     "Unified library: Steam, Epic Games, Riot Games, Battle.net, Ubisoft Connect, EA App, GOG, Xbox / Microsoft Store, Rockstar Games Launcher, Roblox, RecompLauncher, Prism Launcher and local .exe games",
     "Automatic clips: Fortnite Victory Royale, VALORANT kill feed, Counter-Strike 2, Dota 2 and League of Legends multi-kills",
@@ -260,15 +272,18 @@ function articleSummaryNode(a: BlogArticle) {
   };
 }
 
-export function getPageSeo(route: RouteView): PageSeo {
+/** `t` is only used by the home page, the one page that is translated. */
+export function getPageSeo(route: RouteView, t: Messages = en): PageSeo {
   if (route.kind === "home") {
-    const canonical = absoluteUrl();
+    const { locale } = route;
+    const canonical = homeUrl(locale);
     return {
-      routePath: "/",
-      title: "Kuro Launcher: Free All-in-One PC Game Launcher & Auto-Clips",
-      description:
-        "Every game from Steam, Epic, Riot, Battle.net, Xbox, GOG, EA & Ubisoft in one free launcher for Windows, macOS & Linux, with auto-clips, GPU replay & FPS boost.",
+      routePath: locale === "en" ? "/" : `/${locale}/`,
+      title: t.seo.title,
+      description: t.seo.description,
       canonical,
+      locale,
+      alternates: HOME_ALTERNATES,
       ogType: "website",
       ogImage: COVER_IMAGE.url,
       ogImageAlt: COVER_IMAGE.alt,
@@ -280,17 +295,17 @@ export function getPageSeo(route: RouteView): PageSeo {
         "@graph": [
           ORGANIZATION,
           WEBSITE,
-          SOFTWARE_APP,
+          { ...SOFTWARE_APP, description: t.seo.softwareDescription },
           {
             "@type": ["WebPage", "FAQPage"],
             "@id": `${canonical}#webpage`,
             url: canonical,
-            name: "Kuro Launcher: Free All-in-One PC Game Launcher & Auto-Clips",
+            name: t.seo.title,
             isPartOf: { "@id": WEBSITE_ID },
             about: { "@id": SOFTWARE_ID },
             primaryImageOfPage: { "@type": "ImageObject", url: COVER_IMAGE.url },
-            inLanguage: "en",
-            mainEntity: HOME_FAQ.map((f) => ({
+            inLanguage: locale,
+            mainEntity: t.faq.items.map((f) => ({
               "@type": "Question",
               name: f.question,
               acceptedAnswer: { "@type": "Answer", text: f.answer },

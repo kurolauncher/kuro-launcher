@@ -13,6 +13,7 @@ import { getArticleHref, getDownloadHref } from "../data/seo";
 import { AppleIcon, WindowsIcon } from "./BrandIcons";
 import type { LightboxImage } from "./ImageLightbox";
 import { screenshotSrcSet } from "../data/images";
+import { useI18n } from "../i18n";
 import { LiveStatsBar } from "./LiveStatsBar";
 import { SendToPcButton } from "./SendToPcButton";
 
@@ -30,11 +31,12 @@ export function HeroSection({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const platform = usePlatform();
+  const { t } = useI18n();
 
   const PlatformIcon =
     platform === "macos" ? AppleIcon : platform === "linux" ? Terminal : WindowsIcon;
   const platformLabel =
-    platform === "macos" ? "Download for macOS" : platform === "linux" ? "Download for Linux" : "Download Kuro";
+    platform === "macos" ? t.hero.downloadMac : platform === "linux" ? t.hero.downloadLinux : t.hero.download;
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -62,11 +64,11 @@ export function HeroSection({
                 color: palette.primaryTextHex,
               }}
             >
-              New
+              {t.hero.badge}
             </span>
             <span className="inline-flex items-center gap-1.5 pr-1">
               <Sparkles className="w-3.5 h-3.5" style={{ color: palette.accentHex }} />
-              <span>Auto-clip your Fortnite wins</span>
+              <span>{t.hero.announcement}</span>
             </span>
           </a>
 
@@ -75,17 +77,18 @@ export function HeroSection({
             className="kuro-rise font-semibold text-[#f5f5f5] text-[48px] sm:text-[68px] lg:text-[92px] leading-[0.96] tracking-[-0.052em]"
             style={{ textWrap: "balance" }}
           >
-            Meet Kuro Launcher
+            {t.hero.title}
           </h1>
 
           {/* 2-line subtitle */}
           <p
             className="kuro-rise mt-7 max-w-[620px] mx-auto text-[18px] sm:text-[21px] leading-[1.55] tracking-[-0.02em] text-[#e4e4e4]"
+            style={{ textWrap: "balance" }}
           >
-            The free all-in-one PC game launcher, with auto-clips.
+            {t.hero.subtitle}
             <br />
-            <strong className="font-semibold text-white">Native Rust.</strong>{" "}
-            Ultra-light. No account.
+            <strong className="font-semibold text-white">{t.hero.native}</strong>{" "}
+            {t.hero.light}
           </p>
 
           {/* Dual CTAs with download dropdown */}
@@ -115,7 +118,7 @@ export function HeroSection({
                   type="button"
                   onClick={() => setDropdownOpen((o) => !o)}
                   aria-expanded={dropdownOpen}
-                  aria-label="Choose download format"
+                  aria-label={t.hero.chooseFormat}
                   className="inline-flex items-center justify-center px-4 min-h-[58px] hover:bg-black/10 transition-colors"
                 >
                   <ChevronDown
@@ -130,7 +133,7 @@ export function HeroSection({
                     className="kuro-fade absolute left-1/2 -translate-x-1/2 top-[calc(100%+12px)] w-[min(420px,calc(100vw-28px))] rounded-[20px] bg-[#333333] p-2.5 shadow-[0_18px_44px_rgba(0,0,0,0.45)] text-left z-50"
                   >
                     <div className="flex items-center justify-between px-3 pt-2 pb-2.5 text-[12px] text-[#b4b4b4]">
-                      <span>Windows, macOS &amp; Linux</span>
+                      <span>{t.hero.platforms}</span>
                       <span className="font-mono">Tauri v2</span>
                     </div>
 
@@ -189,7 +192,7 @@ export function HeroSection({
                           Linux (AppImage)
                         </strong>
                         <span className="block text-[12px] text-[#b4b4b4]">
-                          x86_64 · also .deb &amp; .rpm
+                          {t.hero.linuxNote}
                         </span>
                       </span>
                       <span className="px-2 py-1 rounded-md bg-[#262626] text-[11px] font-mono font-semibold text-[#e4e4e4]">
@@ -210,10 +213,10 @@ export function HeroSection({
                       </span>
                       <span className="min-w-0">
                         <strong className="block text-[15px] font-semibold text-[#f5f5f5]">
-                          RAM Comparison &amp; Specs
+                          {t.hero.ram}
                         </strong>
                         <span className="block text-[12px] text-[#b4b4b4]">
-                          44.8 MB vs 480 MB Electron
+                          {t.hero.ramNote}
                         </span>
                       </span>
                       <Download className="w-4 h-4 text-[#b4b4b4]" />
@@ -226,7 +229,7 @@ export function HeroSection({
               href="#library"
               className="kuro-press inline-flex items-center justify-center min-h-[58px] px-6 rounded-full text-[15px] font-semibold bg-[#383838] hover:bg-[#484848] text-[#f5f5f5]"
             >
-              Explore features
+              {t.hero.explore}
             </a>
           </div>
 
@@ -242,9 +245,8 @@ export function HeroSection({
             onClick={() =>
               onOpenLightbox({
                 src: `${import.meta.env.BASE_URL}screenshots/kuro-hero.webp`,
-                alt: "Kuro Desktop home screen featuring ELDEN RING",
-                caption:
-                  "Kuro Desktop — Home screen, HD artwork slideshow, favorites bar, and active Kuro Boost",
+                alt: t.hero.imageAlt,
+                caption: t.hero.imageCaption,
               })
             }
             className="group relative block w-full rounded-[24px] p-3 sm:p-6 md:p-8 overflow-hidden text-left cursor-zoom-in"
@@ -254,7 +256,7 @@ export function HeroSection({
               src={`${import.meta.env.BASE_URL}screenshots/kuro-hero.webp`}
               srcSet={screenshotSrcSet(`${import.meta.env.BASE_URL}screenshots/kuro-hero.webp`)}
               sizes="(min-width: 1180px) 1056px, 92vw"
-              alt="Kuro Desktop game launcher home screen with ELDEN RING artwork, favorites bar and Kuro Boost"
+              alt={t.hero.imageAlt}
               width={1360}
               height={820}
               {...({ fetchpriority: "high" } as Record<string, string>)}
@@ -262,7 +264,7 @@ export function HeroSection({
             />
             <span className="pointer-events-none absolute right-6 bottom-6 sm:right-10 sm:bottom-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md text-[11px] font-medium text-white opacity-0 group-hover:opacity-100 transition-opacity">
               <Maximize2 className="w-3.5 h-3.5" />
-              <span>Expand</span>
+              <span>{t.hero.expand}</span>
             </span>
           </button>
         </div>

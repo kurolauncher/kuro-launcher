@@ -2,7 +2,9 @@ import { useState } from "react";
 import { Heart, Menu, Star, X } from "lucide-react";
 import { DiscordIcon, GitHubIcon } from "./BrandIcons";
 import { KURO_LINKS, type PaletteConfig } from "../data/kuroData";
-import { getBlogHref, getHomeHref } from "../data/seo";
+import { getBlogHref } from "../data/seo";
+import { useI18n } from "../i18n";
+import { LanguageLinks, LanguageMenu } from "./LanguageLinks";
 
 interface NavbarProps {
   palette: PaletteConfig;
@@ -12,12 +14,6 @@ interface NavbarProps {
   onNavigateHome: (anchor?: string) => void;
 }
 
-const NAV_LINKS = [
-  { label: "Library", href: "#library" },
-  { label: "Kuro Boost", href: "#boost" },
-  { label: "Instant Replay", href: "#replay" },
-];
-
 export function Navbar({
   palette,
   isBlogActive,
@@ -26,17 +22,23 @@ export function Navbar({
   onNavigateHome,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { t, homeHref } = useI18n();
+  const navLinks = [
+    { label: t.nav.library, href: "#library" },
+    { label: "Kuro Boost", href: "#boost" },
+    { label: t.nav.replay, href: "#replay" },
+  ];
 
   return (
     <header className="sticky top-0 z-50 pt-4 sm:pt-5 pointer-events-none">
       <div className="u-shell flex justify-center">
         <nav
-          aria-label="Primary navigation"
+          aria-label={t.nav.label}
           className="pointer-events-auto w-full max-w-[1080px] min-h-[60px] rounded-full bg-[#2a2a2a]/90 backdrop-blur-xl px-4 py-2 pl-[18px] pr-[10px] flex items-center justify-between gap-6 shadow-[0_14px_40px_rgba(0,0,0,0.28)]"
         >
           {/* Left: Kuro emblem + wordmark */}
           <a
-            href={getHomeHref()}
+            href={homeHref()}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
               e.preventDefault();
@@ -56,10 +58,10 @@ export function Navbar({
 
           {/* Center-right links */}
           <div className="hidden lg:flex items-center gap-[28px] ml-auto">
-            {NAV_LINKS.map((link) => (
+            {navLinks.map((link) => (
               <a
                 key={link.href}
-                href={getHomeHref(link.href)}
+                href={homeHref(link.href)}
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                   e.preventDefault();
@@ -101,7 +103,7 @@ export function Navbar({
                 e.currentTarget.style.backgroundColor = palette.primaryHex;
               }}
             >
-              Download
+              {t.nav.download}
             </button>
 
             <div className="hidden xl:flex items-center gap-1.5 px-1">
@@ -109,8 +111,8 @@ export function Navbar({
                 href={KURO_LINKS.discord}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label="Join Kuro on Discord"
-                title="Join Kuro on Discord"
+                aria-label={t.nav.discord}
+                title={t.nav.discord}
                 className="w-7 h-7 rounded-full inline-flex items-center justify-center text-[#d4d4d4] hover:text-white hover:bg-white/10 transition-colors"
               >
                 <DiscordIcon className="w-4 h-4" />
@@ -119,21 +121,23 @@ export function Navbar({
                 href={KURO_LINKS.kofi}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label="Support Kuro on Ko-fi"
-                title="Support Kuro on Ko-fi"
+                aria-label={t.nav.kofi}
+                title={t.nav.kofi}
                 className="w-7 h-7 rounded-full inline-flex items-center justify-center text-[#d4d4d4] hover:text-white hover:bg-white/10 transition-colors"
               >
                 <Heart className="w-4 h-4" />
               </a>
             </div>
 
+            <LanguageMenu />
+
             <a
               href={KURO_LINKS.github}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="Kuro on GitHub"
-              title="Kuro on GitHub"
-              className="hidden sm:inline-flex items-center justify-center gap-1.5 h-[38px] px-[13px] rounded-full bg-black/40 hover:bg-black/55 text-[#f5f5f5] text-[13px] font-semibold tracking-[0.01em] transition-colors whitespace-nowrap"
+              aria-label={t.nav.github}
+              title={t.nav.github}
+              className="hidden sm:inline-flex lg:hidden xl:inline-flex items-center justify-center gap-1.5 h-[38px] px-[13px] rounded-full bg-black/40 hover:bg-black/55 text-[#f5f5f5] text-[13px] font-semibold tracking-[0.01em] transition-colors whitespace-nowrap"
             >
               <GitHubIcon className="w-4 h-4 text-[#f5f5f5]" />
               <Star className="w-3.5 h-3.5 text-[#d3d3d3]" />
@@ -143,7 +147,7 @@ export function Navbar({
             <button
               type="button"
               onClick={() => setMobileOpen((prev) => !prev)}
-              aria-label={mobileOpen ? "Close menu" : "Open menu"}
+              aria-label={mobileOpen ? t.nav.closeMenu : t.nav.openMenu}
               className="lg:hidden w-9 h-9 rounded-full flex items-center justify-center text-[#f5f5f5] hover:bg-white/10 transition-colors"
             >
               {mobileOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
@@ -159,10 +163,10 @@ export function Navbar({
               className="kuro-pop pointer-events-auto lg:hidden mt-3 w-[min(340px,calc(100vw-28px))] rounded-[24px] bg-[#2c2c2c] p-4 shadow-[0_24px_50px_rgba(0,0,0,0.55)]"
             >
               <nav className="grid grid-cols-1 gap-1">
-                {NAV_LINKS.map((link) => (
+                {navLinks.map((link) => (
                   <a
                     key={link.href}
-                    href={getHomeHref(link.href)}
+                    href={homeHref(link.href)}
                     onClick={(e) => {
                       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                       e.preventDefault();
@@ -186,6 +190,10 @@ export function Navbar({
                 >
                   Blog
                 </a>
+                <LanguageLinks
+                  className="sm:hidden grid grid-cols-4 pt-2 mt-1 border-t border-white/[0.08]"
+                  linkClassName="flex items-center justify-center min-h-[42px] rounded-[12px] text-[13px] text-[#d4d4d4] hover:bg-[#383838]"
+                />
                 <div className="flex items-center gap-2 pt-2 mt-1 border-t border-white/[0.08]">
                   <a
                     href={KURO_LINKS.discord}

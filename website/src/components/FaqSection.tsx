@@ -1,12 +1,13 @@
 import { Plus } from "lucide-react";
 import type { PaletteConfig } from "../data/kuroData";
-import { HOME_FAQ } from "../data/faq";
+import { useI18n } from "../i18n";
 
 interface FaqSectionProps {
   palette: PaletteConfig;
 }
 
 export function FaqSection({ palette }: FaqSectionProps) {
+  const { t } = useI18n();
   return (
     <section id="faq" aria-labelledby="faq-heading" className="py-16 sm:py-24">
       <div className="u-shell grid grid-cols-1 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] gap-10 lg:gap-[96px] items-start">
@@ -22,15 +23,15 @@ export function FaqSection({ palette }: FaqSectionProps) {
             className="font-semibold text-[38px] sm:text-[50px] leading-[1.02] tracking-[-0.058em] text-[#f5f5f5]"
             style={{ textWrap: "balance" }}
           >
-            Questions about Kuro
+            {t.faq.heading}
           </h2>
           <p className="mt-6 max-w-[440px] text-[17px] leading-[1.62] text-[#b4b4b4]">
-            Everything people ask before switching to an all-in-one game launcher.
+            {t.faq.intro}
           </p>
         </div>
 
         <div className="space-y-3">
-          {HOME_FAQ.map((item) => (
+          {t.faq.items.map((item) => (
             <details
               key={item.question}
               className="group rounded-[22px] bg-[#2a2a2a] open:bg-[#2e2e2e] transition-colors"

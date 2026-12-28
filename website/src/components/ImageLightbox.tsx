@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { X } from "lucide-react";
+import { useI18n } from "../i18n";
 
 export interface LightboxImage {
   src: string;
@@ -13,6 +14,7 @@ interface ImageLightboxProps {
 }
 
 export function ImageLightbox({ image, onClose }: ImageLightboxProps) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!image) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -46,7 +48,7 @@ export function ImageLightbox({ image, onClose }: ImageLightboxProps) {
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close preview"
+                aria-label={t.lightboxClose}
                 className="w-9 h-9 rounded-full bg-[#2a2a2a] hover:bg-[#3a3a3a] flex items-center justify-center text-white transition-colors shrink-0"
               >
                 <X className="w-4 h-4" />

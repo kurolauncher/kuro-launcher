@@ -2,41 +2,18 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, X } from "lucide-react";
 import type { PaletteConfig } from "../data/kuroData";
 import type { DownloadOs } from "../data/seo";
+import { useI18n } from "../i18n";
 
 interface DownloadHelpProps {
   palette: PaletteConfig;
 }
 
-// The installers aren't code-signed yet, so Windows and macOS show a warning on first launch
-const STEPS: Record<DownloadOs, { title: string; steps: string[] }> = {
-  windows: {
-    title: "Your Windows download has started",
-    steps: [
-      "Open Kuro-Windows-Setup.exe from your downloads.",
-      "If Windows shows “Windows protected your PC”, click More info, then Run anyway. Kuro’s source code is public on GitHub, but the installer isn’t code-signed yet.",
-      "Kuro finds your Steam, Epic, Xbox, Battle.net and Riot games on its own.",
-    ],
-  },
-  macos: {
-    title: "Your macOS download has started",
-    steps: [
-      "Open Kuro-macOS.dmg and drag Kuro into Applications.",
-      "If macOS says Kuro can't be opened, go to System Settings → Privacy & Security and click Open Anyway.",
-      "Launch Kuro: it picks up Steam, Epic and Prism Launcher games.",
-    ],
-  },
-  linux: {
-    title: "Your Linux download has started",
-    steps: [
-      "Make the AppImage executable: chmod +x Kuro-Linux.AppImage",
-      "Run it. It updates itself silently afterwards.",
-      "Prefer a package? .deb and .rpm builds are on the GitHub release page.",
-    ],
-  },
-};
-
-/** Shows install tips after any /download/<os> link is clicked, anywhere on the page. */
+/**
+ * Shows install tips after any /download/<os> link is clicked, anywhere on the page.
+ * The installers aren't code-signed yet, so Windows and macOS warn on first launch.
+ */
 export function DownloadHelp({ palette }: DownloadHelpProps) {
+  const { t } = useI18n();
   const [os, setOs] = useState<DownloadOs | null>(null);
 
   useEffect(() => {
@@ -44,13 +21,13 @@ export function DownloadHelp({ palette }: DownloadHelpProps) {
       const link = (e.target as Element | null)?.closest?.('a[href*="/download/"]');
       if (!link) return;
       const target = link.getAttribute("href")?.split("/download/")[1] as DownloadOs | undefined;
-      if (target && target in STEPS) setOs(target);
+      if (target === "windows" || target === "macos" || target === "linux") setOs(target);
     };
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
   }, []);
 
-  const info = os ? STEPS[os] : null;
+  const info = os ? t.help[os] : null;
 
   return (
     <>
@@ -68,7 +45,7 @@ export function DownloadHelp({ palette }: DownloadHelpProps) {
             <button
               type="button"
               onClick={() => setOs(null)}
-              aria-label="Close"
+              aria-label={t.help.close}
               className="w-7 h-7 shrink-0 rounded-full bg-[#3a3a3a] hover:bg-[#474747] flex items-center justify-center text-[#e4e4e4]"
             >
               <X className="w-3.5 h-3.5" />
