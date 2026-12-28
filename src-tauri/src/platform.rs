@@ -91,6 +91,56 @@ pub fn tie_to_app_lifetime(child: &std::process::Child) {
     let _ = child;
 }
 
+/// Environment changes that undo an AppImage's own setup for a child process:
+/// `None` unsets the variable, `Some` replaces its value. AppRun points
+/// LD_LIBRARY_PATH, PYTHONHOME, PATH... at its private mount; entries that were
+/// there before it are kept.
+#[cfg(any(target_os = "linux", test))]
+fn appimage_env_changes(
+    vars: impl IntoIterator<Item = (String, String)>,
+    appdir: &str,
+) -> Vec<(String, Option<String>)> {
+    let appdir = appdir.trim_end_matches('/');
+    if appdir.is_empty() {
+        return Vec::new();
+    }
+    let inside = |p: &str| p.strip_prefix(appdir).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    vars.into_iter()
+        .filter_map(|(key, value)| {
+            // Set by the AppImage runtime and its GTK hook, without the mount path.
+            if matches!(
+                key.as_str(),
+                "APPDIR" | "APPIMAGE" | "ARGV0" | "OWD" | "GTK_THEME" | "PYTHONDONTWRITEBYTECODE"
+            ) {
+                return Some((key, None));
+            }
+            if !value.split(':').any(inside) {
+                return None;
+            }
+            let kept: Vec<&str> = value.split(':').filter(|p| !p.is_empty() && !inside(p)).collect();
+            Some((key, (!kept.is_empty()).then(|| kept.join(":"))))
+        })
+        .collect()
+}
+
+/// Gives a program outside Kuro (Steam, a game, the browser...) the system's
+/// environment instead of the AppImage's. Without it, a Steam started by Kuro
+/// keeps PYTHONHOME and LD_LIBRARY_PATH for its whole life and Proton games
+/// close at once. No-op outside an AppImage.
+pub fn host_env(cmd: &mut Command) -> &mut Command {
+    #[cfg(target_os = "linux")]
+    if let (Some(appdir), Some(_)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) {
+        let vars = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+        for (key, value) in appimage_env_changes(vars, &appdir.to_string_lossy()) {
+            match value {
+                Some(value) => cmd.env(key, value),
+                None => cmd.env_remove(key),
+            };
+        }
+    }
+    cmd
+}
+
 /// Opens a folder in the OS native file manager.
 pub fn open_folder(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -114,7 +164,7 @@ pub fn open_folder(path: &Path) -> Result<(), String> {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        Command::new("xdg-open")
+        host_env(&mut Command::new("xdg-open"))
             .arg(path)
             .spawn()
             .map_err(|e| format!("Failed to open folder: {e}"))?;
@@ -147,7 +197,7 @@ pub fn open_uri(uri: &str) -> Result<(), String> {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        Command::new("xdg-open")
+        host_env(&mut Command::new("xdg-open"))
             .arg(uri)
             .spawn()
             .map_err(|e| format!("Failed to open {uri}: {e}"))?;
@@ -239,6 +289,33 @@ pub fn which(bin: &str) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appimage_env_is_undone_for_children() {
+        let mount = "/tmp/.mount_Kuro-abc";
+        let vars = [
+            ("PYTHONHOME", "/tmp/.mount_Kuro-abc/usr/"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_Kuro-abc/usr/lib/:/tmp/.mount_Kuro-abc/lib64/:"),
+            ("PATH", "/tmp/.mount_Kuro-abc/usr/bin/:/home/me/.local/bin:/usr/bin"),
+            ("XDG_DATA_DIRS", "/tmp/.mount_Kuro-abc/usr/share:/usr/share"),
+            ("APPIMAGE", "/home/me/Kuro.AppImage"),
+            ("GTK_THEME", "Adwaita:light"),
+            ("HOME", "/home/me"),
+            ("OTHER", "/tmp/.mount_Kuro-abcdef/usr"),
+        ];
+        let vars = vars.map(|(k, v)| (k.to_string(), v.to_string()));
+        let changes = appimage_env_changes(vars.clone(), mount);
+        let get = |k: &str| changes.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_deref());
+        assert_eq!(get("PYTHONHOME"), Some(None));
+        assert_eq!(get("LD_LIBRARY_PATH"), Some(None));
+        assert_eq!(get("PATH"), Some(Some("/home/me/.local/bin:/usr/bin")));
+        assert_eq!(get("XDG_DATA_DIRS"), Some(Some("/usr/share")));
+        assert_eq!(get("APPIMAGE"), Some(None));
+        assert_eq!(get("GTK_THEME"), Some(None));
+        assert_eq!(get("HOME"), None);
+        assert_eq!(get("OTHER"), None);
+        assert!(appimage_env_changes(vars, "").is_empty());
+    }
 
     #[test]
     fn iso8601_parsing() {

@@ -140,7 +140,8 @@ pub fn launch(game_id: &str) -> Result<(), String> {
             c
         }
     };
-    cmd.spawn()
+    crate::platform::host_env(&mut cmd)
+        .spawn()
         .map_err(|e| crate::tr!("Impossible de lancer le jeu Cartridges: {e}", "Couldn't start the Cartridges game: {e}"))?;
     Ok(())
 }

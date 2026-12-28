@@ -189,7 +189,8 @@ fn spawn_detached(exe: &Path, args: &[String]) -> Result<(), String> {
         cmd.current_dir(dir);
     }
     crate::platform::no_window(&mut cmd);
-    cmd.spawn()
+    crate::platform::host_env(&mut cmd)
+        .spawn()
         .map(|_| ())
         .map_err(|e| crate::tr!("Impossible de lancer {}: {e}", "Couldn't start {}: {e}", exe.display()))
 }
