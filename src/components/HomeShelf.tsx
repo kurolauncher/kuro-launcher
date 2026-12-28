@@ -1,4 +1,4 @@
-import { ChevronRight, EyeOff } from "lucide-react";
+import { ChevronRight, EyeOff } from "./icons";
 import type { Game } from "../types";
 import type { HomeSort } from "../lib/homeVisibility";
 import { useI18n } from "../lib/i18n";
@@ -20,7 +20,8 @@ interface HomeShelfProps {
 /** Row of covers under the home hero, as in the fullscreen mode. */
 export function HomeShelf({ games, selectedId, runningGameIds, sort, onSort, onSelect, onPlay, onHide, onOpenLibrary }: HomeShelfProps) {
   const { pick } = useI18n();
-  if (games.length === 0) return null;
+  // Without favorites the row stays, so the other tabs can still be reached.
+  if (games.length === 0 && sort !== "favorites") return null;
 
   const sorts: { id: HomeSort; label: string }[] = [
     { id: "recent", label: pick("Joués récemment", "Recently played", "Jugados recientemente", "Zuletzt gespielt", "Ostatnio grane") },
@@ -55,6 +56,17 @@ export function HomeShelf({ games, selectedId, runningGameIds, sort, onSort, onS
         </button>
       </div>
       <div className="flex gap-4 overflow-x-auto no-scrollbar py-2 -my-2 px-1 -mx-1">
+        {games.length === 0 && (
+          <p className="h-[calc(clamp(112px,9vw,172px)*1.5)] flex items-center text-sm text-white/60">
+            {pick(
+              "Aucun favori pour l'instant : clique sur l'étoile d'un jeu pour l'ajouter ici.",
+              "No favorites yet: click the star on a game to add it here.",
+              "Aún no hay favoritos: pulsa la estrella de un juego para añadirlo aquí.",
+              "Noch keine Favoriten: Klick auf den Stern eines Spiels, um es hier hinzuzufügen.",
+              "Brak ulubionych: kliknij gwiazdkę przy grze, aby ją tu dodać."
+            )}
+          </p>
+        )}
         {games.map((game) => {
           const active = game.id === selectedId;
           return (

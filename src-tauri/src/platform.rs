@@ -538,3 +538,78 @@ mod uninstall_tests {
         assert_eq!(package_removal(std::path::Path::new("/nonexistent/Kuro")), None);
     }
 }
+
+/// Sends a file to the recycle bin, where the player can still restore it.
+#[cfg(target_os = "windows")]
+pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
+        FO_DELETE, SHFILEOPSTRUCTW,
+    };
+    // The shell doesn't take the \\?\ prefix that canonicalize() adds.
+    let raw = path.to_string_lossy();
+    let clean = match raw.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string(),
+    };
+    // A list of paths, closed by an empty one: two zeros at the end.
+    let from: Vec<u16> = std::ffi::OsStr::new(&clean).encode_wide().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        // WANTNUKEWARNING: Windows asks first when the drive has no recycle bin.
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING).0 as u16,
+        ..Default::default()
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code == 0 && !op.fAnyOperationsAborted.as_bool() && !path.exists() {
+        Ok(())
+    } else {
+        Err(crate::tr!("Suppression impossible (code {code})", "Couldn't delete the file (code {code})"))
+    }
+}
+
+/// Sends a file to the trash, where the player can still restore it.
+#[cfg(not(target_os = "windows"))]
+pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut cmd = Command::new("osascript");
+        cmd.args([
+            "-e",
+            "on run argv",
+            "-e",
+            "tell application \"Finder\" to delete (POSIX file (item 1 of argv) as alias)",
+            "-e",
+            "end run",
+        ]);
+        cmd
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut cmd = {
+        let mut cmd = Command::new("gio");
+        cmd.arg("trash");
+        cmd
+    };
+    match cmd.arg(path).output() {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(crate::tr!("Suppression impossible : {why}", "Couldn't delete the file: {why}"))
+        }
+        Err(e) => Err(crate::tr!("Suppression impossible : {e}", "Couldn't delete the file: {e}")),
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod trash_tests {
+    #[test]
+    fn a_file_goes_to_the_recycle_bin() {
+        let file = std::env::temp_dir().join(format!("kuro-trash-test-{}.txt", std::process::id()));
+        std::fs::write(&file, b"kuro").unwrap();
+        super::move_to_trash(&std::fs::canonicalize(&file).unwrap()).unwrap();
+        assert!(!file.exists());
+    }
+}

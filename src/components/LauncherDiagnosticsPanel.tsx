@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { Check, Copy, Download, RefreshCw, X } from "lucide-react";
+import { Check, Copy, Download, RefreshCw, X } from "./icons";
 import { api, type LauncherDiagnostics } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 

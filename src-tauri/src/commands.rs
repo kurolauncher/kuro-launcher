@@ -35,7 +35,7 @@ use crate::steam_local::{
     detect_active_steam_account, detect_running_steam_appid, detect_steam_path,
     read_local_playtime, read_steam_playtime_analytics, scan_steam_games,
 };
-use crate::storage::{load_settings, save_settings_to_disk};
+use crate::storage::{load_settings, lock_settings, save_settings_to_disk};
 use crate::watcher;
 
 /// Installed libraries, reused by the running-game poll: it runs every few
@@ -158,7 +158,13 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
+/// Today's date where the player is ("2026-12-28").
 pub fn today_ymd() -> String {
+    watcher::current_local_date_time().0
+}
+
+/// Same in UTC, when the local time can't be read.
+pub fn utc_ymd() -> String {
     let days = (now_unix() / 86_400) as i64;
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -255,7 +261,7 @@ fn collect_diagnostics() -> LauncherDiagnostics {
     LauncherDiagnostics { report, text }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_launcher_diagnostics() -> LauncherDiagnostics {
     collect_diagnostics()
 }
@@ -272,9 +278,43 @@ fn normalize_game_title(name: &str) -> String {
         .collect()
 }
 
-#[tauri::command]
-pub fn get_games(app: AppHandle) -> Vec<Game> {
-    build_games(&app, true)
+#[tauri::command(async)]
+pub fn get_games(app: AppHandle, rescan: Option<bool>) -> Vec<Game> {
+    let rescan = rescan.unwrap_or(true);
+    let games = build_games(&app, rescan);
+    if rescan && merge_duplicate_entries(&app) {
+        return build_games(&app, false);
+    }
+    games
+}
+
+/// Epic entries for games their publisher's launcher runs, and that entry's id.
+fn publisher_duplicates(epic: &[Game], other: &[Game]) -> HashMap<String, String> {
+    epic.iter()
+        .filter_map(|e| {
+            let title = normalize_game_title(&e.name);
+            let native = other
+                .iter()
+                .find(|g| prefers_own_launcher(&g.source) && !title.is_empty() && normalize_game_title(&g.name) == title)?;
+            Some((e.id.clone(), native.id.clone()))
+        })
+        .collect()
+}
+
+/// Play time saved under entries that aren't games of their own goes to the
+/// real game (see duplicate_games.rs). True when something changed.
+fn merge_duplicate_entries(app: &AppHandle) -> bool {
+    let settings = load_settings(app);
+    let library = library_snapshot(&settings.enabled_plugins, false);
+    let mut extras = publisher_duplicates(&library.epic, &library.other);
+    extras.extend(crate::epic_local::content_packs());
+    if !crate::duplicate_games::needs_merge(&settings, &extras) {
+        return false;
+    }
+    let _edit = lock_settings();
+    let mut settings = load_settings(app);
+    crate::duplicate_games::merge(&mut settings, &extras);
+    save_settings_to_disk(app, &settings).is_ok()
 }
 
 /// Same as `get_games` but may reuse a library scan up to 30s old (background use).
@@ -549,7 +589,7 @@ fn trigger_launch_boost_if_enabled(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn launch_game(app: AppHandle, id: String, source: String, exe_path: Option<String>) -> Result<(), String> {
     let result = launch_game_inner(app.clone(), id.clone(), source.clone(), exe_path);
     if result.is_ok() {
@@ -559,13 +599,28 @@ pub fn launch_game(app: AppHandle, id: String, source: String, exe_path: Option<
     result
 }
 
+/// Notes that a game was started: last played, and today's activity.
+fn record_launch(app: &AppHandle, id: &str) {
+    let _edit = lock_settings();
+    let mut settings = load_settings(app);
+    match settings.custom_games.iter_mut().find(|g| g.id == id) {
+        Some(custom) => custom.last_played = now_unix(),
+        None => {
+            settings.game_last_played.insert(id.to_string(), now_unix());
+        }
+    }
+    let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
+    *entry = entry.saturating_add(1);
+    let _ = save_settings_to_disk(app, &settings);
+}
+
 fn launch_game_inner(
     app: AppHandle,
     id: String,
     source: String,
     exe_path: Option<String>,
 ) -> Result<(), String> {
-    let mut settings = load_settings(&app);
+    let settings = load_settings(&app);
     let custom_args = settings
         .game_launch_args
         .get(&id)
@@ -581,10 +636,7 @@ fn launch_game_inner(
         };
         crate::platform::open_uri(&uri)
             .map_err(|e| crate::tr!("Impossible de lancer Steam ({uri}): {e}", "Couldn't start Steam ({uri}): {e}"))?;
-        settings.game_last_played.insert(id, now_unix());
-        let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
-        *entry = entry.saturating_add(1);
-        let _ = save_settings_to_disk(&app, &settings);
+        record_launch(&app, &id);
         return Ok(());
     }
 
@@ -600,10 +652,7 @@ fn launch_game_inner(
         if let Some(result) = launch_legendary_game(&id, custom_args.as_deref()) {
             trigger_launch_boost_if_enabled(&settings, &id, gname, exe_path.clone());
             result?;
-            settings.game_last_played.insert(id, now_unix());
-            let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
-            *entry = entry.saturating_add(1);
-            let _ = save_settings_to_disk(&app, &settings);
+            record_launch(&app, &id);
             return Ok(());
         }
 
@@ -642,10 +691,7 @@ fn launch_game_inner(
             crate::platform::open_uri(&uri)
                 .map_err(|e| crate::tr!("Impossible de lancer Epic Games ({uri}): {e}", "Couldn't start Epic Games ({uri}): {e}"))?;
         }
-        settings.game_last_played.insert(id, now_unix());
-        let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
-        *entry = entry.saturating_add(1);
-        let _ = save_settings_to_disk(&app, &settings);
+        record_launch(&app, &id);
         return Ok(());
     }
 
@@ -656,10 +702,7 @@ fn launch_game_inner(
             .ok_or_else(|| crate::tr!("Instance introuvable (plugin désactivé ?)", "Instance not found (plugin turned off?)"))?;
         trigger_launch_boost_if_enabled(&settings, &id, game.name.clone(), None);
         plugins::launch_plugin_game(&game)?;
-        settings.game_last_played.insert(id, now_unix());
-        let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
-        *entry = entry.saturating_add(1);
-        let _ = save_settings_to_disk(&app, &settings);
+        record_launch(&app, &id);
         return Ok(());
     }
 
@@ -684,10 +727,7 @@ fn launch_game_inner(
         if source == "riot" {
             crate::riot_launch::follow(app.clone(), id.clone(), gname, resolved_exe);
         }
-        settings.game_last_played.insert(id, now_unix());
-        let entry = settings.activity_log.entry(today_ymd()).or_insert(0);
-        *entry = entry.saturating_add(1);
-        let _ = save_settings_to_disk(&app, &settings);
+        record_launch(&app, &id);
         return Ok(());
     }
 
@@ -743,14 +783,7 @@ fn launch_game_inner(
     cmd.spawn()
         .map_err(|e| crate::tr!("Impossible de lancer {path_str}: {e}", "Couldn't start {path_str}: {e}"))?;
 
-    if let Some(custom) = settings.custom_games.iter_mut().find(|g| g.id == id) {
-        custom.last_played = now_unix();
-    }
-    let key = today_ymd();
-    let entry = settings.activity_log.entry(key).or_insert(0);
-    *entry = entry.saturating_add(1);
-    let _ = save_settings_to_disk(&app, &settings);
-
+    record_launch(&app, &id);
     Ok(())
 }
 
@@ -989,6 +1022,13 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
         }
     }
 
+    // One game running, one entry: its play time must not be counted twice.
+    for (extra, game) in publisher_duplicates(epic_games, other_games) {
+        if running_ids.remove(&extra) {
+            running_ids.insert(game);
+        }
+    }
+
     (running_ids.into_iter().collect(), matched_pids.into_iter().collect())
 }
 
@@ -1019,6 +1059,7 @@ pub fn update_gamepad_settings(
     enabled: bool,
     home_shortcut: bool,
 ) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.gamepad_enabled = enabled;
     settings.gamepad_home_shortcut = home_shortcut;
@@ -1027,7 +1068,7 @@ pub fn update_gamepad_settings(
     Ok(settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_plugins(app: AppHandle) -> Vec<PluginInfo> {
     plugins::list_plugins(&load_settings(&app).enabled_plugins)
 }
@@ -1041,6 +1082,7 @@ pub fn set_plugin_enabled(
     if !plugins::is_known_plugin(&id) {
         return Err(format!("Unknown plugin: {id}"));
     }
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.enabled_plugins.retain(|p| p != &id);
     if enabled {
@@ -1063,6 +1105,7 @@ pub fn set_wine_runner(app: AppHandle, game_id: Option<String>, runner: String) 
     if !crate::wine_runners::is_valid_runner(&runner) {
         return Err(crate::tr!("Runner introuvable: {runner}", "Runner not found: {runner}"));
     }
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     match game_id {
         Some(id) => {
@@ -1079,7 +1122,7 @@ pub fn set_wine_runner(app: AppHandle, game_id: Option<String>, runner: String) 
     Ok(settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_running_games(app: AppHandle) -> Vec<String> {
     collect_running_games_and_pids(&app).0
 }
@@ -1298,19 +1341,41 @@ pub async fn focus_game(app: AppHandle, id: String, source: String) -> Result<()
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub fn stop_game(
-    app: AppHandle,
-    id: String,
-    source: String,
-    exe_path: Option<String>,
-) -> Result<(), String> {
-    let _ = exe_path;
+/// Asks the game to close, like its own window button would, and waits a few
+/// seconds. `force` ends its processes right away: anything unsaved is lost.
+/// Returns false when the game is still running (it ignored the request, or it
+/// is asking the player something).
+#[tauri::command(async)]
+pub fn stop_game(app: AppHandle, id: String, source: String, force: bool) -> Result<bool, String> {
     let sys = system_with_exes();
     let target_pids = game_pids(&app, &sys, &id, &source)?;
 
     if target_pids.is_empty() {
         return Err(crate::tr!("Aucun processus actif détecté pour ce jeu", "No running process found for this game"));
+    }
+
+    if !force {
+        for pid in &target_pids {
+            #[cfg(target_os = "windows")]
+            {
+                // Without /F, taskkill sends WM_CLOSE to the windows of the process.
+                let mut cmd = Command::new("taskkill");
+                cmd.args(["/PID", &pid.to_string()]);
+                crate::platform::no_window(&mut cmd);
+                let _ = cmd.status();
+            }
+            #[cfg(not(target_os = "windows"))]
+            if let Some(p) = sys.process(sysinfo::Pid::from_u32(*pid)) {
+                let _ = p.kill_with(sysinfo::Signal::Term);
+            }
+        }
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if game_pids(&app, &system_with_exes(), &id, &source)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
     }
 
     let mut killed_any = false;
@@ -1335,7 +1400,7 @@ pub fn stop_game(
     }
 
     if killed_any {
-        Ok(())
+        Ok(true)
     } else {
         Err(crate::tr!("Impossible d'arrêter le processus du jeu", "Couldn't stop the game's process"))
     }
@@ -1346,6 +1411,7 @@ pub fn update_preferences(
     app: AppHandle,
     preferences: PreferencesPayload,
 ) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.accent_palette = preferences.accent_palette;
     settings.show_friends = preferences.show_friends;
@@ -1374,7 +1440,8 @@ pub fn update_preferences(
     }
     settings.language = match preferences.language.trim().to_ascii_lowercase().as_str() {
         "en" | "es" | "de" | "fr" | "pl" => preferences.language.trim().to_ascii_lowercase(),
-        _ => "fr".to_string(),
+        // Unknown: keep the current language.
+        _ => settings.language.clone(),
     };
     crate::i18n::set_language(&settings.language);
     save_settings_to_disk(&app, &settings)?;
@@ -1389,6 +1456,7 @@ pub fn update_dev_theme(
     unlocked: bool,
     options: HashMap<String, bool>,
 ) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.dev_theme = theme.trim().to_string();
     settings.dev_themes_unlocked = unlocked;
@@ -1402,6 +1470,7 @@ pub fn update_profile_customization(
     app: AppHandle,
     profile: ProfileCustomization,
 ) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     let clean_mode = match profile.status_mode.trim() {
         "online" | "busy" | "away" | "offline" => profile.status_mode.trim().to_string(),
@@ -1425,6 +1494,7 @@ pub fn update_profile_customization(
 
 #[tauri::command]
 pub fn reset_custom_heroes(app: AppHandle) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.custom_heroes.clear();
     save_settings_to_disk(&app, &settings)?;
@@ -1533,6 +1603,7 @@ pub fn save_settings(
     steam_api_key: String,
     steam_id: String,
 ) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.steam_api_key = steam_api_key.trim().to_string();
     settings.steam_id = steam_id.trim().to_string();
@@ -1542,6 +1613,7 @@ pub fn save_settings(
 
 #[tauri::command]
 pub fn toggle_favorite(app: AppHandle, game_id: String) -> Result<Vec<String>, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     if let Some(pos) = settings.favorites.iter().position(|id| id == &game_id) {
         settings.favorites.remove(pos);
@@ -1569,7 +1641,7 @@ pub async fn add_custom_game(
         return Err(crate::tr!("Le fichier .exe sélectionné n'existe pas", "The selected .exe file doesn't exist"));
     }
 
-    let id = format!("local_{}", now_unix());
+    let id = format!("local_{}", uuid::Uuid::new_v4().simple());
     // Artwork and game page from the Steam store when the name matches a game there.
     let steam_appid = crate::steam_api::search_steam_appid(&clean_name).await;
     let custom = CustomGame {
@@ -1584,6 +1656,7 @@ pub async fn add_custom_game(
         runner: None,
     };
 
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.custom_games.push(custom.clone());
     save_settings_to_disk(&app, &settings)?;
@@ -1605,6 +1678,7 @@ pub async fn backfill_custom_game_metadata(app: AppHandle) {
     for (id, name) in pending {
         found.push((id, crate::steam_api::search_steam_appid(&name).await));
     }
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     for (id, appid) in found {
         if let Some(g) = settings.custom_games.iter_mut().find(|g| g.id == id) {
@@ -1623,6 +1697,7 @@ pub fn save_collections(
     app: AppHandle,
     collections: Vec<crate::models::GameCollection>,
 ) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.collections = collections
         .into_iter()
@@ -1640,9 +1715,27 @@ pub fn save_collections(
 
 #[tauri::command]
 pub fn remove_custom_game(app: AppHandle, game_id: String) -> Result<(), String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.custom_games.retain(|g| g.id != game_id);
     settings.favorites.retain(|id| id != &game_id);
+    // Nothing of the game stays behind (its play time does, for the stats).
+    settings.custom_covers.remove(&game_id);
+    settings.custom_heroes.remove(&game_id);
+    settings.custom_logos.remove(&game_id);
+    settings.game_boost_profiles.remove(&game_id);
+    settings.game_launch_args.remove(&game_id);
+    for list in [
+        &mut settings.home_hidden,
+        &mut settings.home_shown,
+        &mut settings.discord_hidden,
+        &mut settings.discord_shown,
+    ] {
+        list.retain(|id| id != &game_id);
+    }
+    for c in &mut settings.collections {
+        c.game_ids.retain(|id| id != &game_id);
+    }
     save_settings_to_disk(&app, &settings)
 }
 
@@ -1894,7 +1987,13 @@ pub async fn get_steam_accounts() -> Vec<crate::steam_accounts::SteamAccount> {
 /// Restarts Steam on another remembered account, then reloads the library.
 #[tauri::command]
 pub async fn switch_steam_account(app: AppHandle, account_name: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || crate::steam_accounts::switch_account(&account_name))
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(e) = steam_restart_blocked(&handle) {
+            return Err(e);
+        }
+        crate::steam_accounts::switch_account(&account_name)
+    })
         .await
         .map_err(|e| e.to_string())??;
     let _ = tauri::Emitter::emit(&app, "library-changed", ());
@@ -1909,6 +2008,7 @@ pub fn set_streamable_account(
     email: String,
     password: Option<String>,
 ) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     let email = email.trim().to_string();
     if email.is_empty() {
@@ -1928,7 +2028,7 @@ pub fn set_streamable_account(
     Ok(settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_discord_settings(
     app: AppHandle,
     enabled: bool,
@@ -1946,11 +2046,13 @@ pub fn update_discord_settings(
         ));
     }
 
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.discord_rpc_enabled = enabled;
     settings.discord_client_id = String::new();
     settings.discord_webhook_url = clean_webhook;
     save_settings_to_disk(&app, &settings)?;
+    drop(_edit);
 
     let active_game = detect_active_game_name(&app);
     discord_rpc::sync_discord_presence(
@@ -1962,7 +2064,7 @@ pub fn update_discord_settings(
     Ok(settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_boost_status() -> BoostStatus {
     optimizer::get_boost_status()
 }
@@ -1972,13 +2074,14 @@ pub fn update_boost_settings(
     app: AppHandle,
     boost_settings: BoostSettings,
 ) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.boost = boost_settings;
     save_settings_to_disk(&app, &settings)?;
     Ok(settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn run_manual_boost(app: AppHandle) -> BoostStatus {
     let settings = load_settings(&app);
     let label = detect_active_game_name(&app).unwrap_or_else(|| "Kuro".to_string());
@@ -1987,6 +2090,7 @@ pub fn run_manual_boost(app: AppHandle) -> BoostStatus {
 
 #[tauri::command]
 pub fn apply_boost_preset(app: AppHandle, preset: String) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.boost = optimizer::preset_to_settings(&preset);
     save_settings_to_disk(&app, &settings)?;
@@ -2000,6 +2104,7 @@ pub fn set_game_boost_config(
     profile: String,
     launch_args: String,
 ) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     let clean_profile = profile.trim().to_ascii_lowercase();
     if clean_profile.is_empty() || clean_profile == "inherit" {
@@ -2017,18 +2122,18 @@ pub fn set_game_boost_config(
     Ok(settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn apply_windows_gaming_baseline(app: AppHandle) -> BoostStatus {
     let settings = load_settings(&app);
     optimizer::apply_windows_baseline_tweaks(&settings.boost)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_boost() -> BoostStatus {
     optimizer::restore_after_game()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clean_shader_and_temp_cache() -> CacheCleanResult {
     optimizer::clean_shader_and_temp_cache()
 }
@@ -2052,6 +2157,7 @@ pub fn set_custom_hero(
     game_id: String,
     hero_url: String,
 ) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     let clean = hero_url.trim().to_string();
     if clean.is_empty() {
@@ -2193,8 +2299,8 @@ fn steam_restart_blocked(app: &AppHandle) -> Option<String> {
     let (running, _) = collect_running_games_and_pids(app);
     (!running.is_empty()).then(|| {
         crate::tr!(
-            "Fermez votre jeu d'abord : Steam doit redémarrer pour lancer le téléchargement.",
-            "Close your game first: Steam has to restart to start the download."
+            "Fermez votre jeu d'abord : Steam doit redémarrer.",
+            "Close your game first: Steam has to restart."
         )
     })
 }
@@ -2305,6 +2411,7 @@ pub async fn uninstall_dlss5(app: AppHandle, game_id: String) -> Result<(), Stri
 /// Shows or hides a game on the home screen (the library always lists it).
 #[tauri::command]
 pub fn set_home_visibility(app: AppHandle, game_id: String, visible: bool) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.home_hidden.retain(|g| g != &game_id);
     settings.home_shown.retain(|g| g != &game_id);
@@ -2320,6 +2427,7 @@ pub fn set_home_visibility(app: AppHandle, game_id: String, visible: bool) -> Re
 /// Shows or hides a game in the Discord status (it is still tracked as usual).
 #[tauri::command]
 pub fn set_discord_visibility(app: AppHandle, game_id: String, visible: bool) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.discord_hidden.retain(|g| g != &game_id);
     settings.discord_shown.retain(|g| g != &game_id);
@@ -2339,12 +2447,14 @@ pub async fn search_roblox_experiences(query: String) -> Vec<crate::roblox_games
 }
 
 /// Adds a Roblox experience to the library (once).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_roblox_experience(app: AppHandle, experience: crate::roblox_games::RobloxExperience) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     if !settings.roblox_experiences.iter().any(|e| e.place_id == experience.place_id) {
         settings.roblox_experiences.push(experience);
         save_settings_to_disk(&app, &settings)?;
+        drop(_edit);
         library_snapshot(&settings.enabled_plugins, true);
         let _ = tauri::Emitter::emit(&app, "library-changed", ());
     }
@@ -2353,6 +2463,7 @@ pub fn add_roblox_experience(app: AppHandle, experience: crate::roblox_games::Ro
 
 #[tauri::command]
 pub fn remove_roblox_experience(app: AppHandle, place_id: u64) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     settings.roblox_experiences.retain(|e| e.place_id != place_id);
     save_settings_to_disk(&app, &settings)?;
@@ -2363,6 +2474,7 @@ pub fn remove_roblox_experience(app: AppHandle, place_id: u64) -> Result<AppSett
 /// Logo shown over a game's background; an empty `logo_url` restores the original.
 #[tauri::command]
 pub fn set_custom_logo(app: AppHandle, game_id: String, logo_url: String) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     let clean = logo_url.trim().to_string();
     if clean.is_empty() {
@@ -2377,6 +2489,7 @@ pub fn set_custom_logo(app: AppHandle, game_id: String, logo_url: String) -> Res
 /// Library cover for one game; an empty `cover_url` restores the original.
 #[tauri::command]
 pub fn set_custom_cover(app: AppHandle, game_id: String, cover_url: String) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
     let mut settings = load_settings(&app);
     let clean = cover_url.trim().to_string();
     if clean.is_empty() {
@@ -2480,12 +2593,12 @@ pub fn open_game_folder(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_replay_status(app: AppHandle) -> ReplayStatus {
     capture::get_replay_status(&app)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn start_replay_buffer(app: AppHandle) -> Result<ReplayStatus, String> {
     capture::start_replay_buffer(&app)
 }
@@ -2497,17 +2610,17 @@ pub async fn repair_capture(app: AppHandle) -> Result<ReplayStatus, String> {
         .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn stop_replay_buffer(app: AppHandle) -> ReplayStatus {
     capture::stop_replay_buffer(&app)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_replay_clip(app: AppHandle) -> Result<CaptureItem, String> {
     capture::save_replay_clip(&app)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn trim_clip(
     app: AppHandle,
     path: String,
@@ -2517,17 +2630,17 @@ pub fn trim_clip(
     capture::trim_clip(&app, path, start_sec, end_sec)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn take_screenshot(app: AppHandle) -> Result<CaptureItem, String> {
     capture::take_screenshot(&app)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_captures(app: AppHandle) -> Vec<CaptureItem> {
     capture::list_captures(&app)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_capture(app: AppHandle, path: String) -> Result<(), String> {
     capture::delete_capture(&app, path)
 }
@@ -2537,7 +2650,7 @@ pub fn open_captures_folder(app: AppHandle) -> Result<(), String> {
     capture::open_captures_folder(&app)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_audio_devices() -> Vec<String> {
     capture::list_audio_devices()
 }
@@ -2547,12 +2660,12 @@ pub fn toggle_pin_capture(app: AppHandle, filename: String) -> Result<bool, Stri
     capture::toggle_pin_capture(&app, filename)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn copy_capture_to_clipboard(app: AppHandle, path: String) -> Result<(), String> {
     capture::copy_capture_to_clipboard(&app, path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn compress_for_discord(app: AppHandle, path: String) -> Result<CaptureItem, String> {
     capture::compress_for_discord(&app, path)
 }
@@ -2566,12 +2679,12 @@ pub async fn share_clip_link(
     capture::share_clip_link(&app, path, expire_minutes).await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_clip_waveform(app: AppHandle, path: String) -> Result<Vec<f32>, String> {
     capture::get_clip_waveform(&app, path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn capture_clip_frame(
     app: AppHandle,
     path: String,
@@ -2609,11 +2722,14 @@ pub fn test_overlay_notification(app: AppHandle) {
     );
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_capture_settings(
     app: AppHandle,
     mut capture_settings: CaptureSettings,
 ) -> Result<AppSettings, String> {
+    // Off the main thread, so two quick changes could overlap: one at a time.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     capture_settings.replay_duration = capture_settings.replay_duration.clamp(10, 600);
     let prev = load_settings(&app);
     let was_active = capture::get_replay_status(&app).active;
@@ -2630,13 +2746,21 @@ pub fn update_capture_settings(
             || prev.capture.mic_device != capture_settings.mic_device
             || prev.capture.mic_noise_suppression != capture_settings.mic_noise_suppression);
 
-    capture::sync_global_shortcuts(&app, &capture_settings)?;
+    if let Err(e) = capture::sync_global_shortcuts(&app, &capture_settings) {
+        // Refused (invalid, or taken by another app): keep the previous hotkeys working.
+        let _ = capture::sync_global_shortcuts(&app, &prev.capture);
+        return Err(e);
+    }
     let clips_toggled = prev.capture.clips_enabled != capture_settings.clips_enabled;
     crate::voice::apply(&app, capture_settings.voice_commands);
 
-    let mut next = prev;
-    next.capture = capture_settings;
-    save_settings_to_disk(&app, &next)?;
+    let next = {
+        let _edit = lock_settings();
+        let mut next = load_settings(&app);
+        next.capture = capture_settings;
+        save_settings_to_disk(&app, &next)?;
+        next
+    };
     capture::enforce_storage_limit(&app);
 
     if clips_toggled {
@@ -2696,7 +2820,7 @@ fn parse_session_slot_weekday(date: &str, start_time: &str) -> Option<(usize, us
     Some((slot, weekday))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_playtime_analytics(app: AppHandle) -> PlaytimeAnalytics {
     let settings = load_settings(&app);
     let games = get_games_cached(&app);

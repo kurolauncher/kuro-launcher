@@ -1,4 +1,5 @@
-/** Minutes played over the last `daysBack` days (today included) from a YYYY-MM-DD map. */
+/** Minutes played over the last `daysBack` days (today included) from a YYYY-MM-DD map
+ * (days are the player's own, not UTC ones). */
 export function sumDaysInWindow(
   dailyMap: Record<string, number> | undefined,
   daysBack: number
@@ -6,7 +7,7 @@ export function sumDaysInWindow(
   if (!dailyMap) return 0;
   const now = new Date();
   const cutoffMs =
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) -
+    Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) -
     (daysBack - 1) * 86_400_000;
   let total = 0;
   for (const [ymd, mins] of Object.entries(dailyMap)) {

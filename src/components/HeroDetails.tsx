@@ -12,7 +12,7 @@ import {
   Square,
   Star,
   Timer,
-} from "lucide-react";
+} from "./icons";
 import type { Game } from "../types";
 import { useI18n } from "../lib/i18n";
 import { usePlatformInfo } from "../lib/platformInfo";
@@ -39,6 +39,8 @@ interface HeroDetailsProps {
   onToggleFavorite: (game: Game) => void;
   onOpenSettings: () => void;
   onOpenDetails?: (game: Game) => void;
+  /** More buttons, after the favourite one. */
+  children?: React.ReactNode;
 }
 
 export function HeroDetails({
@@ -53,6 +55,7 @@ export function HeroDetails({
   onToggleFavorite,
   onOpenSettings,
   onOpenDetails,
+  children,
 }: HeroDetailsProps) {
   const { pick } = useI18n();
   const platformInfo = usePlatformInfo();
@@ -249,6 +252,7 @@ export function HeroDetails({
               {pick("Détails", "Details", "Detalles", "Details", "Szczegóły")}
             </button>
           )}
+          {children}
         </div>
       </motion.div>
     </AnimatePresence>

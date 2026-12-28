@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Plus, RotateCw, Search } from "lucide-react";
+import { Plus, RotateCw, Search } from "./icons";
 import { api, type FoundGame } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 

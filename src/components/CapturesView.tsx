@@ -1,3 +1,4 @@
+import { formatDate } from "../lib/intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -15,7 +16,7 @@ import {
   SlidersHorizontal,
   Trash2,
   X,
-} from "lucide-react";
+} from "./icons";
 import type { CaptureItem, ReplayStatus } from "../types";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
@@ -57,7 +58,7 @@ interface CapturesViewProps {
 
 function formatCaptureTime(unixSec: number, locale: string): string {
   if (!unixSec) return "";
-  return new Date(unixSec * 1000).toLocaleTimeString(locale, {
+  return formatDate(new Date(unixSec * 1000), locale, {
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -299,7 +300,7 @@ export function CapturesView({
           ? pick("Aujourd'hui", "Today", "Hoy", "Heute", "Dzisiaj")
           : k === yesterday
             ? pick("Hier", "Yesterday", "Ayer", "Gestern", "Wczoraj")
-            : new Date(k).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" }),
+            : formatDate(new Date(k), locale, { weekday: "long", day: "numeric", month: "long" }),
       items,
     }));
   }, [filtered, locale, pick]);
@@ -336,7 +337,7 @@ export function CapturesView({
       }`}
     >
       <div className="relative flex flex-col flex-1 min-h-0">
-        <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-[4vw] pb-10">
+        <div className="flex-1 min-h-0 overflow-y-auto px-[4vw] pb-10">
           {/* Page title */}
           <div className="pt-[4vh] pb-6">
             <h2 className="text-[2.6rem] font-extrabold leading-none tracking-tight text-white">

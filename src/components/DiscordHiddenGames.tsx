@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { X } from "lucide-react";
+import { X } from "./icons";
 import type { AppSettings, Game } from "../types";
 import { api } from "../lib/tauri";
 import { isHiddenFromDiscord } from "../lib/homeVisibility";

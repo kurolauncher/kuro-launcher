@@ -1,3 +1,4 @@
+import { formatDate } from "./intl";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import type {
   RobloxExperience,
@@ -215,14 +216,16 @@ export const api = {
     invoke<LauncherDiagnostics>("get_launcher_diagnostics"),
   exportLauncherDiagnostics: (path: string) =>
     invoke<void>("export_launcher_diagnostics", { path }),
-  getGames: () => invoke<Game[]>("get_games"),
+  /** `rescan` false: the last scan (up to 30 s old), with the current settings. */
+  getGames: (rescan = true) => invoke<Game[]>("get_games", { rescan }),
   getPlaytimeAnalytics: () =>
     invoke<PlaytimeAnalytics>("get_playtime_analytics"),
   launchGame: (id: string, source: GameSource, exePath: string | null) =>
     invoke<void>("launch_game", { id, source, exePath }),
   getRunningGames: () => invoke<string[]>("get_running_games"),
-  stopGame: (id: string, source: GameSource, exePath: string | null) =>
-    invoke<void>("stop_game", { id, source, exePath }),
+  /** False: still running (asks the player something, or hung). `force` kills it. */
+  stopGame: (id: string, source: GameSource, force: boolean) =>
+    invoke<boolean>("stop_game", { id, source, force }),
   focusGame: (id: string, source: GameSource) => invoke<void>("focus_game", { id, source }),
   getSettings: () => invoke<AppSettings>("get_settings"),
   getPlugins: () => invoke<PluginInfo[]>("get_plugins"),
@@ -472,7 +475,7 @@ export function formatLastPlayed(unixSeconds: number): string {
     );
   }
   const date = new Date(unixSeconds * 1000);
-  return date.toLocaleDateString(LOCALE_BY_LANG[lang], {
+  return formatDate(date, LOCALE_BY_LANG[lang], {
     day: "2-digit",
     month: "short",
     year: "numeric",

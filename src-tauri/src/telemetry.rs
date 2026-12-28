@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::sync::Mutex;
 use tauri::AppHandle;
 
-use crate::storage::{load_settings, save_settings_to_disk};
+use crate::storage::{load_settings, lock_settings, save_settings_to_disk};
 
 const ENDPOINT: &str = "https://stats.kurolauncher.xyz/v1/events";
 
@@ -23,6 +23,7 @@ fn enabled(app: &AppHandle) -> bool {
 
 /// This install's random id, created on first use.
 fn install_id(app: &AppHandle) -> String {
+    let _edit = lock_settings();
     let mut settings = load_settings(app);
     if settings.install_id.is_empty() {
         settings.install_id = uuid::Uuid::new_v4().to_string();

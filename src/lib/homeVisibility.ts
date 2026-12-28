@@ -46,7 +46,7 @@ export function sortForHome(games: Game[], sort: HomeSort): Game[] {
   }
   const recent = (a: Game, b: Game) => b.last_played - a.last_played;
   if (sort === "favorites") {
-    return list.sort((a, b) => Number(b.is_favorite) - Number(a.is_favorite) || recent(a, b));
+    return list.filter((g) => g.is_favorite).sort(recent);
   }
   return list.filter((g) => g.last_played > 0).sort(recent);
 }

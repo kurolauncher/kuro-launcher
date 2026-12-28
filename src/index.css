@@ -19,14 +19,25 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
-/* Hide every scrollbar globally while preserving wheel/trackpad scrolling */
-* {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+/* Slim scrollbars: they show that there is more below, without taking the eye.
+   Rows that scroll sideways and small lists opt out with .no-scrollbar. */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
 }
 
-*::-webkit-scrollbar {
-  display: none;
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.18) content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(255 255 255 / 0.4);
 }
 
 .no-scrollbar::-webkit-scrollbar,
@@ -79,6 +90,16 @@ html.pad-mode [data-pad-card]:focus > div:first-child {
   animation: kuro-overlay-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Home background: settles from a slight zoom. CSS, so it stays smooth while the page works. */
+@keyframes kuro-hero-in {
+  from {
+    transform: scale(1.04);
+  }
+}
+.kuro-hero-in {
+  animation: kuro-hero-in 900ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* Logo glitch: RGB split + jitter, ~650ms */
 @keyframes logo-glitch {
   0%, 100% { transform: none; filter: none; }
@@ -95,6 +116,6 @@ html.pad-mode [data-pad-card]:focus > div:first-child {
 
 /* Classic design: full-screen pages start right of the left dock
    (the fullscreen mode, z-80, covers the dock and keeps its whole width). */
-.kuro-classic [data-pad-scope]:not(.z-\[80\]) {
+.kuro-classic .fixed.inset-0[data-pad-scope]:not(.z-\[80\]) {
   padding-left: 84px;
 }

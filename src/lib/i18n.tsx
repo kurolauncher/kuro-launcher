@@ -18,7 +18,14 @@ export const LOCALE_BY_LANG: Record<AppLanguage, string> = {
   pl: "pl-PL",
 };
 
+let systemLang: AppLanguage | null = null;
+
+/** Asked on every render of the app: looked up once. */
 export function detectSystemLanguage(): AppLanguage {
+  return (systemLang ??= readSystemLanguage());
+}
+
+function readSystemLanguage(): AppLanguage {
   if (typeof navigator === "undefined") return "en";
   const candidates: string[] = [
     ...(Array.isArray(navigator.languages) ? navigator.languages : []),
