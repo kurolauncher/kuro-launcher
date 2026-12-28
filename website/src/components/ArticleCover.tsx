@@ -180,6 +180,13 @@ export function ArticleCover({
             <span className={labelClass}>Silent Updates</span>
           </div>
         );
+      case "fortnite-auto-clip":
+        return (
+          <div className="flex flex-col items-center justify-center gap-2 text-[#171717]">
+            <Sparkles className={iconSize} strokeWidth={2} />
+            <span className={labelClass}>Fortnite · Auto-Clip</span>
+          </div>
+        );
       case "valorant-auto-clip":
         return (
           <div className="flex flex-col items-center justify-center gap-2 text-[#171717]">

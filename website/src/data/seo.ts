@@ -163,8 +163,8 @@ const SOFTWARE_APP = {
   description:
     "Free, lightweight PC game launcher built with Tauri v2 (Rust) for Windows, macOS and Linux: every store in one library, Medal-style auto-clips, zero-copy GPU instant replay, Kuro Boost, playtime stats and Discord Rich Presence.",
   featureList: [
-    "Unified library: Steam, Epic Games, Riot Games, Battle.net, Ubisoft Connect, EA App, GOG, Xbox / Microsoft Store, Rockstar Games Launcher, RecompLauncher, Prism Launcher and local .exe games",
-    "Automatic clips: VALORANT kill feed, Counter-Strike 2, Dota 2 and League of Legends multi-kills",
+    "Unified library: Steam, Epic Games, Riot Games, Battle.net, Ubisoft Connect, EA App, GOG, Xbox / Microsoft Store, Rockstar Games Launcher, Roblox, RecompLauncher, Prism Launcher and local .exe games",
+    "Automatic clips: Fortnite Victory Royale, VALORANT kill feed, Counter-Strike 2, Dota 2 and League of Legends multi-kills",
     "Zero-copy GPU instant replay (NVENC, AMF, Quick Sync)",
     "Kuro Boost: dedicated GPU, high-performance power plan, background apps held back",
     "Playtime stats, activity heatmap and monthly Wrapped",

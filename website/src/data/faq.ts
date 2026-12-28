@@ -18,7 +18,7 @@ export const HOME_FAQ: FaqItem[] = [
   {
     question: "Which game launchers and stores does Kuro support?",
     answer:
-      "Steam, Epic Games, Riot Games (VALORANT, League of Legends, TFT), Battle.net, Ubisoft Connect, EA App, GOG, Xbox / Microsoft Store, Rockstar Games Launcher, RecompLauncher and Prism Launcher. You can also add any local .exe game by hand.",
+      "Steam, Epic Games, Riot Games (VALORANT, League of Legends, TFT), Battle.net, Ubisoft Connect, EA App, GOG, Xbox / Microsoft Store, Rockstar Games Launcher, Roblox (Bloxstrap and Fishstrap too), RecompLauncher and Prism Launcher. You can also add any local .exe game by hand.",
   },
   {
     question: "Does Kuro work on Linux and macOS?",
