@@ -805,6 +805,11 @@ const IGNORED_UTILITY_APPIDS: &[&str] = &[
 type ProcHints = HashMap<(u32, u64), (Option<PathBuf>, Option<String>)>;
 static PROC_HINTS: std::sync::LazyLock<Mutex<ProcHints>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// The Steam client itself, not its helpers (which can outlive it). `name` is lowercase.
+fn is_steam_client(name: &str) -> bool {
+    matches!(name, "steam.exe" | "steam" | "steam_osx")
+}
+
 pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>) {
     let settings = load_settings(app);
     let library = library_snapshot(&settings.enabled_plugins, false);
@@ -815,15 +820,18 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
     let mut running_ids = HashSet::new();
     let mut matched_pids: HashSet<u32> = HashSet::new();
 
-    if let Some(running_appid) = detect_running_steam_appid() {
+    let procs = crate::proc_scan::processes();
+
+    // Closed abruptly (crash, PC turned off), Steam leaves its last game marked
+    // as running: that only counts while Steam itself runs.
+    let steam_open = procs.iter().any(|p| is_steam_client(&p.name));
+    if let Some(running_appid) = detect_running_steam_appid().filter(|_| steam_open) {
         if !IGNORED_UTILITY_APPIDS.contains(&running_appid.as_str())
             && steam_games.iter().any(|g| g.id == running_appid)
         {
             running_ids.insert(running_appid);
         }
     }
-
-    let procs = crate::proc_scan::processes();
 
     let steam_dirs: Vec<(String, String)> = steam_games
         .iter()

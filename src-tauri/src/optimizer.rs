@@ -1496,7 +1496,7 @@ fn detect_foreground_pid_and_info() -> Option<(u32, String, Option<String>, bool
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GetWindowRect, IsZoomed, GWL_STYLE, WS_THICKFRAME};
 
     let (fg_pid, fullscreen) = unsafe {
         let hwnd = GetForegroundWindow();
@@ -1519,7 +1519,10 @@ fn detect_foreground_pid_and_info() -> Option<(u32, String, Option<String>, bool
             && rect.left <= mi.rcMonitor.left
             && rect.top <= mi.rcMonitor.top
             && rect.right >= mi.rcMonitor.right
-            && rect.bottom >= mi.rcMonitor.bottom;
+            && rect.bottom >= mi.rcMonitor.bottom
+            // With a taskbar that hides itself, any maximized window covers the
+            // screen too. Games run borderless: no resizable frame.
+            && !(IsZoomed(hwnd).as_bool() && GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0);
         // On the desktop there is nothing more to know: looking the process up
         // every 2 s is what costs.
         if !fullscreen {
