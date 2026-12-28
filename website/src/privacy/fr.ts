@@ -54,15 +54,20 @@ Un clip ne quitte votre PC que si vous appuyez sur le bouton de partage ou d'env
 
 Nous utilisons **Microsoft Clarity** pour comprendre comment le site est utilisé et corriger ce qui ne marche pas. Clarity enregistre les pages vues, les clics, le défilement et les mouvements de la souris, le type d'appareil et de navigateur, et le pays. Nous pouvons ainsi revoir le déroulé d'une visite. Le site n'a aucun formulaire et ne demande jamais votre nom ni votre e-mail.
 
-Microsoft indique que Clarity conserve les enregistrements 30 jours, et les cartes de chaleur et certains enregistrements jusqu'à 9 mois. Microsoft indique aussi que Clarity ne dépose aucun cookie sans consentement pour les visiteurs de l'Espace économique européen, du Royaume-Uni et de la Suisse. Nous ne demandons pas ce consentement, donc Clarity ne devrait pas y déposer de cookies. Dans les autres pays, il peut en déposer pour reconnaître un visiteur qui revient.
+Microsoft indique que Clarity conserve les enregistrements 30 jours, et les cartes de chaleur et certains enregistrements jusqu'à 9 mois. Clarity utilise des cookies pour reconnaître un visiteur qui revient.
 
-Pour éviter Clarity, utilisez un bloqueur de contenu ou activez Global Privacy Control dans votre navigateur : Clarity respecte ce signal. Le site fonctionne aussi bien sans. Voir aussi la [déclaration de confidentialité de Microsoft](https://www.microsoft.com/privacy/privacystatement).
+- **Dans l'Espace économique européen, au Royaume-Uni et en Suisse**, Clarity ne se charge que si vous l'acceptez. Votre pays est indiqué par Cloudflare, et nous ne l'enregistrons pas.
+- **Dans les autres pays**, Clarity se charge avec la page.
+
+Votre réponse est gardée six mois dans votre navigateur. Vous pouvez la changer à tout moment avec « Enregistrement des visites », en bas de chaque page : si vous refusez, Clarity s'arrête et ses cookies sont supprimés.
+
+Si Global Privacy Control est activé dans votre navigateur, nous ne chargeons pas Clarity, sauf si vous l'acceptez vous-même. Le site fonctionne aussi bien sans. Voir aussi la [déclaration de confidentialité de Microsoft](https://www.microsoft.com/privacy/privacystatement).
 
 Le site et notre serveur de statistiques sont hébergés par **Cloudflare**, qui traite les adresses IP pour afficher les pages et bloquer les attaques. Les téléchargements viennent de **GitHub**.
 
 ## Pourquoi nous utilisons ces données, et combien de temps
 
-Nous nous appuyons sur notre intérêt légitime à comprendre comment Kuro et son site sont utilisés, et à les améliorer. Nous ne vendons pas ces données et n'affichons aucune publicité.
+Là où nous le demandons, Clarity repose sur votre consentement. Pour le reste, nous nous appuyons sur notre intérêt légitime à comprendre comment Kuro et son site sont utilisés, et à les améliorer. Nous ne vendons pas ces données et n'affichons aucune publicité.
 
 Les statistiques d'utilisation n'ont pour l'instant pas de date de suppression automatique. Vous pouvez demander la suppression des vôtres à tout moment.
 

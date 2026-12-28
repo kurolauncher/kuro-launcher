@@ -7,7 +7,6 @@ import {
   getBlogHref,
   getHomeHref,
   getPageSeo,
-  getPrivacyHref,
   getPrivacySeo,
   getTagHref,
   parseRoutePath,
@@ -30,6 +29,7 @@ import { FaqSection } from "./components/FaqSection";
 import { PrivacyPage } from "./components/PrivacyPage";
 import { LanguageLinks } from "./components/LanguageLinks";
 import type { PrivacyText } from "./privacy";
+import { ConsentBanner, PrivacyLinks } from "./components/ConsentBanner";
 import { DownloadHelp } from "./components/DownloadHelp";
 
 type AppView =
@@ -229,13 +229,7 @@ export default function App({ initialPath, messages = en, privacy }: AppProps) {
         {/* The home page has its own footer */}
         {view.kind !== "home" && (
           <footer className="w-full max-w-[1280px] mx-auto px-5 sm:px-10 lg:px-14 pb-12 flex flex-wrap items-center justify-between gap-x-6 gap-y-4 text-[14px] text-[#b4b4b4]">
-            <a
-              href={getPrivacyHref(locale)}
-              aria-current={onPrivacyPage ? "page" : undefined}
-              className="hover:text-white transition-colors"
-            >
-              {messages.footer.privacy}
-            </a>
+            <PrivacyLinks current={onPrivacyPage} />
             {onPrivacyPage && (
               <LanguageLinks className="flex flex-wrap gap-x-6 gap-y-3" linkClassName="hover:text-white transition-colors" />
             )}
@@ -249,6 +243,8 @@ export default function App({ initialPath, messages = en, privacy }: AppProps) {
         />
 
         <DownloadHelp palette={palette} />
+
+        <ConsentBanner />
 
         <ImageLightbox
           image={lightboxImage}

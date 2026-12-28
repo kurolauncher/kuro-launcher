@@ -246,5 +246,12 @@ export const de: Messages = {
       ],
     },
   },
+  consent: {
+    title: "Hilfst du uns, die Website zu verbessern?",
+    text: "Wenn du zustimmst, zeichnet Microsoft Clarity deinen Besuch auf (Seiten, Klicks, Scrollen) und setzt Cookies. Die Website funktioniert genauso, wenn du ablehnst.",
+    refuse: "Ablehnen",
+    accept: "Akzeptieren",
+    change: "Besuchsaufzeichnung",
+  },
   lightboxClose: "Vorschau schließen",
 };

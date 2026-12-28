@@ -107,6 +107,8 @@ export interface Messages {
     footer: string;
   };
   help: { close: string; windows: HelpText; macos: HelpText; linux: HelpText };
+  /** Asked before Microsoft Clarity loads; `change` is the footer link that reopens it. */
+  consent: { title: string; text: string; refuse: string; accept: string; change: string };
   lightboxClose: string;
 }
 
@@ -299,6 +301,13 @@ export const en: Messages = {
         "Prefer a package? .deb and .rpm builds are on the GitHub release page.",
       ],
     },
+  },
+  consent: {
+    title: "Help us improve this site?",
+    text: "If you accept, Microsoft Clarity records your visit (pages, clicks, scrolling) and sets cookies. The site works the same if you refuse.",
+    refuse: "Refuse",
+    accept: "Accept",
+    change: "Visit recording",
   },
   lightboxClose: "Close preview",
 };

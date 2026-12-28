@@ -54,15 +54,20 @@ Ein Clip verlässt deinen PC nur, wenn du auf die Schaltfläche zum Teilen oder 
 
 Mit **Microsoft Clarity** sehen wir, wie die Website genutzt wird, und beheben, was nicht funktioniert. Clarity zeichnet besuchte Seiten, Klicks, Scrollen und Mausbewegungen, Geräte- und Browsertyp sowie dein Land auf. Damit können wir einen Besuch erneut abspielen. Die Website hat kein Formular und fragt nie nach deinem Namen oder deiner E-Mail.
 
-Laut Microsoft bewahrt Clarity Aufzeichnungen 30 Tage auf, Heatmaps und einige Aufzeichnungen bis zu 9 Monate. Laut Microsoft setzt Clarity außerdem ohne Einwilligung keine Cookies bei Besuchern aus dem Europäischen Wirtschaftsraum, dem Vereinigten Königreich und der Schweiz. Wir fragen diese Einwilligung nicht ab, daher sollte Clarity dort keine Cookies setzen. In anderen Ländern kann es Cookies setzen, um wiederkehrende Besucher zu erkennen.
+Laut Microsoft bewahrt Clarity Aufzeichnungen 30 Tage auf, Heatmaps und einige Aufzeichnungen bis zu 9 Monate. Clarity nutzt Cookies, um wiederkehrende Besucher zu erkennen.
 
-Um Clarity zu vermeiden, nutze einen Inhaltsblocker oder aktiviere Global Privacy Control in deinem Browser: Clarity beachtet dieses Signal. Die Website funktioniert ohne Clarity genauso. Siehe auch die [Datenschutzerklärung von Microsoft](https://www.microsoft.com/privacy/privacystatement).
+- **Im Europäischen Wirtschaftsraum, im Vereinigten Königreich und in der Schweiz** lädt Clarity nur, wenn du zustimmst. Dein Land erfahren wir von Cloudflare und speichern es nicht.
+- **In anderen Ländern** lädt Clarity mit der Seite.
+
+Deine Antwort bleibt sechs Monate in deinem Browser gespeichert. Du kannst sie jederzeit unten auf jeder Seite über „Besuchsaufzeichnung“ ändern: Wenn du ablehnst, stoppt Clarity und seine Cookies werden gelöscht.
+
+Wenn Global Privacy Control in deinem Browser aktiv ist, laden wir Clarity nicht, außer du stimmst selbst zu. Die Website funktioniert ohne Clarity genauso. Siehe auch die [Datenschutzerklärung von Microsoft](https://www.microsoft.com/privacy/privacystatement).
 
 Die Website und unser Statistikserver laufen bei **Cloudflare**, das IP-Adressen verarbeitet, um Seiten auszuliefern und Angriffe abzuwehren. Downloads kommen von **GitHub**.
 
 ## Warum wir diese Daten nutzen und wie lange
 
-Wir stützen uns auf unser berechtigtes Interesse, zu verstehen, wie Kuro und die Website genutzt werden, und beides zu verbessern. Wir verkaufen diese Daten nicht und zeigen keine Werbung.
+Wo wir danach fragen, beruht Clarity auf deiner Einwilligung. Im Übrigen stützen wir uns auf unser berechtigtes Interesse, zu verstehen, wie Kuro und die Website genutzt werden, und beides zu verbessern. Wir verkaufen diese Daten nicht und zeigen keine Werbung.
 
 Für Nutzungsstatistiken gibt es derzeit kein automatisches Löschdatum. Du kannst die Löschung deiner Daten jederzeit verlangen.
 

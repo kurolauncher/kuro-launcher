@@ -246,5 +246,12 @@ export const es: Messages = {
       ],
     },
   },
+  consent: {
+    title: "¿Nos ayudas a mejorar la web?",
+    text: "Si aceptas, Microsoft Clarity graba tu visita (páginas, clics, desplazamiento) e instala cookies. La web funciona igual si lo rechazas.",
+    refuse: "Rechazar",
+    accept: "Aceptar",
+    change: "Grabación de visitas",
+  },
   lightboxClose: "Cerrar la vista previa",
 };

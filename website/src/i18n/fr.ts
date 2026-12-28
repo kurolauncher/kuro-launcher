@@ -246,5 +246,12 @@ export const fr: Messages = {
       ],
     },
   },
+  consent: {
+    title: "Nous aider à améliorer le site ?",
+    text: "Si vous acceptez, Microsoft Clarity enregistre votre visite (pages, clics, défilement) et dépose des cookies. Le site fonctionne aussi bien si vous refusez.",
+    refuse: "Refuser",
+    accept: "Accepter",
+    change: "Enregistrement des visites",
+  },
   lightboxClose: "Fermer l'aperçu",
 };

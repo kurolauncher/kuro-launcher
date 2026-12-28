@@ -1,9 +1,8 @@
+import { trackEvent } from "../data/analytics";
 import { useState } from "react";
 import { Check, Send } from "lucide-react";
 import { absoluteUrl } from "../data/seo";
 import { useI18n } from "../i18n";
-
-type ClarityWindow = Window & { clarity?: (method: "event", name: string) => void };
 
 /** Kuro can't run on a phone: share the link (or copy it) so it can be opened on the PC. */
 export function SendToPcButton({ className }: { className: string }) {
@@ -11,7 +10,7 @@ export function SendToPcButton({ className }: { className: string }) {
   const [copied, setCopied] = useState(false);
 
   const send = async () => {
-    (window as ClarityWindow).clarity?.("event", "send_to_pc");
+    trackEvent("send_to_pc");
     const url = absoluteUrl(`${locale === "en" ? "" : `${locale}/`}?utm_source=send-to-pc`);
     if (navigator.share) {
       // Rejects when the visitor closes the share sheet

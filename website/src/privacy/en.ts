@@ -1,6 +1,6 @@
 import type { PrivacyText } from ".";
 
-// Keep in step with src-tauri/src/telemetry.rs, stats-worker/ and index.html (Clarity), in every language.
+// Keep in step with src-tauri/src/telemetry.rs, stats-worker/ and src/data/analytics.ts (Clarity), in every language.
 export const privacy: PrivacyText = {
   seoTitle: "Privacy Policy | Kuro Launcher",
   seoDescription:
@@ -55,15 +55,20 @@ A clip leaves your PC only when you press the share or Discord button.
 
 We use **Microsoft Clarity** to see how the site is used and fix what doesn't work. It records the pages you view, your clicks, scrolling and mouse movements, your type of device and browser, and your country. We can replay a visit from this. The site has no form and never asks for your name or email.
 
-Microsoft says Clarity keeps recordings for 30 days, and heatmaps and some recordings for up to 9 months. It also says that Clarity sets no cookies without consent for visitors from the European Economic Area, the United Kingdom and Switzerland. We don't ask for that consent, so Clarity should not set cookies there. In other countries, it may set some to recognize a returning visitor.
+Microsoft says Clarity keeps recordings for 30 days, and heatmaps and some recordings for up to 9 months. It uses cookies to recognize a returning visitor.
 
-To avoid Clarity, use a content blocker or turn on Global Privacy Control in your browser: Clarity respects it. The site works the same without it. See also the [Microsoft privacy statement](https://www.microsoft.com/privacy/privacystatement).
+- **In the European Economic Area, the United Kingdom and Switzerland**, Clarity loads only if you accept it. Your country comes from Cloudflare, and we don't store it.
+- **In other countries**, Clarity loads with the page.
+
+We keep your answer in your browser for six months. You can change it at any time with "Visit recording" at the bottom of every page: if you refuse, Clarity stops and its cookies are deleted.
+
+If Global Privacy Control is on in your browser, we don't load Clarity unless you accept it yourself. The site works the same without it. See also the [Microsoft privacy statement](https://www.microsoft.com/privacy/privacystatement).
 
 The site and our stats server are hosted by **Cloudflare**, which processes IP addresses to deliver pages and block attacks. Downloads come from **GitHub**.
 
 ## Why we may use this data, and for how long
 
-We rely on our legitimate interest in understanding how Kuro and its site are used, and in improving them. We don't sell this data, and we show no ads.
+Where we ask for it, Clarity relies on your consent. For the rest, we rely on our legitimate interest in understanding how Kuro and its site are used, and in improving them. We don't sell this data, and we show no ads.
 
 Usage stats currently have no automatic deletion date. You can ask us to delete yours at any time.
 

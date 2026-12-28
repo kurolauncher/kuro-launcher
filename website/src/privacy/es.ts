@@ -54,15 +54,20 @@ Un clip solo sale de tu PC si pulsas el botón de compartir o el de Discord.
 
 Usamos **Microsoft Clarity** para ver cómo se usa la web y corregir lo que no funciona. Registra las páginas que ves, tus clics, el desplazamiento y los movimientos del ratón, tu tipo de dispositivo y navegador, y tu país. Con eso podemos reproducir una visita. La web no tiene formularios y nunca pide tu nombre ni tu correo.
 
-Microsoft indica que Clarity conserva las grabaciones 30 días, y los mapas de calor y algunas grabaciones hasta 9 meses. También indica que Clarity no instala cookies sin consentimiento a los visitantes del Espacio Económico Europeo, el Reino Unido y Suiza. No pedimos ese consentimiento, así que Clarity no debería instalar cookies allí. En otros países puede instalar algunas para reconocer a un visitante que vuelve.
+Microsoft indica que Clarity conserva las grabaciones 30 días, y los mapas de calor y algunas grabaciones hasta 9 meses. Clarity usa cookies para reconocer a un visitante que vuelve.
 
-Para evitar Clarity, usa un bloqueador de contenido o activa Global Privacy Control en tu navegador: Clarity respeta esa señal. La web funciona igual sin él. Consulta también la [declaración de privacidad de Microsoft](https://www.microsoft.com/privacy/privacystatement).
+- **En el Espacio Económico Europeo, el Reino Unido y Suiza**, Clarity solo se carga si lo aceptas. Tu país nos lo indica Cloudflare, y no lo guardamos.
+- **En otros países**, Clarity se carga con la página.
+
+Tu respuesta se guarda seis meses en tu navegador. Puedes cambiarla en cualquier momento con «Grabación de visitas», al final de cada página: si lo rechazas, Clarity se detiene y se borran sus cookies.
+
+Si Global Privacy Control está activado en tu navegador, no cargamos Clarity, salvo que lo aceptes tú. La web funciona igual sin él. Consulta también la [declaración de privacidad de Microsoft](https://www.microsoft.com/privacy/privacystatement).
 
 La web y nuestro servidor de estadísticas están alojados en **Cloudflare**, que procesa direcciones IP para mostrar las páginas y bloquear ataques. Las descargas vienen de **GitHub**.
 
 ## Por qué usamos estos datos y durante cuánto tiempo
 
-Nos basamos en nuestro interés legítimo en entender cómo se usan Kuro y su web, y en mejorarlos. No vendemos estos datos ni mostramos publicidad.
+Donde lo pedimos, Clarity se basa en tu consentimiento. Para lo demás, nos basamos en nuestro interés legítimo en entender cómo se usan Kuro y su web, y en mejorarlos. No vendemos estos datos ni mostramos publicidad.
 
 Por ahora, las estadísticas de uso no tienen fecha de borrado automático. Puedes pedir que borremos las tuyas en cualquier momento.
 
