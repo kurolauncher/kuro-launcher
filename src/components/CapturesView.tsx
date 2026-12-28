@@ -1,5 +1,5 @@
+import { formatDate } from "../lib/intl";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { memoStable } from "../stores/memoStable";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -16,7 +16,7 @@ import {
   SlidersHorizontal,
   Trash2,
   X,
-} from "lucide-react";
+} from "./icons";
 import type { CaptureItem } from "../types";
 import { useReplayStore } from "../stores/replayStore";
 import { dlog } from "../lib/debug";
@@ -58,7 +58,7 @@ interface CapturesViewProps {
 
 function formatCaptureTime(unixSec: number, locale: string): string {
   if (!unixSec) return "";
-  return new Date(unixSec * 1000).toLocaleTimeString(locale, {
+  return formatDate(new Date(unixSec * 1000), locale, {
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -186,7 +186,7 @@ function Kbd({ children, dark = false }: { children: React.ReactNode; dark?: boo
   );
 }
 
-function CapturesViewView({
+export function CapturesView({
   captures,
   togglingReplay,
   savingClip,
@@ -206,13 +206,12 @@ function CapturesViewView({
   onOpenFolder,
   onOpenCaptureSettings,
 }: CapturesViewProps) {
-  // From its store: the status polls re-render this page only.
-  const replayStatus = useReplayStore((st) => st.status);
   useEffect(() => {
     dlog("mount", "CapturesView mounted");
     return () => dlog("mount", "CapturesView unmounted");
   }, []);
   const { pick, locale } = useI18n();
+  const replayStatus = useReplayStore((s) => s.status);
   const platform = usePlatformInfo();
   const [repair, setRepair] = useState<"idle" | "busy" | { error: string }>("idle");
   const runRepair = async () => {
@@ -301,7 +300,7 @@ function CapturesViewView({
           ? pick("Aujourd'hui", "Today", "Hoy", "Heute", "Dzisiaj")
           : k === yesterday
             ? pick("Hier", "Yesterday", "Ayer", "Gestern", "Wczoraj")
-            : new Date(k).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" }),
+            : formatDate(new Date(k), locale, { weekday: "long", day: "numeric", month: "long" }),
       items,
     }));
   }, [filtered, locale, pick]);
@@ -338,7 +337,7 @@ function CapturesViewView({
       }`}
     >
       <div className="relative flex flex-col flex-1 min-h-0">
-        <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-[4vw] pb-10">
+        <div className="flex-1 min-h-0 overflow-y-auto px-[4vw] pb-10">
           {/* Page title */}
           <div className="pt-[4vh] pb-6">
             <h2 className="text-[2.6rem] font-extrabold leading-none tracking-tight text-white">
@@ -845,6 +844,3 @@ function CaptureCard({
     </div>
   );
 }
-
-/** Memoized with stable callbacks: re-renders only when its data changes (src/stores/memoStable.tsx). */
-export const CapturesView = memoStable(CapturesViewView);

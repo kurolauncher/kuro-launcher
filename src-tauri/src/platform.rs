@@ -398,6 +398,70 @@ pub fn platform_info() -> PlatformInfo {
     }
 }
 
+/// Package named in the output of `dpkg -S <path>`: "kuro: /usr/bin/Kuro"
+/// ("kuro:amd64: …" for multi-arch ones).
+#[cfg(target_os = "linux")]
+fn dpkg_owner(output: &str, path: &str) -> Option<String> {
+    let line = output.lines().find(|l| l.ends_with(&format!(": {path}")) && !l.starts_with("diversion "))?;
+    let owner = line.strip_suffix(&format!(": {path}"))?.split(',').next()?.trim();
+    (!owner.is_empty()).then(|| owner.to_string())
+}
+
+/// Command (without root) that removes the system package owning `exe`, if any.
+#[cfg(target_os = "linux")]
+fn package_removal(exe: &std::path::Path) -> Option<Vec<String>> {
+    let path = exe.to_string_lossy().to_string();
+    let query = |bin: &str, args: &[&str]| {
+        let out = Command::new(bin).args(args).arg(&path).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !text.is_empty()).then_some(text)
+    };
+    let cmd = |parts: &[&str]| Some(parts.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    if let Some(pkg) = query("dpkg", &["-S"]).and_then(|o| dpkg_owner(&o, &path)) {
+        return cmd(&["dpkg", "-r", &pkg]);
+    }
+    if let Some(pkg) = query("rpm", &["-qf", "--qf", "%{NAME}"]) {
+        return cmd(&["rpm", "-e", &pkg]);
+    }
+    if let Some(pkg) = query("pacman", &["-Qqo"]) {
+        return cmd(&["pacman", "-R", "--noconfirm", &pkg]);
+    }
+    None
+}
+
+/// Removes the installed Kuro: its package (.deb, .rpm, pacman; the system asks
+/// for the password), the AppImage file, or the plain binary.
+#[cfg(target_os = "linux")]
+pub fn remove_installed_app() -> Result<(), String> {
+    // An AppImage runs from a read-only mount: the file itself is in $APPIMAGE.
+    let file = match std::env::var_os("APPIMAGE") {
+        Some(image) => std::path::PathBuf::from(image),
+        None => std::env::current_exe().map_err(|e| e.to_string())?,
+    };
+    if let Some(args) = package_removal(&file) {
+        let cmd = args.join(" ");
+        if !has_tool("pkexec") {
+            return Err(crate::tr!(
+                "pkexec introuvable : lance « sudo {cmd} »",
+                "pkexec not found: run \"sudo {cmd}\""
+            ));
+        }
+        let out = Command::new("pkexec")
+            .args(&args)
+            .output()
+            .map_err(|e| crate::tr!("Désinstallation impossible : {e}", "Couldn't start the uninstall: {e}"))?;
+        // 126: the password prompt was closed; 127: not authorized.
+        return match out.status.code() {
+            Some(0) => Ok(()),
+            Some(126 | 127) => Err(crate::tr!("Désinstallation annulée", "Uninstall canceled")),
+            _ => Err(crate::tr!("Échec : lance « sudo {cmd} »", "Uninstall failed: run \"sudo {cmd}\"")),
+        };
+    }
+    let shown = file.display().to_string();
+    std::fs::remove_file(&file)
+        .map_err(|e| crate::tr!("Impossible de supprimer {shown} : {e}", "Couldn't delete {shown}: {e}"))
+}
+
 /// Installs ffmpeg with the system package manager (winget on Windows, Homebrew on
 /// macOS, pkexec + the distro's manager on Linux). Ok(true) when Kuro must restart
 /// to see it, since the new PATH entry doesn't reach a running process.
@@ -458,4 +522,94 @@ pub fn install_ffmpeg() -> Result<bool, String> {
         return Err(crate::tr!("Échec de l'installation de ffmpeg : {last}", "ffmpeg install failed: {last}"));
     }
     Ok(restart || !has_tool("ffmpeg"))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod uninstall_tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_package_that_owns_the_app() {
+        let path = "/usr/bin/Kuro";
+        assert_eq!(dpkg_owner("kuro: /usr/bin/Kuro\n", path).as_deref(), Some("kuro"));
+        assert_eq!(dpkg_owner("kuro:amd64: /usr/bin/Kuro\n", path).as_deref(), Some("kuro:amd64"));
+        assert_eq!(dpkg_owner("diversion by x from: /usr/bin/Kuro\nkuro: /usr/bin/Kuro\n", path).as_deref(), Some("kuro"));
+        assert_eq!(dpkg_owner("other: /usr/bin/Kuro-old\n", path), None);
+        assert_eq!(package_removal(std::path::Path::new("/nonexistent/Kuro")), None);
+    }
+}
+
+/// Sends a file to the recycle bin, where the player can still restore it.
+#[cfg(target_os = "windows")]
+pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
+        FO_DELETE, SHFILEOPSTRUCTW,
+    };
+    // The shell doesn't take the \\?\ prefix that canonicalize() adds.
+    let raw = path.to_string_lossy();
+    let clean = match raw.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string(),
+    };
+    // A list of paths, closed by an empty one: two zeros at the end.
+    let from: Vec<u16> = std::ffi::OsStr::new(&clean).encode_wide().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        // WANTNUKEWARNING: Windows asks first when the drive has no recycle bin.
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING).0 as u16,
+        ..Default::default()
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code == 0 && !op.fAnyOperationsAborted.as_bool() && !path.exists() {
+        Ok(())
+    } else {
+        Err(crate::tr!("Suppression impossible (code {code})", "Couldn't delete the file (code {code})"))
+    }
+}
+
+/// Sends a file to the trash, where the player can still restore it.
+#[cfg(not(target_os = "windows"))]
+pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut cmd = Command::new("osascript");
+        cmd.args([
+            "-e",
+            "on run argv",
+            "-e",
+            "tell application \"Finder\" to delete (POSIX file (item 1 of argv) as alias)",
+            "-e",
+            "end run",
+        ]);
+        cmd
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut cmd = {
+        let mut cmd = Command::new("gio");
+        cmd.arg("trash");
+        cmd
+    };
+    match cmd.arg(path).output() {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(crate::tr!("Suppression impossible : {why}", "Couldn't delete the file: {why}"))
+        }
+        Err(e) => Err(crate::tr!("Suppression impossible : {e}", "Couldn't delete the file: {e}")),
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod trash_tests {
+    #[test]
+    fn a_file_goes_to_the_recycle_bin() {
+        let file = std::env::temp_dir().join(format!("kuro-trash-test-{}.txt", std::process::id()));
+        std::fs::write(&file, b"kuro").unwrap();
+        super::move_to_trash(&std::fs::canonicalize(&file).unwrap()).unwrap();
+        assert!(!file.exists());
+    }
 }

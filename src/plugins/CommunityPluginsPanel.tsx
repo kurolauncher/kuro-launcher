@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FolderOpen, Hammer, Puzzle, RefreshCw, TriangleAlert } from "lucide-react";
+import { FolderOpen, Hammer, Puzzle, RefreshCw, TriangleAlert } from "../components/icons";
 import type { UserPluginInfo } from "../types";
 import { api } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";

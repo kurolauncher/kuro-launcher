@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Gauge, Loader2 } from "lucide-react";
+import { Gauge, Loader2 } from "./icons";
 import { api, type BenchResult } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 

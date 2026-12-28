@@ -25,6 +25,11 @@ pub fn pick<'a>(texts: [&'a str; 5]) -> &'a str {
     texts[LANG.load(Ordering::Relaxed) as usize]
 }
 
+/// Index of the UI language in `LANGS`, to notice a language change.
+pub fn language() -> u8 {
+    LANG.load(Ordering::Relaxed)
+}
+
 pub fn is_french() -> bool {
     FRENCH.load(Ordering::Relaxed)
 }

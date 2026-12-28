@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { useI18n } from "../lib/i18n";
+import { ESCAPE_LAYER, useEscape } from "../lib/escape";
 import { useDevTheme } from "./DevThemeContext";
 import { useThemeEntries } from "./registry";
 
@@ -81,12 +82,7 @@ export function ThemePicker() {
   const { pick } = useI18n();
   const ctl = useDevTheme();
   const close = () => ctl.setPickerOpen(false);
-  useEffect(() => {
-    if (!ctl.pickerOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  useEscape(ESCAPE_LAYER.popover, ctl.pickerOpen, close);
   return createPortal(
     <AnimatePresence>
       {ctl.pickerOpen && (

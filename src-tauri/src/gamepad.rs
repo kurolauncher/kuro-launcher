@@ -8,6 +8,7 @@
 //! brings Kuro to the front from anywhere.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use gilrs::{Axis, Button, EventType, Gilrs};
@@ -17,6 +18,9 @@ use tauri::{AppHandle, Emitter, Manager};
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static HOME_SHORTCUT: AtomicBool = AtomicBool::new(true);
 static CONNECTED: AtomicBool = AtomicBool::new(false);
+
+/// The pad used last, for the button hints on screen.
+static KIND: Mutex<Option<PadKind>> = Mutex::new(None);
 
 const STICK_THRESHOLD: f32 = 0.55;
 const REPEAT_DELAY: Duration = Duration::from_millis(380);
@@ -37,6 +41,49 @@ pub enum PadAction {
     NextTab,
     Menu,
     Home,
+}
+
+/// Which letters or shapes are printed on the buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PadKind {
+    /// A B X Y, also for pads of other brands: nearly all copy this layout.
+    Xbox,
+    Playstation,
+    Nintendo,
+}
+
+/// By USB vendor, else by the name the system gives the pad.
+fn pad_kind(vendor: Option<u16>, name: &str) -> PadKind {
+    let name = name.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+    match vendor {
+        Some(0x054c) => PadKind::Playstation,
+        Some(0x057e) => PadKind::Nintendo,
+        Some(0x045e) => PadKind::Xbox,
+        // "Wireless Controller" alone is what a DualShock 4 calls itself.
+        _ if name == "wireless controller" || has(&["dualsense", "dualshock", "playstation", "ps3", "ps4", "ps5"]) => {
+            PadKind::Playstation
+        }
+        _ if has(&["nintendo", "joy-con", "switch pro"]) => PadKind::Nintendo,
+        _ => PadKind::Xbox,
+    }
+}
+
+pub fn kind() -> Option<PadKind> {
+    *KIND.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn set_kind(app: &AppHandle, kind: Option<PadKind>) {
+    let mut current = KIND.lock().unwrap_or_else(|e| e.into_inner());
+    if *current != kind {
+        *current = kind;
+        let _ = app.emit("gamepad-kind", kind);
+    }
+}
+
+fn kind_of(pad: gilrs::Gamepad) -> PadKind {
+    pad_kind(pad.vendor_id(), pad.os_name())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -135,6 +182,7 @@ pub fn start_gamepad_thread(app: AppHandle) {
             }
         };
         CONNECTED.store(gilrs.gamepads().next().is_some(), Ordering::Relaxed);
+        set_kind(&app, gilrs.gamepads().next().map(|(_, pad)| kind_of(pad)));
 
         // Held direction (d-pad or stick) and when it should repeat next.
         let mut held: Option<(PadAction, Instant)> = None;
@@ -146,15 +194,19 @@ pub fn start_gamepad_thread(app: AppHandle) {
             let event = gilrs.next_event_blocking(Some(Duration::from_millis(50)));
 
             if let Some(ev) = event {
+                // Kept up to date with navigation off too: Settings shows it.
+                if matches!(ev.event, EventType::Connected | EventType::Disconnected) {
+                    CONNECTED.store(gilrs.gamepads().next().is_some(), Ordering::Relaxed);
+                    let _ = app.emit("gamepad-connection", is_connected());
+                    set_kind(&app, gilrs.gamepads().next().map(|(_, pad)| kind_of(pad)));
+                }
                 if !ENABLED.load(Ordering::Relaxed) {
                     continue;
                 }
                 match ev.event {
-                    EventType::Connected | EventType::Disconnected => {
-                        CONNECTED.store(gilrs.gamepads().next().is_some(), Ordering::Relaxed);
-                        let _ = app.emit("gamepad-connection", is_connected());
-                    }
                     EventType::ButtonPressed(button, _) => {
+                        // Several pads: the hints follow the one in use.
+                        set_kind(&app, Some(kind_of(gilrs.gamepad(ev.id))));
                         match button {
                             Button::Select => select_down = true,
                             Button::Start => start_down = true,
@@ -231,6 +283,17 @@ mod tests {
         assert_eq!(stick_direction(0.9, 0.3), Some(PadAction::Right));
         assert_eq!(stick_direction(-0.2, 0.8), Some(PadAction::Up));
         assert_eq!(stick_direction(0.1, -0.7), Some(PadAction::Down));
+    }
+
+    #[test]
+    fn pads_are_told_apart() {
+        assert_eq!(pad_kind(Some(0x054c), "Wireless Controller"), PadKind::Playstation);
+        assert_eq!(pad_kind(None, "Wireless Controller"), PadKind::Playstation);
+        assert_eq!(pad_kind(None, "Xbox Wireless Controller"), PadKind::Xbox);
+        assert_eq!(pad_kind(None, "Sony Interactive Entertainment DualSense Wireless Controller"), PadKind::Playstation);
+        assert_eq!(pad_kind(Some(0x057e), "Pro Controller"), PadKind::Nintendo);
+        assert_eq!(pad_kind(Some(0x2dc8), "8BitDo Ultimate"), PadKind::Xbox);
+        assert_eq!(serde_json::to_string(&Some(PadKind::Playstation)).unwrap(), r#""playstation""#);
     }
 
     #[test]

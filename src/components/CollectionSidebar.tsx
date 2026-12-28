@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { FolderOpen, Library, Plus, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Pencil, Plus, Search, X } from "./icons";
 import type { Game, GameCollection } from "../types";
 import { useI18n } from "../lib/i18n";
 import { newCollectionId } from "./CollectionMenu";
@@ -7,23 +7,39 @@ import { newCollectionId } from "./CollectionMenu";
 const GAME_DRAG = "application/x-kuro-game";
 const CATEGORY_DRAG = "application/x-kuro-category";
 
+interface LibraryView {
+  id: string;
+  label: string;
+  count: number;
+}
+
 /**
- * Library sidebar listing the user's categories (collections). Click one to
- * filter, drop a game card on it to file the game there, drag categories to
+ * Left column of the library: search, then the one thing to show (everything,
+ * favorites, a store or a collection). On a collection, drop a game card on it to file the game there, drag collections to
  * reorder them, double-click to rename.
  */
-export function CategorySidebar({
+export function CollectionSidebar({
   games,
+  search,
+  onSearch,
+  libraryViews,
+  storeViews,
   collections,
   active,
   onSelect,
   onChange,
+  onDelete,
 }: {
   games: Game[];
+  search: string;
+  onSearch: (text: string) => void;
+  libraryViews: LibraryView[];
+  storeViews: LibraryView[];
   collections: GameCollection[];
   active: string | null;
-  onSelect: (id: string | null) => void;
+  onSelect: (id: string) => void;
   onChange: (next: GameCollection[]) => void;
+  onDelete: (id: string) => void;
 }) {
   const { pick } = useI18n();
   const [draft, setDraft] = useState<string | null>(null);
@@ -31,8 +47,10 @@ export function CategorySidebar({
   const [dropOn, setDropOn] = useState<string | null>(null);
 
   // Counts only games that are in the library right now (ids of removed games linger).
-  const present = new Set(games.map((g) => g.id));
-  const countOf = (c: GameCollection) => c.game_ids.filter((id) => present.has(id)).length;
+  const counts = useMemo(() => {
+    const present = new Set(games.map((g) => g.id));
+    return new Map(collections.map((c) => [c.id, c.game_ids.reduce((n, id) => n + Number(present.has(id)), 0)]));
+  }, [games, collections]);
 
   const create = () => {
     const name = draft?.trim();
@@ -69,7 +87,7 @@ export function CategorySidebar({
   };
 
   const row = (isActive: boolean, isDrop = false) =>
-    `group/cat relative w-full h-9 pl-3 pr-2.5 rounded-xl flex items-center gap-2.5 text-sm text-left transition ${
+    `group/cat relative w-full h-9 pl-3 pr-2.5 rounded-xl flex items-center gap-2.5 text-sm text-left transition-colors ${
       isDrop
         ? "bg-white/15 text-white outline-dashed outline-2 outline-white/40"
         : isActive
@@ -77,16 +95,36 @@ export function CategorySidebar({
           : "text-white/65 hover:text-white hover:bg-white/[0.06]"
     }`;
 
+  const heading = (text: string) => <div className="px-3 pt-5 pb-1.5 text-xs font-semibold text-white/45">{text}</div>;
+  const viewRow = (v: LibraryView) => (
+    <button key={v.id} type="button" onClick={() => onSelect(v.id)} aria-pressed={active === v.id} className={row(active === v.id)}>
+      <span className="flex-1 truncate">{v.label}</span>
+      <span className="text-xs tabular-nums text-white/45">{v.count}</span>
+    </button>
+  );
+
   return (
-    <aside className="sticky top-3 w-52 shrink-0 py-3 self-start max-h-[calc(100vh-110px)] overflow-y-auto no-scrollbar">
-      <div className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-white/35">
-        {pick("Catégories", "Categories", "Categorías", "Kategorien", "Kategorie")}
-      </div>
-      <button type="button" onClick={() => onSelect(null)} className={row(active === null)}>
-        <Library className="w-4 h-4 shrink-0 opacity-70" />
-        <span className="flex-1 truncate">{pick("Tous les jeux", "All games", "Todos los juegos", "Alle Spiele", "Wszystkie gry")}</span>
-        <span className="text-xs tabular-nums text-white/35">{games.length}</span>
-      </button>
+    <aside className="sticky top-0 w-52 shrink-0 self-start max-h-[calc(100vh-84px)] overflow-y-auto no-scrollbar pt-5 pb-6">
+      <label className="mb-4 h-10 px-3 rounded-xl bg-zinc-900 focus-within:bg-zinc-800 flex items-center gap-2.5 transition-colors">
+        <Search className="w-4 h-4 text-white/45 shrink-0" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => onSearch(e.target.value)}
+          placeholder={pick("Rechercher", "Search", "Buscar", "Suchen", "Szukaj")}
+          className="flex-1 min-w-0 bg-transparent text-sm text-white placeholder:text-white/45 focus:outline-none"
+        />
+        {search && (
+          <button type="button" onClick={() => onSearch("")} aria-label={pick("Effacer", "Clear", "Borrar", "Löschen", "Wyczyść")} className="text-white/50 hover:text-white">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </label>
+
+      {libraryViews.map(viewRow)}
+      {storeViews.length > 0 && heading(pick("Boutiques", "Stores", "Tiendas", "Stores", "Sklepy"))}
+      {storeViews.map(viewRow)}
+      {heading(pick("Collections", "Collections", "Colecciones", "Sammlungen", "Kolekcje"))}
 
       {collections.map((c) =>
         renaming?.id === c.id ? (
@@ -116,7 +154,7 @@ export function CategorySidebar({
               "Doppelklick zum Umbenennen",
               "Kliknij dwukrotnie, aby zmienić nazwę"
             )}
-            onClick={() => onSelect(active === c.id ? null : c.id)}
+            onClick={() => onSelect(c.id)}
             onDoubleClick={() => setRenaming({ id: c.id, name: c.name })}
             onKeyDown={(e) => {
               if (e.key === "Enter") onSelect(c.id);
@@ -136,16 +174,28 @@ export function CategorySidebar({
             onDrop={(e) => drop(c, e)}
             className={`${row(active === c.id, dropOn === c.id)} cursor-pointer`}
           >
-            <FolderOpen className="w-4 h-4 shrink-0 opacity-70" />
             <span className="flex-1 truncate">{c.name}</span>
-            <span className="text-xs tabular-nums text-white/35 group-hover/cat:opacity-0">{countOf(c)}</span>
+            <span className="text-xs tabular-nums text-white/45 group-hover/cat:opacity-0">{counts.get(c.id)}</span>
             <button
               type="button"
-              title={pick("Supprimer la catégorie", "Delete category", "Eliminar categoría", "Kategorie löschen", "Usuń kategorię")}
+              tabIndex={-1}
+              title={pick("Renommer", "Rename", "Renombrar", "Umbenennen", "Zmień nazwę")}
               onClick={(e) => {
                 e.stopPropagation();
-                if (active === c.id) onSelect(null);
-                onChange(collections.filter((x) => x.id !== c.id));
+                setRenaming({ id: c.id, name: c.name });
+              }}
+              className="absolute right-8 w-5 h-5 rounded-full hidden group-hover/cat:flex items-center justify-center text-white/45 hover:text-white hover:bg-white/10"
+            >
+              <Pencil className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              title={pick("Supprimer la collection", "Delete collection", "Eliminar colección", "Sammlung löschen", "Usuń kolekcję")}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (active === c.id) onSelect("all");
+                onDelete(c.id);
               }}
               className="absolute right-2 w-5 h-5 rounded-full hidden group-hover/cat:flex items-center justify-center text-white/45 hover:text-white hover:bg-white/10"
             >
@@ -162,7 +212,7 @@ export function CategorySidebar({
           className="mt-1 w-full h-9 px-3 rounded-xl flex items-center gap-2.5 text-sm text-white/45 hover:text-white hover:bg-white/[0.06] transition"
         >
           <Plus className="w-4 h-4" />
-          {pick("Nouvelle catégorie", "New category", "Nueva categoría", "Neue Kategorie", "Nowa kategoria")}
+          {pick("Nouvelle collection", "New collection", "Nueva colección", "Neue Sammlung", "Nowa kolekcja")}
         </button>
       ) : (
         <input
@@ -175,18 +225,18 @@ export function CategorySidebar({
             if (e.key === "Escape") setDraft(null);
             e.stopPropagation();
           }}
-          placeholder={pick("Nom de la catégorie", "Category name", "Nombre de la categoría", "Name der Kategorie", "Nazwa kategorii")}
+          placeholder={pick("Nom de la collection", "Collection name", "Nombre de la colección", "Name der Sammlung", "Nazwa kolekcji")}
           className="mt-1 w-full h-9 px-3 rounded-xl bg-white/[0.08] text-sm text-white placeholder:text-white/35 focus:outline-none"
         />
       )}
-      {collections.length > 0 && (
-        <p className="px-3 pt-3 text-[11px] leading-snug text-white/30">
+      {collections.length > 0 && collections.every((c) => c.game_ids.length === 0) && (
+        <p className="px-3 pt-3 text-[11px] leading-snug text-white/45">
           {pick(
-            "Glissez un jeu sur une catégorie pour l'y ranger",
-            "Drag a game onto a category to file it",
-            "Arrastra un juego a una categoría para guardarlo",
-            "Zieh ein Spiel auf eine Kategorie, um es einzuordnen",
-            "Przeciągnij grę na kategorię, aby ją dodać"
+            "Glissez un jeu sur une collection pour l'y ranger",
+            "Drag a game onto a collection to file it",
+            "Arrastra un juego a una colección para guardarlo",
+            "Zieh ein Spiel auf eine Sammlung, um es einzuordnen",
+            "Przeciągnij grę na kolekcję, aby ją dodać"
           )}
         </p>
       )}

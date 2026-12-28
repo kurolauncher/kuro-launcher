@@ -4,8 +4,11 @@
 //                   OS, update channel; game launches, play time, clips).
 //                   The IP is never stored, only the country Cloudflare sees.
 // GET  /v1/public   Public counters for the website (players, games launched).
+// GET  /v1/times    How long a game takes to finish (see times.js).
 // GET  /dashboard?key=…   Private dashboard (key = STATS_KEY secret).
 // GET  /api/summary?key=… Same numbers as JSON.
+
+import { gameTimes } from "./times.js";
 
 const TYPES = new Set(["start", "active", "launch", "session", "clip"]);
 const INSTALL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -20,6 +23,7 @@ export default {
     try {
       if (req.method === "POST" && url.pathname === "/v1/events") return await ingest(req, env);
       if (url.pathname === "/v1/public") return await publicStats(env);
+      if (url.pathname === "/v1/times") return await gameTimes(url, env);
       if (url.pathname === "/dashboard") return await dashboard(url, env);
       if (url.pathname === "/api/summary") {
         if (!authorized(url, env)) return new Response("Unauthorized", { status: 401 });

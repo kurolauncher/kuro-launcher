@@ -9,6 +9,7 @@ mod diagnostics;
 mod discord_rpc;
 mod dlss;
 mod downloads;
+mod duplicate_games;
 mod epic_local;
 mod extra_launchers;
 mod focus_log;
@@ -31,6 +32,7 @@ mod proc_scan;
 mod steam_api;
 mod steam_local;
 mod steam_stats;
+mod riot_launch;
 mod roblox_games;
 mod screen_probe;
 mod steam_accounts;
@@ -38,6 +40,7 @@ mod protect;
 mod storage;
 mod telemetry;
 mod thumbs;
+mod time_to_beat;
 mod tray;
 mod updates;
 mod user_plugins;
@@ -48,6 +51,7 @@ mod vdf;
 mod voice;
 mod watcher;
 mod webview_mem;
+mod window_focus;
 
 use commands::{
     add_custom_game, add_timeline_bookmark, apply_boost_preset, apply_windows_gaming_baseline,
@@ -55,7 +59,7 @@ use commands::{
     copy_capture_to_clipboard, delete_capture, download_and_install_update, open_release_page, get_boost_status, get_clip_waveform,
     get_discord_rpc_status, get_epic_path, get_launcher_diagnostics, export_launcher_diagnostics, get_game_achievements, get_game_details, get_games,
     get_hd_backdrop, get_latest_overlay_toast, get_playtime_analytics, get_replay_status,
-    debug_log, get_debug_log_path, get_platform_info, install_ffmpeg, repair_capture, update_dev_theme, get_gamepad_status, get_plugins, get_running_games, get_settings, get_steam_path, get_steam_social, get_uninstalled_steam_games, install_cs2_gsi,
+    debug_log, get_debug_log_path, get_platform_info, install_ffmpeg, repair_capture, update_dev_theme, get_gamepad_status, get_gamepad_kind, get_plugins, get_running_games, get_settings, get_steam_path, get_steam_social, get_uninstalled_steam_games, install_cs2_gsi,
     install_dota2_gsi, install_steam_game, launch_game, list_audio_devices, list_captures, open_app_data_folder,
     open_captures_folder, open_game_folder, remove_custom_game, rename_capture,
     reset_custom_heroes, restore_boost, run_manual_boost, save_replay_clip, save_settings,
@@ -104,8 +108,9 @@ pub fn run() {
                     let _ = capture::start_replay_buffer(&bg);
                 });
             }
-            std::thread::spawn(|| {
-                discord_rpc::sync_discord_presence(true, discord_rpc::DEFAULT_DISCORD_CLIENT_ID, None);
+            let rpc_enabled = settings.discord_rpc_enabled;
+            std::thread::spawn(move || {
+                discord_rpc::sync_discord_presence(rpc_enabled, discord_rpc::DEFAULT_DISCORD_CLIENT_ID, None);
             });
             std::thread::spawn(optimizer::repair_gpu_preferences_once);
             tauri::async_runtime::spawn(commands::backfill_custom_game_metadata(handle.clone()));
@@ -175,6 +180,7 @@ pub fn run() {
             launch_game,
             get_running_games,
             stop_game,
+            commands::focus_game,
             get_settings,
             save_settings,
             get_plugins,
@@ -189,6 +195,7 @@ pub fn run() {
             commands::list_wine_runners,
             commands::set_wine_runner,
             get_gamepad_status,
+            get_gamepad_kind,
             update_gamepad_settings,
             update_preferences,
             update_profile_customization,
@@ -211,6 +218,7 @@ pub fn run() {
             get_steam_social,
             get_hd_backdrop,
             get_game_details,
+            time_to_beat::get_time_to_beat,
             set_custom_hero,
             open_game_folder,
             open_app_data_folder,
@@ -261,6 +269,7 @@ pub fn run() {
             commands::steamgriddb_get,
             tray::set_tray_recent,
             commands::set_home_visibility,
+            commands::set_discord_visibility,
             commands::get_gpu_dlss_status,
             commands::get_downloads,
             commands::get_catalog_home,

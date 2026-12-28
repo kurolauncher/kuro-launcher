@@ -1,48 +1,20 @@
 import { create } from "zustand";
-import type { SteamSocialData } from "../types";
+import type { DownloadProgress } from "../components/TopBar";
 
 /**
- * Data refreshed in the background (running games every few seconds, Steam
- * friends every minute, downloads every 15 s). Kept out of App so a refresh
- * only re-renders what shows it (see connectors.tsx), not the whole app.
+ * Downloads, checked every few seconds while one runs. Kept out of App so the
+ * percentage only re-renders the button showing it, not the whole app.
  */
-
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-interface RunningState {
-  ids: Set<string>;
-  /** Ids of the games running now; the same games keep the same Set. */
-  set: (ids: string[]) => void;
+interface DownloadState {
+  /** Null when nothing is downloading. */
+  download: DownloadProgress | null;
+  set: (next: DownloadProgress | null) => void;
 }
 
-export const useRunningStore = create<RunningState>((set, get) => ({
-  ids: new Set<string>(),
-  set: (ids) => {
-    const prev = get().ids;
-    if (prev.size === ids.length && ids.every((id) => prev.has(id))) return;
-    set({ ids: new Set(ids) });
-  },
-}));
-
-interface SocialState {
-  social: SteamSocialData | null;
-  set: (next: SteamSocialData | null) => void;
-}
-
-export const useSocialStore = create<SocialState>((set, get) => ({
-  social: null,
+export const useDownloadStore = create<DownloadState>((set, get) => ({
+  download: null,
   set: (next) => {
-    if (!sameJson(get().social, next)) set({ social: next });
+    const prev = get().download;
+    if (prev?.count !== next?.count || prev?.percent !== next?.percent) set({ download: next });
   },
-}));
-
-interface DownloadsState {
-  /** Downloads / installs / verifications in progress (nav badge). */
-  active: number;
-  set: (n: number) => void;
-}
-
-export const useDownloadsStore = create<DownloadsState>((set) => ({
-  active: 0,
-  set: (n) => set({ active: n }),
 }));

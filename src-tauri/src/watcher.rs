@@ -29,7 +29,7 @@ use crate::ocr;
 use crate::optimizer;
 use crate::overlay;
 use crate::steam_local::{detect_active_steam_account, detect_steam_path, scan_steam_games};
-use crate::storage::{load_settings, save_settings_to_disk};
+use crate::storage::{load_settings, lock_settings, save_settings_to_disk};
 
 const KNOWN_EXTERNAL_GAMES: &[(&str, &str)] = &[
     ("valorant-win64-shipping.exe", "Valorant"),
@@ -96,7 +96,7 @@ extern "system" {
 }
 
 #[cfg(target_os = "windows")]
-fn current_local_date_time() -> (String, String) {
+pub(crate) fn current_local_date_time() -> (String, String) {
     let mut st = WinLocalTime {
         year: 0,
         month: 0,
@@ -117,7 +117,7 @@ fn current_local_date_time() -> (String, String) {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn current_local_date_time() -> (String, String) {
+pub(crate) fn current_local_date_time() -> (String, String) {
     if let Ok(out) = std::process::Command::new("date").arg("+%Y-%m-%d %H:%M").output() {
         let s = String::from_utf8_lossy(&out.stdout);
         if let Some((d, t)) = s.trim().split_once(' ') {
@@ -130,7 +130,7 @@ fn current_local_date_time() -> (String, String) {
         .unwrap_or(0);
     let mins = (secs / 60) % 60;
     let hours = (secs / 3600) % 24;
-    (crate::commands::today_ymd(), format!("{hours:02}:{mins:02}"))
+    (crate::commands::utc_ymd(), format!("{hours:02}:{mins:02}"))
 }
 
 fn try_claim_cooldown(guard: &CooldownGuard, cooldown_secs: u64) -> bool {
@@ -460,6 +460,8 @@ fn request_auto_clip(
     }
     let now = Instant::now();
     let clip_end = event_at + post_roll.max(Duration::from_secs(3));
+    // Saved once the end of the clip is recorded, not before it.
+    let post_roll = post_roll.max(clip_end.duration_since(SystemTime::now()).unwrap_or_default() + Duration::from_millis(500));
     let mut slot = PENDING_AUTO_CLIP.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(p) = slot.as_mut() {
         if p.game == game {
@@ -817,12 +819,14 @@ fn start_dota2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
 /// At startup: CS2 auto-clips on (once, like Medal), and Kuro's GSI config
 /// kept up to date in the game folder (official Valve integration, VAC-safe).
 pub fn ensure_cs2_gsi(app: &AppHandle) {
+    let edit = lock_settings();
     let mut settings = load_settings(app);
     if !settings.capture.cs2_auto_enabled_once {
         settings.capture.cs2_auto_enabled_once = true;
         settings.capture.auto_clip_cs2_gsi = true;
-        let _ = crate::storage::save_settings_to_disk(app, &settings);
+        let _ = save_settings_to_disk(app, &settings);
     }
+    drop(edit);
     if settings.capture.auto_clip_cs2_gsi {
         let _ = install_cs2_gsi_config();
     }
@@ -916,10 +920,26 @@ fn name_matches_local_player(candidate: &str, active_player: Option<&str>) -> bo
 
 /// Newest highlight involving the local player since the last poll, with its
 /// priority (a Pentakill beats the Double Kill that preceded it).
+/// What the League client reported since the last look.
+struct LolEvents {
+    /// The best moment (label, priority) and how long ago it happened.
+    best: Option<(String, u32, Duration)>,
+    /// How long ago each kill of the player happened.
+    kills: Vec<Duration>,
+}
+
+/// How long ago an event happened: League times both by the match clock.
+fn lol_event_age(game_time: Option<f64>, event_time: Option<f64>) -> Duration {
+    match (game_time, event_time) {
+        (Some(now), Some(then)) if (0.0..60.0).contains(&(now - then)) => Duration::from_secs_f64(now - then),
+        _ => Duration::ZERO,
+    }
+}
+
 fn poll_lol_live_events(
     seen_events: &mut HashSet<u64>,
     active_player_cache: &mut Option<String>,
-) -> Option<(String, u32)> {
+) -> Option<LolEvents> {
     let client = reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
         .timeout(Duration::from_millis(900))
@@ -957,12 +977,19 @@ fn poll_lol_live_events(
 
     let events = json.get("Events")?.as_array()?;
     let initial_seed = seen_events.is_empty();
-    let mut trigger: Option<(String, u32)> = None;
-    let mut keep = |label: String, priority: u32| {
-        if trigger.as_ref().is_none_or(|(_, p)| priority >= *p) {
-            trigger = Some((label, priority));
-        }
+    // The match clock, only asked for when something new happened.
+    let anything_new = !initial_seed
+        && events.iter().filter_map(|e| e.get("EventID").and_then(|v| v.as_u64())).any(|id| !seen_events.contains(&id));
+    let game_time: Option<f64> = if anything_new {
+        tauri::async_runtime::block_on(async {
+            let resp = client.get("https://127.0.0.1:2999/liveclientdata/gamestats").send().await.ok()?;
+            resp.json::<serde_json::Value>().await.ok()?.get("gameTime")?.as_f64()
+        })
+    } else {
+        None
     };
+    let mut kills: Vec<Duration> = Vec::new();
+    let mut trigger: Option<(String, u32, Duration)> = None;
     let local_name = active_player_cache.as_deref();
 
     for ev in events {
@@ -973,6 +1000,12 @@ fn poll_lol_live_events(
             continue;
         }
 
+        let age = lol_event_age(game_time, ev.get("EventTime").and_then(|v| v.as_f64()));
+        let mut keep = |label: String, priority: u32| {
+            if trigger.as_ref().is_none_or(|(_, p, _)| priority >= *p) {
+                trigger = Some((label, priority, age));
+            }
+        };
         let name = ev.get("EventName").and_then(|v| v.as_str()).unwrap_or("");
         let killer = ev.get("KillerName").and_then(|v| v.as_str()).unwrap_or("");
         let recipient = ev.get("Recipient").and_then(|v| v.as_str()).unwrap_or("");
@@ -989,6 +1022,11 @@ fn poll_lol_live_events(
             .unwrap_or(false);
 
         match name {
+            "ChampionKill" => {
+                if name_matches_local_player(killer, local_name) {
+                    kills.push(age);
+                }
+            }
             "Multikill" => {
                 if name_matches_local_player(killer, local_name) {
                     let streak = ev.get("KillStreak").and_then(|v| v.as_u64()).unwrap_or(2);
@@ -1025,7 +1063,7 @@ fn poll_lol_live_events(
             _ => {}
         }
     }
-    trigger
+    Some(LolEvents { best: trigger, kills })
 }
 
 /// Kills detected in the current match (VALORANT kill feed), for the recap.
@@ -1135,6 +1173,8 @@ fn reconcile_valorant_match(app: &AppHandle) {
             // The live clip already holds every kill of the round: just name it right.
             if *f <= first && last + Duration::from_secs(1) <= *u {
                 crate::capture::set_clip_label(app, path, &label);
+                let exact: Vec<SystemTime> = kills.iter().filter(|k| **k >= first && **k <= last).copied().collect();
+                crate::capture::set_event_markers(app, path, "Kill", &exact);
                 renamed += 1;
                 continue;
             }
@@ -1855,6 +1895,66 @@ fn emit_match_summary(app: &AppHandle, game: &str, with_kills: bool) {
     record_engine_event(crate::tr!("Fin de partie {game} · {detail}", "Match over {game} · {detail}"));
 }
 
+/// The running game Kuro follows: Discord status, recap, boost and clips.
+struct ActiveGame<'a> {
+    game: Option<&'a Game>,
+    name: Option<String>,
+    /// False when only games kept out of the Discord status are running.
+    on_status: bool,
+}
+
+/// Picks the active game: the last one started that isn't hidden from the
+/// Discord status, so a crosshair tool opened first never stands for the game.
+fn pick_active_game<'a>(
+    running_ids: &[String],
+    games: &'a [Game],
+    external: Option<&str>,
+    started_at: &HashMap<String, Instant>,
+    settings: &crate::models::AppSettings,
+) -> ActiveGame<'a> {
+    let hidden = |g: &Game| crate::discord_rpc::hidden_from_status(g, settings);
+    let mut running: Vec<&Game> = running_ids
+        .iter()
+        .filter_map(|id| games.iter().find(|g| &g.id == id))
+        .collect();
+    // Not seen before: just started. The id keeps the order the same on every scan.
+    running.sort_by(|a, b| {
+        let age = |g: &Game| started_at.get(&g.id).map(|t| t.elapsed().as_secs()).unwrap_or(0);
+        age(a).cmp(&age(b)).then_with(|| a.id.cmp(&b.id))
+    });
+    if let Some(g) = running.iter().find(|g| !hidden(g)) {
+        return ActiveGame { game: Some(g), name: Some(g.name.clone()), on_status: true };
+    }
+    // Known by its process only; the user may have hidden it under the same name.
+    if let Some(name) = external {
+        if !games.iter().any(|g| g.name.eq_ignore_ascii_case(name) && hidden(g)) {
+            return ActiveGame { game: None, name: Some(name.to_string()), on_status: true };
+        }
+    }
+    let game = running.first().copied();
+    ActiveGame {
+        game,
+        name: game.map(|g| g.name.clone()).or_else(|| external.map(str::to_string)),
+        on_status: false,
+    }
+}
+
+/// The play session being tracked for the recap.
+struct Session {
+    game: String,
+    started: Instant,
+    on_status: bool,
+    tool: bool,
+}
+
+/// The game closed: usage stats, and the recap for games without a match API.
+fn end_session(app: &AppHandle, session: Session, has_match_api: bool) {
+    crate::telemetry::session(app, &session.game, session.started.elapsed().as_secs() / 60);
+    if !has_match_api && !session.tool && session.started.elapsed() >= Duration::from_secs(120) {
+        emit_match_summary(app, &session.game, false);
+    }
+}
+
 fn reset_match_counters() {
     let _ = crate::capture::take_match_clip_counts();
     MATCH_KILLS.store(0, Ordering::Relaxed);
@@ -1881,8 +1981,7 @@ pub fn start_background_watcher(app: AppHandle) {
         let mut cached_games: Vec<Game> = Vec::new();
         let mut cached_games_at: Option<Instant> = None;
         // Match bracketing for the end-of-match recap.
-        let mut session_game: Option<String> = None;
-        let mut session_started: Option<Instant> = None;
+        let mut session: Option<Session> = None;
         let mut valorant_state: Option<String> = None;
         let mut audio_retries = 0u32;
         let mut library_print: Option<u64> = None;
@@ -2003,11 +2102,8 @@ pub fn start_background_watcher(app: AppHandle) {
                     crate::webview_mem::set_low_memory(&app, false);
                     was_game_running = false;
                     // Games without a match API: the session ends when the game closes.
-                    if let (Some(game), Some(started)) = (session_game.take(), session_started.take()) {
-                        crate::telemetry::session(&app, &game, started.elapsed().as_secs() / 60);
-                        if valorant_state.is_none() && started.elapsed() >= Duration::from_secs(120) {
-                            emit_match_summary(&app, &game, false);
-                        }
+                    if let Some(s) = session.take() {
+                        end_session(&app, s, valorant_state.is_some());
                     }
                     valorant_state = None;
                     audio_retries = 0;
@@ -2016,7 +2112,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 crate::focus_log::clear();
                 *PROBE_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 crate::discord_rpc::sync_discord_presence(
-                    true,
+                    settings.discord_rpc_enabled,
                     crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
                     None,
                 );
@@ -2044,20 +2140,29 @@ pub fn start_background_watcher(app: AppHandle) {
                 cached_games_at = Some(Instant::now());
             }
 
-            let active_game_obj = running_ids
-                .first()
-                .and_then(|id| cached_games.iter().find(|g| &g.id == id));
-            let active_game_name = active_game_obj
-                .map(|g| g.name.clone())
-                .or_else(|| external_game.clone());
+            let active = pick_active_game(&running_ids, &cached_games, external_game.as_deref(), &game_started_at, &settings);
+            let active_on_status = active.on_status;
+            let active_game_obj = active.game;
+            let active_game_name = active.name;
             let active_game_exe = active_game_obj.and_then(|g| g.exe_path.clone());
             let active_override = active_game_obj
                 .and_then(|g| settings.game_boost_profiles.get(&g.id))
                 .map(|s| s.as_str());
 
-            if session_game.is_none() {
-                session_game = active_game_name.clone();
-                session_started = Some(Instant::now());
+            // A tool that stays open before and after the game has no part in its session.
+            if let Some(s) = session.take_if(|s| s.on_status != active_on_status) {
+                if s.on_status {
+                    end_session(&app, s, valorant_state.is_some());
+                    valorant_state = None;
+                }
+            }
+            if session.is_none() {
+                session = active_game_name.clone().map(|game| Session {
+                    game,
+                    started: Instant::now(),
+                    on_status: active_on_status,
+                    tool: active_game_obj.is_some_and(crate::discord_rpc::is_tool),
+                });
                 reset_match_counters();
             }
 
@@ -2084,9 +2189,9 @@ pub fn start_background_watcher(app: AppHandle) {
 
             set_active_game_telemetry(active_game_name.clone());
             crate::discord_rpc::sync_discord_presence(
-                true,
+                settings.discord_rpc_enabled,
                 crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
-                active_game_name.as_deref(),
+                active_game_name.as_deref().filter(|_| active_on_status),
             );
             if let Some(effective_boost) =
                 optimizer::resolve_effective_boost_settings(&settings.boost, active_override)
@@ -2102,7 +2207,10 @@ pub fn start_background_watcher(app: AppHandle) {
             }
 
             // 2. Live Per-Game Daily Playtime & Session Tracker
-            let today = today_ymd();
+            // Read again under the lock: the settings may have changed since the
+            // start of this turn (the boost above can take a while).
+            let edit = lock_settings();
+            settings = load_settings(&app);
             let mut dirty = false;
             for id in &running_ids {
                 game_started_at.entry(id.clone()).or_insert_with(Instant::now);
@@ -2127,6 +2235,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 *entry += 5;
                 if *entry >= 60 {
                     *entry -= 60;
+                    let today = today_ymd();
                     let day_map = settings
                         .game_daily_playtime
                         .entry(id.clone())
@@ -2174,6 +2283,13 @@ pub fn start_background_watcher(app: AppHandle) {
                     dirty = true;
                 }
             }
+            if dirty {
+                let _ = save_settings_to_disk(&app, &settings);
+            }
+            drop(edit);
+            if dirty {
+                let _ = app.emit("playtime-updated", ());
+            }
             active_secs.retain(|id, _| running_ids.contains(id));
             game_started_at.retain(|id, _| running_ids.contains(id));
 
@@ -2191,11 +2307,6 @@ pub fn start_background_watcher(app: AppHandle) {
                 }
             }
             active_non_steam_sessions.retain(|id, _| running_ids.contains(id));
-
-            if dirty {
-                let _ = save_settings_to_disk(&app, &settings);
-                let _ = app.emit("playtime-updated", ());
-            }
 
             let replay_active = get_replay_status(&app).active;
             if !replay_active {
@@ -2281,20 +2392,24 @@ pub fn start_background_watcher(app: AppHandle) {
             if settings.capture.auto_clip_lol_api
                 && active_game_name.as_deref() == Some("League of Legends")
             {
-                if let Some((label, priority)) =
-                    poll_lol_live_events(&mut lol_seen_events, &mut lol_active_player)
-                {
-                    request_auto_clip(
-                        &app,
-                        &cooldown_guard,
-                        cooldown_secs,
-                        "League of Legends".to_string(),
-                        label,
-                        priority,
-                        1,
-                        Duration::from_millis(3500),
-                        SystemTime::now(),
-                    );
+                if let Some(found) = poll_lol_live_events(&mut lol_seen_events, &mut lol_active_player) {
+                    let now = SystemTime::now();
+                    for age in found.kills {
+                        crate::capture::add_event_marker(&app, "Kill", now - age);
+                    }
+                    if let Some((label, priority, age)) = found.best {
+                        request_auto_clip(
+                            &app,
+                            &cooldown_guard,
+                            cooldown_secs,
+                            "League of Legends".to_string(),
+                            label,
+                            priority,
+                            1,
+                            Duration::from_millis(3500),
+                            now - age,
+                        );
+                    }
                 }
             }
 
@@ -2374,6 +2489,44 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
+    fn game(id: &str, name: &str) -> Game {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "appid": id, "name": name, "source": "steam",
+            "size_on_disk": 0, "last_played": 0, "playtime_minutes": 0, "playtime_2weeks_minutes": 0,
+            "exe_path": null, "install_dir": null,
+            "hero_url": "", "logo_url": "", "cover_url": "", "icon_url": "",
+            "is_favorite": false, "tag": "",
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn hidden_games_and_tools_never_stand_for_the_real_game() {
+        let games = vec![game("1366800", "Crosshair X"), game("10", "Real Game"), game("20", "Secret"), game("30", "Fortnite")];
+        let mut settings = crate::models::AppSettings { discord_hidden: vec!["20".into()], ..Default::default() };
+        let started = HashMap::from([("1366800".to_string(), Instant::now())]);
+        let ids = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let pick = |running: &[&str], external: Option<&str>, s: &crate::models::AppSettings| {
+            let a = pick_active_game(&ids(running), &games, external, &started, s);
+            (a.name, a.on_status)
+        };
+        let named = |n: &str, on: bool| (Some(n.to_string()), on);
+
+        assert_eq!(pick(&["1366800", "10"], None, &settings), named("Real Game", true));
+        assert_eq!(pick(&["20", "10"], None, &settings), named("Real Game", true));
+        // Only the tool: still tracked, not on the status.
+        assert_eq!(pick(&["1366800"], None, &settings), named("Crosshair X", false));
+        // A game known by its process only wins over the tool.
+        assert_eq!(pick(&["1366800"], Some("Overwatch 2"), &settings), named("Overwatch 2", true));
+        assert_eq!(pick(&[], None, &settings), (None, false));
+
+        // The user brings the tool back and hides a game found by its process.
+        settings.discord_shown.push("1366800".into());
+        settings.discord_hidden.push("30".into());
+        assert_eq!(pick(&["1366800"], None, &settings), named("Crosshair X", true));
+        assert_eq!(pick(&["30"], Some("Fortnite"), &settings), named("Fortnite", false));
+    }
+
     fn gsi(round: u64, phase: &str, kills: u64, hs: u64, weapon: &str, ammo: i64, me: bool) -> serde_json::Value {
         serde_json::json!({
             "provider": {"steamid": "1"},
@@ -2411,6 +2564,14 @@ mod tests {
         // An ACE is saved right away.
         r.update(&gsi(7, "live", 4, 1, "weapon_m4a1", 10, true), t(130), 3);
         assert_eq!(r.update(&gsi(7, "live", 5, 1, "weapon_m4a1", 8, true), t(131), 3).unwrap().0, "ACE");
+    }
+
+    #[test]
+    fn lol_events_are_dated_by_the_match_clock() {
+        assert_eq!(lol_event_age(Some(612.5), Some(610.0)), Duration::from_millis(2500));
+        // Clocks that don't fit together: the moment it was read.
+        assert_eq!(lol_event_age(Some(5.0), Some(610.0)), Duration::ZERO);
+        assert_eq!(lol_event_age(None, Some(610.0)), Duration::ZERO);
     }
 
     #[test]

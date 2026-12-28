@@ -1,150 +1,74 @@
-import type { ComponentType } from "react";
-import { motion } from "framer-motion";
-import { Compass, Download, LayoutGrid, RotateCw, SlidersHorizontal, Store } from "lucide-react";
+import { Clapperboard, Download, Home, LibraryBig, Store, type Icon } from "../icons";
 import type { ViewMode } from "../../types";
-import { usePlatformInfo } from "../../lib/platformInfo";
 import { useI18n } from "../../lib/i18n";
-import { BrandLogo, ClipIcon } from "../BrandLogo";
+import { BrandLogo } from "../BrandLogo";
 
 interface LeftDockProps {
   activeView: ViewMode;
   onSelectView: (view: ViewMode) => void;
-  onRefresh: () => void;
-  refreshing: boolean;
   /** Downloads in progress, shown as a badge. */
   activeDownloads?: number;
 }
 
-export function ClassicLeftDock({
-  activeView,
-  onSelectView,
-  onRefresh,
-  refreshing,
-  activeDownloads = 0,
-}: LeftDockProps) {
+/** The classic design's navigation: the same pages and icons as the modern one,
+ *  on the left. Settings and stats are in the profile menu, top right. */
+export function ClassicLeftDock({ activeView, onSelectView, activeDownloads = 0 }: LeftDockProps) {
   const { pick } = useI18n();
-  const platform = usePlatformInfo();
-  const navItemsAll: {
-    id: ViewMode;
-    label: string;
-    icon: ComponentType<{ className?: string; strokeWidth?: string | number }>;
-  }[] = [
-    { id: "hero", label: pick("Accueil", "Home", "Inicio", "Start"), icon: Compass },
-    {
-      id: "library",
-      label: pick(
-        "Bibliothèque complète",
-        "Full Library",
-        "Biblioteca completa",
-        "Gesamte Bibliothek"
-      ),
-      icon: LayoutGrid,
-    },
-    {
-      id: "catalog",
-      label: pick("Catalogue", "Store", "Catálogo", "Katalog", "Katalog"),
-      icon: Store,
-    },
-    {
-      id: "captures",
-      label: pick(
-        "Captures & Clips",
-        "Captures & Clips",
-        "Capturas y Clips",
-        "Aufnahmen & Clips"
-      ),
-      icon: ClipIcon,
-    },
-    {
-      id: "downloads",
-      label: pick("Téléchargements", "Downloads", "Descargas", "Downloads", "Pobieranie"),
-      icon: Download,
-    },
-    {
-      id: "settings",
-      label: pick(
-        "Statistiques & Paramètres",
-        "Stats & Settings",
-        "Estadísticas y Ajustes",
-        "Statistiken & Einstellungen"
-      ),
-      icon: SlidersHorizontal,
-    },
+  const pages: { id: ViewMode; label: string; icon: Icon }[] = [
+    { id: "hero", label: pick("Accueil", "Home", "Inicio", "Start", "Start"), icon: Home },
+    { id: "library", label: pick("Bibliothèque", "Library", "Biblioteca", "Bibliothek", "Biblioteka"), icon: LibraryBig },
+    { id: "catalog", label: pick("Catalogue", "Store", "Catálogo", "Katalog", "Katalog"), icon: Store },
+    { id: "captures", label: pick("Clips", "Clips", "Clips", "Clips", "Klipy"), icon: Clapperboard },
   ];
-  // Captures & Clips needs recording or screenshots on this machine
-  const navItems = navItemsAll.filter(
-    (n) => n.id !== "captures" || (platform && (platform.replay_capture || platform.screenshot))
-  );
+
+  const button = (id: ViewMode, label: string, PageIcon: Icon, badge = 0) => {
+    const active = activeView === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        onClick={() => onSelectView(id)}
+        aria-label={label}
+        aria-current={active ? "page" : undefined}
+        className={`group relative w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 ${
+          active ? "bg-white/[0.14] text-white" : "text-white/50 hover:text-white"
+        }`}
+      >
+        <PageIcon className="w-[20px] h-[20px]" />
+        {badge > 0 && (
+          <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-white text-[10px] font-bold leading-4 text-zinc-950 text-center tabular-nums">
+            {badge}
+          </span>
+        )}
+        <span className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 absolute left-[54px] whitespace-nowrap px-3 py-1.5 rounded-xl bg-zinc-800 text-xs font-semibold text-white shadow-2xl">
+          {label}
+        </span>
+      </button>
+    );
+  };
 
   return (
-    <div className="fixed left-5 top-4 bottom-5 z-40 w-[52px] flex flex-col items-center pointer-events-none">
-      {/* Top-left bare brand emblem without background or circle */}
+    <div className="fixed left-5 top-4 bottom-4 z-40 w-[52px] flex flex-col items-center pointer-events-none">
       <button
+        type="button"
         onClick={() => onSelectView("hero")}
-        title="Accueil"
-        className="pointer-events-auto w-11 h-11 flex items-center justify-center text-white/95 hover:text-white active:scale-95 transition-all drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
+        title="Kuro"
+        className="pointer-events-auto w-11 h-11 rounded-2xl bg-zinc-900 hover:bg-zinc-800 flex items-center justify-center text-white shadow-[0_10px_30px_rgba(0,0,0,0.5)] transition-colors"
       >
-        <BrandLogo className="w-7 h-7" />
+        <BrandLogo className="w-6 h-6" />
       </button>
 
-      {/* Center floating pill with navigation + integrated refresh button */}
       <nav
         aria-label={pick("Navigation principale", "Main navigation", "Navegación principal", "Hauptnavigation", "Nawigacja główna")}
-        className="pointer-events-auto my-auto w-[52px] py-2 rounded-full bg-black border-0 shadow-[0_12px_36px_rgba(0,0,0,0.65)] flex flex-col items-center gap-1.5"
+        className="pointer-events-auto my-auto p-1.5 rounded-2xl bg-zinc-900 shadow-[0_10px_30px_rgba(0,0,0,0.5)] flex flex-col items-center gap-1"
       >
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeView === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => onSelectView(item.id)}
-              title={item.label}
-              aria-current={isActive ? "page" : undefined}
-              className={`relative w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
-                isActive
-                  ? "text-zinc-950"
-                  : "text-white/60 hover:text-white hover:bg-white/10"
-              }`}
-            >
-              {isActive && (
-                <motion.span
-                  layoutId="left-dock-pill"
-                  transition={{ type: "spring", stiffness: 460, damping: 34 }}
-                  className="absolute inset-0 rounded-full bg-white shadow-sm"
-                />
-              )}
-              <Icon className="relative z-10 w-[18px] h-[18px]" strokeWidth={1.75} />
-              {item.id === "downloads" && activeDownloads > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 z-20 min-w-[16px] h-4 px-1 rounded-full bg-white text-[10px] font-bold leading-4 text-zinc-950 text-center tabular-nums">
-                  {activeDownloads}
-                </span>
-              )}
-            </button>
-          );
-        })}
-
-        <div className="w-6 border-t border-white/10 my-1" />
-
-        <button
-          onClick={onRefresh}
-          title={pick(
-            "Actualiser la bibliothèque",
-            "Refresh library",
-            "Actualizar biblioteca",
-            "Bibliothek aktualisieren"
-          )}
-          className="w-9 h-9 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 active:scale-95 transition"
-        >
-          <RotateCw
-            className={`w-[16px] h-[16px] ${refreshing ? "animate-spin" : ""}`}
-            strokeWidth={1.75}
-          />
-        </button>
+        {pages.map((p) => button(p.id, p.label, p.icon))}
+        <div className="w-6 h-px bg-white/10 my-1" />
+        {button("downloads", pick("Téléchargements", "Downloads", "Descargas", "Downloads", "Pobieranie"), Download, activeDownloads)}
       </nav>
 
-      {/* Bottom spacer so the central nav pill stays optically balanced */}
-      <div className="w-11 h-11" aria-hidden="true" />
+      {/* As tall as the logo, so the navigation stays in the middle. */}
+      <div className="h-11" aria-hidden="true" />
     </div>
   );
 }

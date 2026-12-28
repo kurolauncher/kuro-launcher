@@ -1,3 +1,4 @@
+import { formatDate } from "./intl";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import type {
   RobloxExperience,
@@ -136,6 +137,16 @@ export interface GameInstallInfo {
 }
 
 /** ProtonDB rating (Linux). */
+/** Minutes to finish a game, null where unknown. */
+export interface GameTimes {
+  story: number | null;
+  extras: number | null;
+  complete: number | null;
+}
+
+/** Which letters or shapes are printed on the connected pad's buttons. */
+export type PadKind = "xbox" | "playstation" | "nintendo";
+
 export interface ProtonDbSummary {
   tier: string;
   trending_tier: string | null;
@@ -205,17 +216,21 @@ export const api = {
     invoke<LauncherDiagnostics>("get_launcher_diagnostics"),
   exportLauncherDiagnostics: (path: string) =>
     invoke<void>("export_launcher_diagnostics", { path }),
-  getGames: () => invoke<Game[]>("get_games"),
+  /** `rescan` false: the last scan (up to 30 s old), with the current settings. */
+  getGames: (rescan = true) => invoke<Game[]>("get_games", { rescan }),
   getPlaytimeAnalytics: () =>
     invoke<PlaytimeAnalytics>("get_playtime_analytics"),
   launchGame: (id: string, source: GameSource, exePath: string | null) =>
     invoke<void>("launch_game", { id, source, exePath }),
   getRunningGames: () => invoke<string[]>("get_running_games"),
-  stopGame: (id: string, source: GameSource, exePath: string | null) =>
-    invoke<void>("stop_game", { id, source, exePath }),
+  /** False: still running (asks the player something, or hung). `force` kills it. */
+  stopGame: (id: string, source: GameSource, force: boolean) =>
+    invoke<boolean>("stop_game", { id, source, force }),
+  focusGame: (id: string, source: GameSource) => invoke<void>("focus_game", { id, source }),
   getSettings: () => invoke<AppSettings>("get_settings"),
   getPlugins: () => invoke<PluginInfo[]>("get_plugins"),
   getGamepadStatus: () => invoke<boolean>("get_gamepad_status"),
+  getGamepadKind: () => invoke<PadKind | null>("get_gamepad_kind"),
   steamGridDbGet: <T,>(apiKey: string, path: string) => invoke<T>("steamgriddb_get", { apiKey, path }),
   setTrayRecent: (games: { id: string; name: string }[]) => invoke<void>("set_tray_recent", { games }),
   saveCollections: (collections: GameCollection[]) =>
@@ -266,6 +281,8 @@ export const api = {
   uninstallDlss5: (gameId: string) => invoke<void>("uninstall_dlss5", { gameId }),
   setHomeVisibility: (gameId: string, visible: boolean) =>
     invoke<AppSettings>("set_home_visibility", { gameId, visible }),
+  setDiscordVisibility: (gameId: string, visible: boolean) =>
+    invoke<AppSettings>("set_discord_visibility", { gameId, visible }),
   setCustomCover: (gameId: string, coverUrl: string) =>
     invoke<AppSettings>("set_custom_cover", { gameId, coverUrl }),
   searchRobloxExperiences: (query: string) => invoke<RobloxExperience[]>("search_roblox_experiences", { query }),
@@ -318,6 +335,8 @@ export const api = {
   getSteamSocial: () => invoke<SteamSocialData | null>("get_steam_social"),
   getHdBackdrop: (appid: string) =>
     invoke<string | null>("get_hd_backdrop", { appid }),
+  getTimeToBeat: (source: string, appid: string, name: string) =>
+    invoke<GameTimes | null>("get_time_to_beat", { source, appid, name }),
   getGameDetails: (appid: string) =>
     invoke<GameDetails | null>("get_game_details", { appid }),
   setCustomHero: (gameId: string, heroUrl: string) =>
@@ -456,7 +475,7 @@ export function formatLastPlayed(unixSeconds: number): string {
     );
   }
   const date = new Date(unixSeconds * 1000);
-  return date.toLocaleDateString(LOCALE_BY_LANG[lang], {
+  return formatDate(date, LOCALE_BY_LANG[lang], {
     day: "2-digit",
     month: "short",
     year: "numeric",

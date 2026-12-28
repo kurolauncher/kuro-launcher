@@ -2438,6 +2438,7 @@ pub fn is_ignored_launcher_helper(proc_name: &str) -> bool {
         "riotclientservices.exe"
             | "riotclientux.exe"
             | "riotclientuxrender.exe"
+            | "riot client.exe"
             | "riotclientcrashhandler.exe"
             | "vgc.exe"
             | "vgtray.exe"
@@ -2550,11 +2551,15 @@ pub fn launch_external_launcher_game(
             })
             .ok_or_else(|| crate::tr!("RiotClientServices.exe introuvable", "RiotClientServices.exe not found"))?;
 
-        Command::new(&rc_exe)
-            .args([
-                &format!("--launch-product={product}"),
-                "--launch-patchline=live",
-            ])
+        let mut cmd = Command::new(&rc_exe);
+        // From its own folder, as Riot's shortcuts do, not from Kuro's.
+        if let Some(dir) = Path::new(&rc_exe).parent().filter(|d| d.is_dir()) {
+            cmd.current_dir(dir);
+        }
+        cmd.args([
+            &format!("--launch-product={product}"),
+            "--launch-patchline=live",
+        ])
             .spawn()
             .map_err(|e| crate::tr!("Impossible de lancer Riot ({product}): {e}", "Couldn't start Riot ({product}): {e}"))?;
         return Ok(());

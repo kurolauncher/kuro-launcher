@@ -7,6 +7,7 @@
 //! - CurseForge      — Windows. The app has no public "launch instance"
 //!   command, so PLAY opens CurseForge; playtime is still tracked.
 //! - Modrinth App    — Windows. Same as CurseForge: opens the app.
+//! - Horizon         — Windows, macOS & Linux, see `plugins_horizon.rs`.
 //!
 //! A running instance is recognised by its Java process, whose arguments or
 //! working directory point inside the instance folder.
@@ -20,11 +21,15 @@ use std::time::UNIX_EPOCH;
 
 use crate::launchers_local::curated_external_artwork;
 use crate::models::Game;
-use crate::proc_scan::{is_java_process, ProcSnapshot};
+use crate::proc_scan::{is_java_process, norm_path, ProcEntry, ProcSnapshot};
 
 #[path = "plugins_extra.rs"]
 mod extra;
 use extra::*;
+
+#[path = "plugins_horizon.rs"]
+mod horizon;
+use horizon::*;
 
 pub const PLUGIN_PRISM: &str = "minecraft_prism";
 pub const PLUGIN_CURSEFORGE: &str = "minecraft_curseforge";
@@ -101,6 +106,15 @@ const PLUGINS: &[PluginDef] = &[
     PluginDef {
         id: PLUGIN_ONECLIENT,
         name: "OneClient",
+        category: "minecraft",
+        windows: true,
+        macos: true,
+        linux: true,
+        direct_launch: true,
+    },
+    PluginDef {
+        id: PLUGIN_HORIZON,
+        name: "Horizon",
         category: "minecraft",
         windows: true,
         macos: true,
@@ -192,7 +206,7 @@ pub fn is_known_plugin(id: &str) -> bool {
 }
 
 pub fn is_plugin_source(source: &str) -> bool {
-    matches!(source, SOURCE_PRISM | SOURCE_CURSEFORGE | SOURCE_MODRINTH | SOURCE_ONECLIENT | SOURCE_NORISK)
+    matches!(source, SOURCE_PRISM | SOURCE_CURSEFORGE | SOURCE_MODRINTH | SOURCE_ONECLIENT | SOURCE_NORISK | SOURCE_HORIZON)
         || is_extra_source(source)
 }
 
@@ -259,6 +273,7 @@ fn scan_plugin(id: &str) -> Vec<Game> {
         PLUGIN_MODRINTH => scan_modrinth(),
         PLUGIN_ONECLIENT => scan_oneclient(),
         PLUGIN_NORISK => scan_norisk(),
+        PLUGIN_HORIZON => scan_horizon(),
         other => scan_extra(other).unwrap_or_default(),
     }
 }
@@ -270,6 +285,7 @@ fn data_roots(id: &str) -> Vec<PathBuf> {
         PLUGIN_MODRINTH => modrinth_data_dirs(),
         PLUGIN_ONECLIENT => oneclient_data_dirs(),
         PLUGIN_NORISK => norisk_profile_roots(),
+        PLUGIN_HORIZON => horizon_dirs(),
         other => extra_data_roots(other).unwrap_or_default(),
     }
 }
@@ -1125,6 +1141,7 @@ pub fn launch_plugin_game(game: &Game) -> Result<(), String> {
         SOURCE_MODRINTH => launch_modrinth(),
         SOURCE_ONECLIENT => launch_oneclient(game),
         SOURCE_NORISK => launch_norisk(),
+        SOURCE_HORIZON => launch_horizon(game),
         other => launch_extra(game).unwrap_or_else(|| Err(format!("Unknown plugin source: {other}"))),
     }
 }
@@ -1133,6 +1150,9 @@ pub fn launch_plugin_game(game: &Game) -> Result<(), String> {
 pub fn plugin_game_pids(game: &Game, snapshot: &ProcSnapshot) -> Vec<u32> {
     if let Some(pids) = extra_pids(game, snapshot) {
         return pids;
+    }
+    if game.source == SOURCE_HORIZON {
+        return horizon_pids(game, snapshot);
     }
     let Some(dir) = game.install_dir.as_deref() else {
         return Vec::new();

@@ -1,6 +1,7 @@
+import { formatDate } from "../lib/intl";
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Loader2, RefreshCw, Trophy } from "lucide-react";
+import { Loader2, RefreshCw, Trophy } from "./icons";
 import { api, resolveImageSrc, type AchievementOverviewGame } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 
@@ -62,7 +63,7 @@ export function AchievementsPanel() {
   }, [games, sort]);
 
   const date = (unix?: number | null) =>
-    unix ? new Date(unix * 1000).toLocaleDateString(locale, { day: "numeric", month: "short" }) : "";
+    unix ? formatDate(new Date(unix * 1000), locale, { day: "numeric", month: "short" }) : "";
 
   if (games === null) {
     return (
