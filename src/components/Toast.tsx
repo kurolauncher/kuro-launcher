@@ -74,13 +74,10 @@ export function Toast({ toast, onDismiss }: { toast: ToastMessage | null; onDism
               </button>
             )}
             {/* Time left */}
-            <motion.span
+            <span
               aria-hidden="true"
-              initial={{ scaleX: 1 }}
-              animate={{ scaleX: 0 }}
-              transition={{ duration: toast.durationMs / 1000, ease: "linear" }}
-              style={{ transformOrigin: "left" }}
-              className="absolute left-0 bottom-0 h-0.5 w-full bg-white/25"
+              style={{ animationDuration: `${toast.durationMs}ms` }}
+              className="kuro-toast-time absolute left-0 bottom-0 h-0.5 w-full bg-white/25 origin-left"
             />
           </motion.div>
         )}

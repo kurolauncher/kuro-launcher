@@ -282,6 +282,15 @@ pub async fn clip_thumbnail(app: AppHandle, path: String) -> Result<String, Stri
     .map_err(|e| e.to_string())?
 }
 
+/// The weekly recap picture, where the user chose to save it.
+#[tauri::command(async)]
+pub fn save_recap_image(path: String, png: Vec<u8>) -> Result<(), String> {
+    if !png.starts_with(b"\x89PNG") {
+        return Err("PNG".into());
+    }
+    std::fs::write(&path, png).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

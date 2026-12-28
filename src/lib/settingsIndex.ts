@@ -82,6 +82,7 @@ const SETTINGS: SettingEntry[] = [
   { tab: "appearance", label: ["Mode Low-End / Performance (sans animations)", "Low-End / Performance Mode (no animations)", "Modo Bajo Consumo / Rendimiento (sin animaciones)", "Low-End / Performance-Modus (ohne Animationen)"], words: "reduced motion slow pc" },
   { tab: "general", label: ["Langue", "Language", "Idioma", "Sprache"], words: "langue idioma sprache język english français español deutsch polski" },
   { tab: "general", label: ["Tri par défaut des jeux", "Default game sorting", "Orden predeterminado de juegos", "Standardsortierung der Spiele"], words: "order sort library" },
+  { tab: "advanced", label: ["Sauvegarde des réglages", "Settings backup", "Copia de los ajustes", "Einstellungen sichern", "Kopia ustawień"], words: "export import restore transfer pc" },
   { tab: "advanced", label: ["Sélectionner au survol", "Select on hover", "Seleccionar al pasar el ratón", "Beim Überfahren auswählen", "Zaznaczaj po najechaniu"], words: "mouse" },
   { tab: "advanced", label: ["Masquer les jeux jamais lancés (liste rapide)", "Hide unplayed games (quick list)", "Ocultar juegos nunca jugados (lista rápida)", "Ungespielte Spiele ausblenden (Schnellliste)"] },
   { tab: "general", label: ["Réduire le launcher au lancement d'un jeu", "Minimize launcher on game launch", "Minimizar el launcher al iniciar un juego", "Launcher beim Spielstart minimieren"], words: "window" },

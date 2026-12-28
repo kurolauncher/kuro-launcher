@@ -64,6 +64,8 @@ import { usePluginRegistry } from "../plugins/host";
 import { ActivityHeatmap } from "./ActivityHeatmap";
 import { PluginsPanel } from "./PluginsPanel";
 import { GamepadSettingsCard } from "./GamepadSettingsCard";
+import { WeekRecapCard } from "./WeekRecapCard";
+import { SettingsBackupRow } from "./SettingsBackupRow";
 import { UpdaterSettingsCard } from "./UpdaterSettingsCard";
 import { BoostPanel } from "./BoostPanel";
 import { AchievementsPanel } from "./AchievementsPanel";
@@ -766,6 +768,12 @@ export function SettingsView({
                     palette={settings.accent_palette ?? "mono"}
                   />
                 </div>
+
+                <WeekRecapCard
+                  games={activityGames}
+                  analytics={analytics}
+                  palette={settings.accent_palette ?? "mono"}
+                />
 
                 {/* Monthly Wrapped Recap Card */}
                 <MonthlyWrappedCard
@@ -3082,6 +3090,8 @@ export function SettingsView({
                       <span>{pick("Réinitialiser", "Reset", "Restablecer", "Zurücksetzen")}</span>
                     </button>
                   </div>
+
+                  <SettingsBackupRow />
 
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
