@@ -2166,22 +2166,14 @@ fn scan_hoyo_games() -> Vec<Game> {
     Vec::new()
 }
 
-/// Gacha games ask for administrator rights (anti-cheat): `start` goes
-/// through ShellExecute, which shows the UAC prompt instead of failing.
+/// Gacha games ask for administrator rights (anti-cheat): started like a
+/// double-click, which shows the UAC prompt instead of failing.
 #[cfg(target_os = "windows")]
 fn launch_elevated_game(exe_path: Option<&str>, extra: &[&str]) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
     let exe = exe_path
         .filter(|p| Path::new(p).is_file())
         .ok_or_else(|| crate::tr!("Jeu introuvable", "Game not found"))?;
-    let mut cmd = Command::new("cmd");
-    // Raw: `start` needs the literal empty title "" before the quoted path.
-    cmd.raw_arg(format!("/C start \"\" \"{exe}\" {}", extra.join(" ")));
-    if let Some(dir) = Path::new(exe).parent() {
-        cmd.current_dir(dir);
-    }
-    crate::platform::no_window(&mut cmd);
-    cmd.spawn()
+    crate::windows_native::shell_run(exe, &extra.join(" "), Path::new(exe).parent(), false)
         .map_err(|e| crate::tr!("Impossible de lancer {exe}: {e}", "Couldn't start {exe}: {e}"))?;
     Ok(())
 }

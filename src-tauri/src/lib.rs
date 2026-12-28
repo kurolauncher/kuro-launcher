@@ -54,6 +54,8 @@ mod voice;
 mod watcher;
 mod webview_mem;
 mod window_focus;
+#[cfg(target_os = "windows")]
+mod windows_native;
 
 use commands::{
     add_custom_game, add_timeline_bookmark, apply_boost_preset, apply_windows_gaming_baseline,

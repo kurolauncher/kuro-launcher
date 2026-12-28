@@ -2372,20 +2372,7 @@ pub fn build_multipart_form(
 
 #[cfg(target_os = "windows")]
 fn copy_text_to_clipboard(text: &str) {
-    let _ = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-STA",
-            "-Command",
-            "Set-Clipboard -Value $env:SHARE_URL",
-        ])
-        .env("SHARE_URL", text)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .no_window()
-        .status();
+    let _ = crate::windows_native::copy_text(text);
 }
 
 #[cfg(target_os = "macos")]
@@ -2814,26 +2801,8 @@ pub fn copy_capture_to_clipboard(app: &AppHandle, path: String) -> Result<(), St
 
     #[cfg(target_os = "windows")]
     {
-        let status = Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-STA",
-                "-Command",
-                "Add-Type -AssemblyName System.Windows.Forms; $col = New-Object System.Collections.Specialized.StringCollection; [void]$col.Add($env:CLIP_FILE_PATH); [System.Windows.Forms.Clipboard]::SetFileDropList($col)",
-            ])
-            .env("CLIP_FILE_PATH", &clean_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .no_window()
-            .status()
-            .map_err(|e| crate::tr!("Erreur presse-papiers: {e}", "Clipboard error: {e}"))?;
-
-        if !status.success() {
-            return Err(crate::tr!("Impossible de copier le fichier dans le presse-papiers", "Couldn't copy the file to the clipboard"));
-        }
-        Ok(())
+        crate::windows_native::copy_file(&clean_path)
+            .map_err(|e| crate::tr!("Impossible de copier le fichier dans le presse-papiers : {e}", "Couldn't copy the file to the clipboard: {e}"))
     }
 
     #[cfg(not(target_os = "windows"))]

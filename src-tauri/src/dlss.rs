@@ -137,19 +137,7 @@ pub fn anti_cheat_name(path_lower: &str) -> Option<&'static str> {
 /// Version and signer of a DLL (Windows: file properties).
 #[cfg(target_os = "windows")]
 fn file_version_and_signer(path: &Path) -> (Option<String>, Option<String>) {
-    let p = path.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "$i = Get-Item -LiteralPath '{p}'; $s = Get-AuthenticodeSignature -LiteralPath '{p}'; \
-         Write-Output ($i.VersionInfo.FileVersion + '|' + $(if ($s.Status -eq 'Valid') {{ $s.SignerCertificate.Subject }} else {{ '' }}))"
-    );
-    let mut cmd = std::process::Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-    crate::platform::no_window(&mut cmd);
-    let Ok(out) = cmd.output() else { return (None, None) };
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let (v, s) = text.split_once('|').unwrap_or((text.as_str(), ""));
-    let clean = |x: &str| Some(x.trim().replace(", ", ".").replace(',', ".")).filter(|x| !x.is_empty());
-    (clean(v), clean(s))
+    (crate::windows_native::file_version(path), crate::windows_native::file_signer(path))
 }
 
 #[cfg(not(target_os = "windows"))]
