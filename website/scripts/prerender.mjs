@@ -248,6 +248,9 @@ https://:version.:project.pages.dev/*
 /screenshots/*
   Cache-Control: public, max-age=2592000
 
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+
 /.well-known/traffic-advice
   Content-Type: application/trafficadvice+json
 

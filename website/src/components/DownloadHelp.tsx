@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import { CheckCircle2, X } from "lucide-react";
 import type { PaletteConfig } from "../data/kuroData";
 import type { DownloadOs } from "../data/seo";
@@ -54,16 +53,12 @@ export function DownloadHelp({ palette }: DownloadHelpProps) {
   const info = os ? STEPS[os] : null;
 
   return (
-    <AnimatePresence>
+    <>
       {info && (
-        <motion.aside
+        <aside
           role="status"
           aria-live="polite"
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 16 }}
-          transition={{ duration: 0.25, ease: [0.23, 1, 0.32, 1] }}
-          className="fixed z-[90] left-4 right-4 bottom-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-[400px] rounded-[22px] bg-[#2e2e2e] p-5 shadow-[0_18px_48px_rgba(0,0,0,0.5)]"
+          className="kuro-pop fixed z-[90] left-4 right-4 bottom-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-[400px] rounded-[22px] bg-[#2e2e2e] p-5 shadow-[0_18px_48px_rgba(0,0,0,0.5)]"
         >
           <div className="flex items-start justify-between gap-4">
             <p className="flex items-center gap-2 text-[15px] font-semibold text-[#f5f5f5]">
@@ -89,8 +84,8 @@ export function DownloadHelp({ palette }: DownloadHelpProps) {
               </li>
             ))}
           </ol>
-        </motion.aside>
+        </aside>
       )}
-    </AnimatePresence>
+    </>
   );
 }

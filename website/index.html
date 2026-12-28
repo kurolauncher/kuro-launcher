@@ -35,18 +35,14 @@
     <link rel="icon" type="image/png" sizes="192x192" href="%BASE_URL%icon-192.png" />
     <link rel="apple-touch-icon" href="%BASE_URL%apple-touch-icon.png" />
     <link rel="manifest" href="%BASE_URL%site.webmanifest" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
+    <link rel="preload" as="font" type="font/woff2" href="%BASE_URL%fonts/plus-jakarta-sans-latin-wght-normal.woff2" crossorigin />
     <!-- Microsoft Clarity: heatmaps, scroll depth and session replays (project "Kuro Launcher") -->
     <script>
-      (function (c, l, a, r, i, t, y) {
+      (function (c, l, a, r, i, t) {
         c[a] = c[a] || function () { (c[a].q = c[a].q || []).push(arguments); };
-        t = l.createElement(r); t.async = 1; t.src = "https://www.clarity.ms/tag/" + i;
-        y = l.getElementsByTagName(r)[0]; y.parentNode.insertBefore(t, y);
+        // After the page has loaded, so it never competes with the first render
+        function load() { t = l.createElement(r); t.async = 1; t.src = "https://www.clarity.ms/tag/" + i; l.head.appendChild(t); }
+        if (l.readyState === "complete") load(); else c.addEventListener("load", load);
       })(window, document, "clarity", "script", "zt25womnj2");
       // Tag every installer click so Clarity can filter sessions that downloaded
       document.addEventListener("click", function (e) {

@@ -6,6 +6,7 @@ import { getArticleTags, getRelatedArticleIds, type TagId } from "../data/blogTa
 import { getArticleHref, getBlogHref, getHomeHref, getTagHref } from "../data/seo";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { ArticleCover } from "./ArticleCover";
+import { ArticleCta } from "./ArticleCta";
 
 interface ArticlePageProps {
   articleId: ArticleId;
@@ -125,6 +126,8 @@ export function ArticlePage({
 
         {/* Markdown Body */}
         <MarkdownRenderer content={article.markdown} palette={palette} />
+
+        <ArticleCta palette={palette} />
 
         {related.length > 0 && (
           <aside aria-labelledby="related-heading" className="mt-14">

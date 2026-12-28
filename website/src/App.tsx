@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { MotionConfig } from "framer-motion";
 import { PALETTES, type PaletteId } from "./data/kuroData";
 import type { ArticleId } from "./data/kuroBlog";
 import type { TagId } from "./data/blogTags";
@@ -121,85 +120,83 @@ export default function App({ initialPath }: { initialPath?: string }) {
   };
 
   return (
-    <MotionConfig reducedMotion="user">
-      <div className="min-h-[100dvh] w-full bg-[#1f1f1f] text-[#f5f5f5] relative">
-        <Navbar
+    <div className="min-h-[100dvh] w-full bg-[#1f1f1f] text-[#f5f5f5] relative">
+      <Navbar
+        palette={palette}
+        isBlogActive={view.kind !== "home"}
+        onOpenDownload={() => setDownloadOpen(true)}
+        onOpenBlog={navigateToBlog}
+        onNavigateHome={navigateToHome}
+      />
+
+      {(view.kind === "blog" || view.kind === "tag") && (
+        <BlogPage
+          key={view.kind === "tag" ? view.tag : "all"}
           palette={palette}
-          isBlogActive={view.kind !== "home"}
-          onOpenDownload={() => setDownloadOpen(true)}
+          tag={view.kind === "tag" ? view.tag : undefined}
           onOpenBlog={navigateToBlog}
-          onNavigateHome={navigateToHome}
+          onSelectTag={navigateToTag}
+          onSelectArticle={(id) => navigateToArticle(id, "blog")}
         />
+      )}
 
-        {(view.kind === "blog" || view.kind === "tag") && (
-          <BlogPage
-            key={view.kind === "tag" ? view.tag : "all"}
-            palette={palette}
-            tag={view.kind === "tag" ? view.tag : undefined}
-            onOpenBlog={navigateToBlog}
-            onSelectTag={navigateToTag}
-            onSelectArticle={(id) => navigateToArticle(id, "blog")}
-          />
-        )}
-
-        {view.kind === "article" && (
-          <ArticlePage
-            articleId={view.id}
-            from={view.from}
-            palette={palette}
-            onBack={handleBackFromArticle}
-            onOpenBlog={navigateToBlog}
-            onSelectTag={navigateToTag}
-            onSelectArticle={(id) => navigateToArticle(id, view.from)}
-          />
-        )}
-
-        {view.kind === "home" && (
-          <main>
-            <HeroSection
-              palette={palette}
-              onOpenDownload={() => setDownloadOpen(true)}
-              onOpenLightbox={setLightboxImage}
-            />
-
-            <FeatureZigZag
-              palette={palette}
-              onOpenArticle={(id) => navigateToArticle(id, "home")}
-              onOpenLightbox={setLightboxImage}
-            />
-
-            <EcosystemGrid
-              palette={palette}
-              onOpenArticle={(id) => navigateToArticle(id, "home")}
-              onOpenBlog={navigateToBlog}
-            />
-
-            <FaqSection palette={palette} />
-
-            <PillarsAndCta
-              palette={palette}
-              onSelectPalette={setPaletteId}
-              onOpenDownload={() => setDownloadOpen(true)}
-              onOpenBlog={navigateToBlog}
-              onOpenArticle={(id) => navigateToArticle(id, "blog")}
-              onNavigateHome={navigateToHome}
-            />
-          </main>
-        )}
-
-        <DownloadModal
-          open={downloadOpen}
-          onClose={() => setDownloadOpen(false)}
+      {view.kind === "article" && (
+        <ArticlePage
+          articleId={view.id}
+          from={view.from}
           palette={palette}
+          onBack={handleBackFromArticle}
+          onOpenBlog={navigateToBlog}
+          onSelectTag={navigateToTag}
+          onSelectArticle={(id) => navigateToArticle(id, view.from)}
         />
+      )}
 
-        <DownloadHelp palette={palette} />
+      {view.kind === "home" && (
+        <main>
+          <HeroSection
+            palette={palette}
+            onOpenDownload={() => setDownloadOpen(true)}
+            onOpenLightbox={setLightboxImage}
+          />
 
-        <ImageLightbox
-          image={lightboxImage}
-          onClose={() => setLightboxImage(null)}
-        />
-      </div>
-    </MotionConfig>
+          <FeatureZigZag
+            palette={palette}
+            onOpenArticle={(id) => navigateToArticle(id, "home")}
+            onOpenLightbox={setLightboxImage}
+          />
+
+          <EcosystemGrid
+            palette={palette}
+            onOpenArticle={(id) => navigateToArticle(id, "home")}
+            onOpenBlog={navigateToBlog}
+          />
+
+          <FaqSection palette={palette} />
+
+          <PillarsAndCta
+            palette={palette}
+            onSelectPalette={setPaletteId}
+            onOpenDownload={() => setDownloadOpen(true)}
+            onOpenBlog={navigateToBlog}
+            onOpenArticle={(id) => navigateToArticle(id, "blog")}
+            onNavigateHome={navigateToHome}
+          />
+        </main>
+      )}
+
+      <DownloadModal
+        open={downloadOpen}
+        onClose={() => setDownloadOpen(false)}
+        palette={palette}
+      />
+
+      <DownloadHelp palette={palette} />
+
+      <ImageLightbox
+        image={lightboxImage}
+        onClose={() => setLightboxImage(null)}
+      />
+    </div>
   );
 }

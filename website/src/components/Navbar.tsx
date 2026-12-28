@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import { Heart, Menu, Star, X } from "lucide-react";
 import { DiscordIcon, GitHubIcon } from "./BrandIcons";
 import { KURO_LINKS, type PaletteConfig } from "../data/kuroData";
@@ -154,15 +153,10 @@ export function Navbar({
       </div>
 
       {/* Mobile navigation drawer */}
-      <AnimatePresence>
         {mobileOpen && (
           <div className="u-shell flex justify-end">
-            <motion.div
-              initial={{ opacity: 0, y: -8, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.97 }}
-              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-              className="pointer-events-auto lg:hidden mt-3 w-[min(340px,calc(100vw-28px))] rounded-[24px] bg-[#2c2c2c] p-4 shadow-[0_24px_50px_rgba(0,0,0,0.55)]"
+            <div
+              className="kuro-pop pointer-events-auto lg:hidden mt-3 w-[min(340px,calc(100vw-28px))] rounded-[24px] bg-[#2c2c2c] p-4 shadow-[0_24px_50px_rgba(0,0,0,0.55)]"
             >
               <nav className="grid grid-cols-1 gap-1">
                 {NAV_LINKS.map((link) => (
@@ -222,10 +216,9 @@ export function Navbar({
                   </a>
                 </div>
               </nav>
-            </motion.div>
+            </div>
           </div>
         )}
-      </AnimatePresence>
     </header>
   );
 }

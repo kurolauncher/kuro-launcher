@@ -8,6 +8,7 @@ import {
 } from "./blogTags";
 import { HOME_FAQ } from "./faq";
 import { KURO_LINKS } from "./kuroData";
+import buildData from "./build-data.json";
 
 /**
  * Canonical origin. Every build (Cloudflare or the GitHub Pages mirror) points
@@ -20,7 +21,8 @@ export const SITE_ORIGIN: string = (
 export const BASE_PATH: string = import.meta.env.BASE_URL || "/kuro-launcher/";
 
 export const SITE_NAME = "Kuro";
-export const SOFTWARE_VERSION = "2.0.0";
+/** Latest stable release, read from GitHub at build time (scripts/build-data.mjs). */
+export const SOFTWARE_VERSION: string = buildData.version;
 
 /** Absolute canonical URL for a root-relative path ("" = home). */
 export function absoluteUrl(path = ""): string {
@@ -152,8 +154,8 @@ const WEBSITE = {
 const SOFTWARE_APP = {
   "@type": "SoftwareApplication",
   "@id": SOFTWARE_ID,
-  name: "Kuro Desktop",
-  alternateName: "Kuro Launcher",
+  name: "Kuro Launcher",
+  alternateName: "Kuro Desktop",
   applicationCategory: "GameApplication",
   applicationSubCategory: "Game launcher",
   operatingSystem: "Windows 10, Windows 11, macOS, Linux",

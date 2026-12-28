@@ -3,7 +3,7 @@
 // POST /v1/events   Kuro sends anonymous events (random install id, version,
 //                   OS, update channel; game launches, play time, clips).
 //                   The IP is never stored, only the country Cloudflare sees.
-// GET  /v1/public   Public counters for the website (players, games launched).
+// GET  /v1/public   Public counters for the website (totals only, no game or country).
 // GET  /v1/times    How long a game takes to finish (see times.js).
 // GET  /dashboard?key=…   Private dashboard (key = STATS_KEY secret).
 // GET  /api/summary?key=… Same numbers as JSON.
@@ -18,11 +18,11 @@ const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     try {
       if (req.method === "POST" && url.pathname === "/v1/events") return await ingest(req, env);
-      if (url.pathname === "/v1/public") return await publicStats(env);
+      if (url.pathname === "/v1/public") return await publicStats(url, env, ctx);
       if (url.pathname === "/v1/times") return await gameTimes(url, env);
       if (url.pathname === "/dashboard") return await dashboard(url, env);
       if (url.pathname === "/api/summary") {
@@ -135,15 +135,67 @@ async function summary(env) {
   };
 }
 
-async function publicStats(env) {
-  const [users, launches] = await Promise.all([
+// Installers only: latest.json and .app.tar.gz are fetched by the updater.
+const INSTALLER_RE = /\.(exe|msi|dmg|AppImage|deb|rpm)$/;
+
+/** Installer downloads over every GitHub release, kept one hour. Null when GitHub is unreachable. */
+async function downloadCount(ctx) {
+  const key = new Request("https://stats.kurolauncher.xyz/cache/downloads");
+  const hit = await caches.default.match(key);
+  if (hit) return (await hit.json()).downloads;
+  try {
+    const res = await fetch("https://api.github.com/repos/Kurolauncher/kuro-launcher/releases?per_page=100", {
+      headers: { accept: "application/vnd.github+json", "user-agent": "kuro-stats" },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    let downloads = 0;
+    for (const release of await res.json())
+      for (const asset of release.assets) if (INSTALLER_RE.test(asset.name)) downloads += asset.download_count;
+    ctx.waitUntil(caches.default.put(key, Response.json({ downloads }, { headers: { "cache-control": "public, max-age=3600" } })));
+    return downloads;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Installs in a game right now: a launch in the last 4 hours with no session
+ * end since. An estimate, because Kuro sends no heartbeat while a game runs.
+ */
+const PLAYING_SQL = `SELECT COUNT(*) FROM (
+  SELECT MAX(CASE WHEN type = 'launch' THEN ts END) AS launched, MAX(CASE WHEN type = 'session' THEN ts END) AS ended
+  FROM events WHERE day >= ?1 AND type IN ('launch', 'session') GROUP BY install
+) WHERE launched >= ?2 AND (ended IS NULL OR ended < launched)`;
+
+async function publicStats(url, env, ctx) {
+  // Every visitor of the website polls this: D1 is read once a minute per Cloudflare location
+  const key = new Request(`${url.origin}/v1/public`);
+  const hit = await caches.default.match(key);
+  if (hit) return hit;
+  const [users, activeToday, activeWeek, launches, minutes, playing, downloads] = await Promise.all([
     one(env, "SELECT COUNT(*) FROM installs"),
+    one(env, "SELECT COUNT(*) FROM installs WHERE last_day = ?1", today()),
+    one(env, "SELECT COUNT(*) FROM installs WHERE last_day >= ?1", daysAgo(6)),
     one(env, "SELECT COUNT(*) FROM events WHERE type = 'launch'"),
+    one(env, "SELECT COALESCE(SUM(value), 0) FROM events WHERE type = 'session'"),
+    one(env, PLAYING_SQL, daysAgo(1), Date.now() - 4 * 3600000),
+    downloadCount(ctx),
   ]);
-  return Response.json(
-    { players: users, games_launched: launches },
-    { headers: { "cache-control": "public, max-age=600", "access-control-allow-origin": "*" } }
+  const res = Response.json(
+    {
+      players: users,
+      games_launched: launches,
+      playing_now: playing,
+      active_today: activeToday,
+      active_week: activeWeek,
+      hours_played: Math.round(minutes / 60),
+      downloads,
+    },
+    { headers: { "cache-control": "public, max-age=60", "access-control-allow-origin": "*" } }
   );
+  ctx.waitUntil(caches.default.put(key, res.clone()));
+  return res;
 }
 
 const esc = (s) => String(s ?? "—").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);

@@ -1,8 +1,8 @@
 import { useEffect } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import { Cpu, Download, ShieldCheck, Terminal, X } from "lucide-react";
 import { KURO_LINKS, type PaletteConfig } from "../data/kuroData";
 import { getDownloadHref } from "../data/seo";
+import { SendToPcButton } from "./SendToPcButton";
 import { AppleIcon, BrandLogo, DiscordIcon, GitHubIcon, WindowsIcon } from "./BrandIcons";
 
 interface DownloadModalProps {
@@ -22,7 +22,7 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
   }, [open, onClose]);
 
   return (
-    <AnimatePresence>
+    <>
       {open && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -30,21 +30,13 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
           aria-modal="true"
           aria-labelledby="kuro-download-title"
         >
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
+          <div
             onClick={onClose}
-            className="fixed inset-0 bg-black/70 backdrop-blur-md"
+            className="kuro-fade fixed inset-0 bg-black/70 backdrop-blur-md"
           />
 
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 10 }}
-            transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-            className="relative z-10 w-full max-w-xl rounded-[28px] bg-[#2a2a2a] p-6 sm:p-7 shadow-[0_32px_90px_rgba(0,0,0,0.65)]"
+          <div
+            className="kuro-pop relative z-10 w-full max-w-xl rounded-[28px] bg-[#2a2a2a] p-6 sm:p-7 shadow-[0_32px_90px_rgba(0,0,0,0.65)]"
           >
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3">
@@ -78,6 +70,7 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
               Kuro is a desktop app for Windows, macOS and Linux. Open{" "}
               <strong className="text-white">kurolauncher.xyz</strong> on your computer to install it.
             </p>
+            <SendToPcButton className="sm:hidden kuro-press mt-2 w-full inline-flex items-center justify-center gap-2.5 min-h-[48px] rounded-full bg-[#f5f5f5] text-[#171717] text-[15px] font-semibold" />
 
             {/* Installers download straight from the latest GitHub release */}
             <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -209,9 +202,9 @@ export function DownloadModal({ open, onClose, palette }: DownloadModalProps) {
                 </a>
               </div>
             </div>
-          </motion.div>
+          </div>
         </div>
       )}
-    </AnimatePresence>
+    </>
   );
 }
