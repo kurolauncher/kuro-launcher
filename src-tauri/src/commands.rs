@@ -576,9 +576,10 @@ fn trigger_launch_boost_if_enabled(
     exe_path: Option<String>,
 ) {
     let override_profile = settings.game_boost_profiles.get(game_id).map(|s| s.as_str());
-    if let Some(effective) =
+    if let Some(mut effective) =
         optimizer::resolve_effective_boost_settings(&settings.boost, override_profile)
     {
+        effective.adjust_game = settings.adjusted_games.contains(game_id);
         std::thread::spawn(move || {
             let _ = optimizer::activate_boost_for_launch(
                 &effective,

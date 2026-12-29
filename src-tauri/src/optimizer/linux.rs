@@ -398,8 +398,6 @@ fn build_status_snapshot(rt: &OptimizerRuntime) -> BoostStatus {
         hags_enabled: false,
         last_boost_summary: rt.last_boost_summary.clone(),
         optimization_score: score,
-        timer_resolution_ms: 1.0,
-        timer_boost_active: false,
         direct_flip_enabled: false,
         mouse_accel_disabled: accel_off,
         eco_qos_apps_count: rt.eco_qos_pids.len(),

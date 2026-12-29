@@ -52,6 +52,7 @@ import type {
   SteamProfile,
   VideoCodec,
 } from "../types";
+import { CorbelSwitch } from "./CorbelSwitch";
 import { api } from "../lib/tauri";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
@@ -113,7 +114,6 @@ const DEFAULT_BOOST_SETTINGS: BoostSettings = {
   cpu_sets_optimization: true,
   eco_qos_background: true,
   pro_balance_dynamic: true,
-  high_res_timer: true,
   directx_gpu_optimizations: true,
   trim_ram_on_launch: true,
   throttle_background_apps: true,
@@ -158,39 +158,6 @@ const PALETTES: { id: AccentPalette; label: string; sw: string[] }[] = [
   { id: "amber", label: "Amber", sw: ["#664410", "#9c6818", "#d69429", "#f6c96c"] },
 ];
 
-
-export function CorbelSwitch({
-  on,
-  onChange,
-  label,
-}: {
-  on: boolean;
-  onChange: (next: boolean) => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-      className={`relative inline-flex h-7 w-12 flex-none items-center rounded-full p-[3px] transition-colors duration-300 ${
-        on ? "bg-white" : "bg-white/20"
-      }`}
-    >
-      <motion.span
-        aria-hidden="true"
-        className={`block h-[22px] w-[22px] rounded-full shadow-sm ${
-          on ? "bg-zinc-950" : "bg-white"
-        }`}
-        initial={false}
-        animate={{ x: on ? 20 : 0 }}
-        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-      />
-    </button>
-  );
-}
 
 function formatKeyEventToShortcut(e: KeyboardEvent): string | null {
   const ignored = new Set(["Control", "Shift", "Alt", "Meta", "OS"]);

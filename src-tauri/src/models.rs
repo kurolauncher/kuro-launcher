@@ -384,6 +384,9 @@ pub struct AppSettings {
     pub boost: BoostSettings,
     #[serde(default)]
     pub game_boost_profiles: HashMap<String, String>,
+    /// Games whose own process may get high priority (Windows, no anti-cheat).
+    #[serde(default)]
+    pub adjusted_games: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub game_launch_args: HashMap<String, String>,
     /// Optional plugins turned on by the user (see plugins.rs).
@@ -471,6 +474,7 @@ impl Default for AppSettings {
             capture: CaptureSettings::default(),
             boost: BoostSettings::default(),
             game_boost_profiles: HashMap::new(),
+            adjusted_games: Default::default(),
             game_launch_args: HashMap::new(),
             enabled_plugins: Vec::new(),
             enabled_user_plugins: Vec::new(),
@@ -716,8 +720,6 @@ pub struct BoostSettings {
     #[serde(default = "default_true")]
     pub pro_balance_dynamic: bool,
     #[serde(default = "default_true")]
-    pub high_res_timer: bool,
-    #[serde(default = "default_true")]
     pub directx_gpu_optimizations: bool,
     #[serde(default = "default_true")]
     pub trim_ram_on_launch: bool,
@@ -729,6 +731,10 @@ pub struct BoostSettings {
     pub disable_game_dvr: bool,
     #[serde(default)]
     pub disable_mouse_accel: bool,
+    /// Also change the game's own process. Chosen per game
+    /// (`AppSettings::adjusted_games`), never saved here.
+    #[serde(skip)]
+    pub adjust_game: bool,
 }
 
 impl Default for BoostSettings {
@@ -742,13 +748,13 @@ impl Default for BoostSettings {
             cpu_sets_optimization: true,
             eco_qos_background: true,
             pro_balance_dynamic: true,
-            high_res_timer: true,
             directx_gpu_optimizations: true,
             trim_ram_on_launch: true,
             throttle_background_apps: true,
             enable_windows_game_mode: true,
             disable_game_dvr: false,
             disable_mouse_accel: false,
+            adjust_game: false,
         }
     }
 }
@@ -783,8 +789,6 @@ pub struct BoostStatus {
     pub hags_enabled: bool,
     pub last_boost_summary: String,
     pub optimization_score: u32,
-    pub timer_resolution_ms: f32,
-    pub timer_boost_active: bool,
     pub direct_flip_enabled: bool,
     pub mouse_accel_disabled: bool,
     pub eco_qos_apps_count: usize,
