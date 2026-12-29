@@ -203,6 +203,10 @@ function HotkeyRecorder({
 }) {
   const { pick } = useI18n();
   const [listening, setListening] = useState(false);
+  const mouse = usePlatformInfo()?.os === "windows";
+  const label3 = pick("Molette", "Middle click", "Rueda", "Mausrad", "Rolka");
+  const button = pick("Souris", "Mouse", "Ratón", "Maus", "Mysz");
+  const shown = value.replace("Mouse3", label3).replace(/Mouse([45])/, `${button} $1`);
 
   useEffect(() => {
     if (!listening) return;
@@ -219,9 +223,22 @@ function HotkeyRecorder({
         onChange(shortcut);
       }
     };
+    // Middle and side buttons (Windows): they work while a game runs.
+    const onMouseDown = (e: MouseEvent) => {
+      if (!mouse || ![1, 3, 4].includes(e.button)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+      setListening(false);
+      onChange([...mods, `Mouse${e.button === 1 ? 3 : e.button + 1}`].join("+"));
+    };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [listening, onChange]);
+    window.addEventListener("mousedown", onMouseDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("mousedown", onMouseDown, true);
+    };
+  }, [listening, onChange, mouse]);
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-4">
@@ -241,7 +258,13 @@ function HotkeyRecorder({
           }`}
         >
           <Keyboard className="w-3.5 h-3.5" strokeWidth={1.75} />
-          <span>{listening ? "..." : value || "—"}</span>
+          <span>
+            {listening
+              ? mouse
+                ? pick("Touche ou bouton de souris…", "Key or mouse button…", "Tecla o botón del ratón…", "Taste oder Maustaste…", "Klawisz lub przycisk myszy…")
+                : "..."
+              : shown || "—"}
+          </span>
         </button>
 
         {value && !listening && (

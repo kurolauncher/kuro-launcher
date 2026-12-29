@@ -2034,6 +2034,8 @@ pub fn start_background_watcher(app: AppHandle) {
         let mut last_playing: Option<Instant> = None;
         let mut sound_alerted = false;
         let mut last_turn = Instant::now();
+        #[cfg_attr(not(target_os = "windows"), allow(unused_assignments, unused_variables, unused_mut))]
+        let mut admin_alerted = false;
 
         loop {
             std::thread::sleep(Duration::from_secs(5));
@@ -2107,6 +2109,8 @@ pub fn start_background_watcher(app: AppHandle) {
             if playing {
                 last_playing = Some(Instant::now());
             }
+            #[cfg(target_os = "windows")]
+            crate::game_keys::set_playing(&app, playing);
             if settings.capture.clips_enabled {
                 let mut status = get_replay_status(&app);
                 let on_desktop = settings.capture.record_without_game || crate::capture::wanted_without_game();
@@ -2133,8 +2137,21 @@ pub fn start_background_watcher(app: AppHandle) {
                 }
                 #[cfg(target_os = "windows")]
                 if any_game_running {
-                    crate::capture::follow_game_window(&app);
+                    if !admin_alerted && crate::game_keys::blocked_by_admin_game() {
+                        admin_alerted = true;
+                        crate::overlay::show_overlay_notification(
+                            &app,
+                            "warning",
+                            crate::tr!("Raccourcis bloqués", "Shortcuts blocked"),
+                            crate::tr!(
+                                "Ce jeu tourne en administrateur : Windows lui réserve le clavier",
+                                "This game runs as administrator: Windows keeps the keyboard to it"
+                            ),
+                        );
+                    }
                 }
+                #[cfg(target_os = "windows")]
+                crate::capture::follow_game_window(&app, any_game_running, on_desktop);
                 if any_game_running && status.audio_missing && audio_retries >= 3 && !sound_alerted {
                     sound_alerted = true;
                     crate::overlay::show_overlay_notification(
@@ -2174,6 +2191,7 @@ pub fn start_background_watcher(app: AppHandle) {
                     valorant_state = None;
                     audio_retries = 0;
                     sound_alerted = false;
+                    admin_alerted = false;
                 }
                 set_active_game_telemetry(None);
                 crate::focus_log::clear();
