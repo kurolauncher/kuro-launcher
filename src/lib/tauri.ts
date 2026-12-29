@@ -130,6 +130,13 @@ export interface GameDlssInfo {
 }
 
 /** Installed version info for the details page. */
+/** One line of "Gaming health" (Windows). */
+export interface HealthItem {
+  id: string;
+  state: "ok" | "warn" | "info";
+  value: string;
+}
+
 /** Performance settings of one game (Windows). */
 export interface GamePerf {
   adjust_game: boolean;
@@ -312,6 +319,8 @@ export const api = {
     invoke<AppSettings>("apply_boost_preset", { preset }),
   setGameBoostConfig: (gameId: string, profile: string, launchArgs: string) =>
     invoke<AppSettings>("set_game_boost_config", { gameId, profile, launchArgs }),
+  getGamingHealth: () => invoke<HealthItem[]>("get_gaming_health"),
+  openHealthPage: (id: string) => invoke<void>("open_health_page", { id }),
   getGamePerf: (gameId: string) => invoke<GamePerf>("get_game_perf", { gameId }),
   setGameAdjust: (gameId: string, on: boolean) => invoke<void>("set_game_adjust", { gameId, on }),
   applyWindowsGamingBaseline: () =>

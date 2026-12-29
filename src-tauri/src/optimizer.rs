@@ -52,6 +52,7 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 #[cfg(target_os = "windows")]
 mod journal;
 #[cfg(target_os = "windows")]
+pub(crate) use journal::on_battery;
 use journal::RegVal;
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -501,7 +502,7 @@ pub fn repair_gpu_preferences_once() {
 pub fn repair_gpu_preferences_once() {}
 
 #[cfg(target_os = "windows")]
-fn read_direct_flip_enabled() -> bool {
+pub(crate) fn read_direct_flip_enabled() -> bool {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     hkcu.open_subkey(r"Software\Microsoft\DirectX\UserGpuPreferences")
         .ok()
@@ -926,7 +927,7 @@ fn apply_game_mode_tweaks(enable_game_mode: bool, disable_dvr: bool, for_good: b
 }
 
 #[cfg(target_os = "windows")]
-fn read_windows_gaming_flags() -> (bool, bool) {
+pub(crate) fn read_windows_gaming_flags() -> (bool, bool) {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let game_mode = hkcu
         .open_subkey(r"Software\Microsoft\GameBar")
@@ -946,7 +947,7 @@ fn read_windows_gaming_flags() -> (bool, bool) {
     (game_mode, hags)
 }
 
-fn read_system_telemetry() -> (f32, f32, f32, f32) {
+pub(crate) fn read_system_telemetry() -> (f32, f32, f32, f32) {
     let mut sys = sys_monitor_mutex().lock().unwrap_or_else(|e| e.into_inner());
     sys.refresh_cpu_usage();
     sys.refresh_memory();
@@ -965,43 +966,6 @@ fn read_system_telemetry() -> (f32, f32, f32, f32) {
 }
 
 #[cfg(target_os = "windows")]
-fn compute_optimization_score(
-    game_mode: bool,
-    hags: bool,
-    direct_flip: bool,
-    power_name: &str,
-    ram_available_gb: f32,
-    ram_used_pct: f32,
-    active_boost: bool,
-) -> u32 {
-    let mut score = 0u32;
-    if game_mode {
-        score += 20;
-    }
-    if hags {
-        score += 15;
-    }
-    if direct_flip {
-        score += 25;
-    }
-    let power_l = power_name.to_ascii_lowercase();
-    if power_l.contains("performances") || power_l.contains("performance") || power_l.contains("ultime") {
-        score += 15;
-    } else {
-        score += 6;
-    }
-    if ram_available_gb >= 4.0 || ram_used_pct < 75.0 {
-        score += 15;
-    } else if ram_available_gb >= 2.0 {
-        score += 8;
-    }
-    if active_boost {
-        score += 10;
-    }
-    score.min(100)
-}
-
-#[cfg(target_os = "windows")]
 fn build_status_snapshot(rt: &OptimizerRuntime) -> BoostStatus {
     let (ram_used_pct, ram_available_gb, ram_total_gb, cpu_usage_pct) = read_system_telemetry();
     let power_plan_name = if journal::power_mode_changed() {
@@ -1013,16 +977,6 @@ fn build_status_snapshot(rt: &OptimizerRuntime) -> BoostStatus {
     let direct_flip_enabled = read_direct_flip_enabled();
     let mouse_accel_disabled = read_mouse_accel_disabled();
     let topology = detect_cpu_topology();
-    let optimization_score = compute_optimization_score(
-        game_mode_enabled,
-        hags_enabled,
-        direct_flip_enabled,
-        &power_plan_name,
-        ram_available_gb,
-        ram_used_pct,
-        rt.active,
-    );
-
     BoostStatus {
         active: rt.active,
         boosted_game: rt.boosted_game.clone(),
@@ -1038,7 +992,6 @@ fn build_status_snapshot(rt: &OptimizerRuntime) -> BoostStatus {
         game_mode_enabled,
         hags_enabled,
         last_boost_summary: rt.last_boost_summary.clone(),
-        optimization_score,
         direct_flip_enabled,
         mouse_accel_disabled,
         eco_qos_apps_count: rt.eco_qos_pids.len(),
@@ -1592,7 +1545,6 @@ pub fn get_boost_status() -> BoostStatus {
         game_mode_enabled: false,
         hags_enabled: false,
         last_boost_summary: "Kuro HyperBoost (Windows uniquement)".to_string(),
-        optimization_score: 0,
         direct_flip_enabled: false,
         mouse_accel_disabled: false,
         eco_qos_apps_count: 0,

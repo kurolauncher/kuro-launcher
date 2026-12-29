@@ -592,6 +592,7 @@ fn trigger_launch_boost_if_enabled(
 
 #[tauri::command(async)]
 pub fn launch_game(app: AppHandle, id: String, source: String, exe_path: Option<String>) -> Result<(), String> {
+    crate::launcher_close::note_launch();
     let result = launch_game_inner(app.clone(), id.clone(), source.clone(), exe_path);
     if result.is_ok() {
         let name = get_games_cached(&app).into_iter().find(|g| g.id == id).map(|g| g.name).unwrap_or_default();
@@ -726,8 +727,8 @@ fn launch_game_inner(
             resolved_exe.as_deref(),
             custom_args.as_deref(),
         )?;
-        if source == "riot" {
-            crate::riot_launch::follow(app.clone(), id.clone(), gname, resolved_exe);
+        if source == "riot" || source == "battlenet" {
+            crate::launch_follow::follow(app.clone(), id.clone(), gname, source.clone(), resolved_exe);
         }
         record_launch(&app, &id);
         return Ok(());
@@ -1439,6 +1440,7 @@ pub fn update_preferences(
     settings.minimize_on_launch = preferences.minimize_on_launch;
     settings.close_to_tray = preferences.close_to_tray;
     settings.close_launcher_after_launch = preferences.close_launcher_after_launch;
+    settings.launchers_kept_open = preferences.launchers_kept_open;
     settings.usage_stats = preferences.usage_stats;
     settings.process_poll_secs = preferences.process_poll_secs.clamp(2, 15);
     settings.auto_update = preferences.auto_update;

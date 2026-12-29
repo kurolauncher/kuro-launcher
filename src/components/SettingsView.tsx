@@ -159,6 +159,20 @@ const PALETTES: { id: AccentPalette; label: string; sw: string[] }[] = [
 ];
 
 
+/** Stores the backend can close (launcher_close.rs). */
+const CLOSABLE_STORES: [string, string][] = [
+  ["steam", "Steam"],
+  ["epic", "Epic Games"],
+  ["riot", "Riot"],
+  ["battlenet", "Battle.net"],
+  ["ubisoft", "Ubisoft"],
+  ["ea", "EA App"],
+  ["rockstar", "Rockstar"],
+  ["gog", "GOG Galaxy"],
+  ["xbox", "Xbox"],
+  ["hoyo", "HoYoPlay"],
+];
+
 function formatKeyEventToShortcut(e: KeyboardEvent): string | null {
   const ignored = new Set(["Control", "Shift", "Alt", "Meta", "OS"]);
   if (ignored.has(e.key)) return null;
@@ -2250,20 +2264,20 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {pick(
-                          "Fermer le launcher une fois le jeu lancé",
-                          "Close the launcher once the game is running",
-                          "Cerrar el launcher cuando el juego esté abierto",
-                          "Launcher schließen, sobald das Spiel läuft",
-                          "Zamknij launcher po uruchomieniu gry"
+                          "Fermer les launchers ouverts par Kuro",
+                          "Close launchers opened by Kuro",
+                          "Cerrar los launchers abiertos por Kuro",
+                          "Von Kuro geöffnete Launcher schließen",
+                          "Zamykaj launchery otwarte przez Kuro"
                         )}
                       </div>
                       <div className="text-xs text-white/50 mt-0.5 max-w-xl">
                         {pick(
-                          "Libère de la mémoire pendant la partie : Battle.net, GOG Galaxy, HoYoPlay et l'appli Xbox sont fermés 45 s après le lancement. Steam, Epic, EA, Ubisoft, Rockstar et Riot restent ouverts : leurs jeux en ont besoin (DRM, anti-triche, succès, sauvegardes cloud).",
-                          "Frees memory while you play: Battle.net, GOG Galaxy, HoYoPlay and the Xbox app close 45 s after the game starts. Steam, Epic, EA, Ubisoft, Rockstar and Riot stay open: their games need them (DRM, anti-cheat, achievements, cloud saves).",
-                          "Libera memoria: Battle.net, GOG Galaxy, HoYoPlay y la app de Xbox se cierran 45 s después. Steam, Epic, EA, Ubisoft, Rockstar y Riot siguen abiertos.",
-                          "Gibt Speicher frei: Battle.net, GOG Galaxy, HoYoPlay und die Xbox-App schließen 45 s nach dem Start. Steam, Epic, EA, Ubisoft, Rockstar und Riot bleiben offen.",
-                          "Zwalnia pamięć: Battle.net, GOG Galaxy, HoYoPlay i aplikacja Xbox zamykają się 45 s po starcie. Steam, Epic, EA, Ubisoft, Rockstar i Riot zostają otwarte."
+                          "Seulement s'il s'est ouvert avec le jeu, et sans jamais le forcer. Battle.net, HoYoPlay et Xbox se ferment pendant la partie, les autres 1 min après, une fois la sauvegarde cloud envoyée.",
+                          "Only if it opened with the game, and never by force. Battle.net, HoYoPlay and Xbox close while you play, the others 1 min after, once cloud saves are sent.",
+                          "Solo si se abrió con el juego y sin forzarlo nunca. Battle.net, HoYoPlay y Xbox se cierran durante la partida; los demás 1 min después, con la partida ya guardada en la nube.",
+                          "Nur wenn er mit dem Spiel geöffnet wurde, nie mit Gewalt. Battle.net, HoYoPlay und Xbox schließen während des Spiels, die anderen 1 Min. danach, wenn Cloud-Speicherstände übertragen sind.",
+                          "Tylko jeśli otworzył się razem z grą i nigdy na siłę. Battle.net, HoYoPlay i Xbox zamykają się podczas gry, pozostałe 1 min po niej, gdy zapisy trafią do chmury."
                         )}
                       </div>
                     </div>
@@ -2272,6 +2286,31 @@ export function SettingsView({
                       label={pick("Fermer le launcher", "Close launcher", "Cerrar launcher", "Launcher schließen", "Zamknij launcher")}
                       onChange={(next) => void onUpdatePreferences({ close_launcher_after_launch: next })}
                     />
+                    {settings.close_launcher_after_launch && (
+                      <div className="w-full flex flex-wrap gap-1.5">
+                        {CLOSABLE_STORES.map(([key, label]) => {
+                          const kept = settings.launchers_kept_open ?? [];
+                          const closes = !kept.includes(key);
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              aria-pressed={closes}
+                              onClick={() =>
+                                void onUpdatePreferences({
+                                  launchers_kept_open: closes ? [...kept, key] : kept.filter((k) => k !== key),
+                                })
+                              }
+                              className={`h-8 px-3 rounded-full text-xs font-semibold transition ${
+                                closes ? "bg-white text-zinc-950" : "bg-white/[0.06] text-white/50 hover:text-white"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">

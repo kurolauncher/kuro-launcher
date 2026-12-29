@@ -181,6 +181,8 @@ export interface LauncherPreferences {
   minimize_on_launch: boolean;
   close_to_tray?: boolean;
   close_launcher_after_launch?: boolean;
+  /** Stores left open all the same. */
+  launchers_kept_open?: string[];
   usage_stats?: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
@@ -216,6 +218,8 @@ export interface AppSettings {
   minimize_on_launch: boolean;
   close_to_tray?: boolean;
   close_launcher_after_launch?: boolean;
+  /** Stores left open all the same. */
+  launchers_kept_open?: string[];
   usage_stats?: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
@@ -417,7 +421,6 @@ export interface BoostStatus {
   game_mode_enabled: boolean;
   hags_enabled: boolean;
   last_boost_summary: string;
-  optimization_score: number;
   direct_flip_enabled: boolean;
   mouse_accel_disabled: boolean;
   eco_qos_apps_count: number;
