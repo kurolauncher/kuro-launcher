@@ -36,8 +36,8 @@ export const fr: Messages = {
     ram: "Comparatif RAM et détails",
     ramNote: "44,8 Mo contre 480 Mo sous Electron",
     explore: "Voir les fonctionnalités",
-    imageAlt: "Écran d'accueil du launcher Kuro avec le visuel d'ELDEN RING, la barre de favoris et Kuro Boost",
-    imageCaption: "Kuro Desktop — Accueil, diaporama de visuels HD, barre de favoris et Kuro Boost actif",
+    imageAlt: "Écran d'accueil du launcher Kuro avec le visuel d'ELDEN RING, le bouton Jouer et les jeux récents",
+    imageCaption: "Kuro Desktop — Accueil avec visuels HD, lancement en un clic et jeux récents",
     expand: "Agrandir",
   },
   stats: {
@@ -58,7 +58,7 @@ export const fr: Messages = {
         "Lancement en 1 clic, détection en temps réel du jeu en cours, fermeture propre des processus, jusqu'à 16 favoris dans la barre du haut, diaporamas de visuels HD et fiches de jeu complètes avec notes Metacritic et rareté mondiale des succès Steam.",
       ],
       cta: "Lire le guide de la bibliothèque",
-      alt: "Bibliothèque Kuro : visuel plein écran du jeu survolé au-dessus de la grille de jaquettes",
+      alt: "Bibliothèque Kuro : grille de jaquettes avec un filtre par boutique et des collections",
       caption: "Bibliothèque PC unifiée — Filtres par boutique, tri instantané et favoris",
     },
     boost: {
@@ -98,7 +98,7 @@ export const fr: Messages = {
         "Gardez un œil sur vos amis Steam en ligne et personnalisez votre profil : pseudo, avatar, bannière, couleur de l'anneau et statut.",
       ],
       cta: "Lire le guide du statut Discord",
-      alt: "Liste d'amis Kuro avec le statut en jeu et le changement de compte Steam",
+      alt: "Liste d'amis Kuro avec le jeu auquel joue chaque ami Steam",
       caption: "Statut Discord natif et social — Profil personnalisable et amis Steam en direct",
     },
   },

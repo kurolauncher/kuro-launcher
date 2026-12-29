@@ -10,7 +10,7 @@
     <a href="https://ko-fi.com/kurolauncher"><strong>Support on Ko-fi</strong></a>
   </p>
 
-  <img src="website/public/screenshots/kuro-hero.png" alt="Kuro home screen: the selected game in full art with a Play button and a row of recently played games" width="100%" />
+  <img src="website/public/screenshots/v2/kuro-hero.png" alt="Kuro home screen: the selected game in full art with a Play button and a row of recently played games" width="100%" />
 </div>
 
 ---
@@ -30,11 +30,11 @@ It is built with Tauri and Rust: a small native app, not an Electron wrapper.
 
 | Library | Clips |
 | :---: | :---: |
-| ![Library](website/public/screenshots/kuro-library.png) | ![Clips](website/public/screenshots/kuro-replay.png) |
+| ![Library](website/public/screenshots/v2/kuro-library.png) | ![Clips](website/public/screenshots/v2/kuro-replay.png) |
 | **Fullscreen mode** | **Boost** |
-| ![Fullscreen mode](website/public/screenshots/kuro-bigscreen.png) | ![Boost](website/public/screenshots/kuro-boost.png) |
-| **Friends and accounts** | **Activity and monthly recap** |
-| ![Friends](website/public/screenshots/kuro-social.png) | ![Monthly recap](website/public/screenshots/kuro-wrapped.png) |
+| ![Fullscreen mode](website/public/screenshots/v2/kuro-bigscreen.png) | ![Boost](website/public/screenshots/v2/kuro-boost.png) |
+| **Friends** | **Activity and monthly recap** |
+| ![Friends](website/public/screenshots/v2/kuro-social.png) | ![Monthly recap](website/public/screenshots/v2/kuro-wrapped.png) |
 
 ---
 

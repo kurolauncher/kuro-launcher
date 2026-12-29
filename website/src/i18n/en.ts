@@ -148,8 +148,8 @@ export const en: Messages = {
     ram: "RAM Comparison & Specs",
     ramNote: "44.8 MB vs 480 MB Electron",
     explore: "Explore features",
-    imageAlt: "Kuro Desktop game launcher home screen with ELDEN RING artwork, favorites bar and Kuro Boost",
-    imageCaption: "Kuro Desktop — Home screen, HD artwork slideshow, favorites bar, and active Kuro Boost",
+    imageAlt: "Kuro Desktop game launcher home screen with ELDEN RING artwork, a Play button and recently played games",
+    imageCaption: "Kuro Desktop — Home screen with HD artwork, one-click Play and recently played games",
     expand: "Expand",
   },
   stats: {
@@ -170,7 +170,7 @@ export const en: Messages = {
         "1-click launching, real-time running game detection, clean process termination, up to 16 quick favorites in the top bar, randomized HD backdrop slideshows, and full Game Dossiers with Metacritic scores and global Steam achievement rarity.",
       ],
       cta: "Read the Library guide",
-      alt: "Kuro library: hovered game in full screen art above the cover grid",
+      alt: "Kuro library: cover grid with a filter for each store and collections",
       caption: "Unified PC Library — Multi-store filters, instant sorting, and favorites",
     },
     boost: {
@@ -210,7 +210,7 @@ export const en: Messages = {
         "Keep an eye on your real-time online Steam friends dock and customize your profile via a clean pop-up: display name, avatar, banner, accent ring color, and custom status.",
       ],
       cta: "Read the Discord RPC guide",
-      alt: "Kuro friends list with in-game status and Steam account switcher",
+      alt: "Kuro friends list with the game each Steam friend is playing",
       caption: "Native Discord RPC & Social — Profile customization and live Steam friends",
     },
   },

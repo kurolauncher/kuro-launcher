@@ -118,7 +118,7 @@ async function main() {
       html = html.replace(
         "</title>",
         `</title>
-    <link rel="preload" as="image" type="image/webp" href="${basePath}screenshots/kuro-hero.webp" imagesrcset="${basePath}screenshots/kuro-hero-640.webp 640w, ${basePath}screenshots/kuro-hero-960.webp 960w, ${basePath}screenshots/kuro-hero.webp 1360w" imagesizes="(min-width: 1180px) 1056px, 92vw" fetchpriority="high" />`
+    <link rel="preload" as="image" type="image/webp" href="${basePath}screenshots/v2/kuro-hero.webp" imagesrcset="${basePath}screenshots/v2/kuro-hero-640.webp 640w, ${basePath}screenshots/v2/kuro-hero-960.webp 960w, ${basePath}screenshots/v2/kuro-hero.webp 1360w" imagesizes="(min-width: 1180px) 1056px, 92vw" fetchpriority="high" />`
       );
     }
 
@@ -130,7 +130,7 @@ async function main() {
 
   // sitemap.xml, with the screenshots attached to the home page for Google Images
   const homeImages = ["kuro-hero", "kuro-library", "kuro-replay", "kuro-boost", "kuro-wrapped", "kuro-social", "kuro-bigscreen"]
-    .map((n) => `\n    <image:image><image:loc>${feed.home}screenshots/${n}.png</image:loc></image:image>`)
+    .map((n) => `\n    <image:image><image:loc>${feed.home}screenshots/v2/${n}.png</image:loc></image:image>`)
     .join("");
   const urlNodes = routes
     .map(
@@ -282,6 +282,7 @@ https://:version.:project.pages.dev/*
 /download https://github.com/Kurolauncher/kuro-launcher/releases/latest 302
 /blog/all-games /blog/all-games-one-launcher/ 301
 /about / 301
+/screenshots/:file /screenshots/v2/:file 301
 `
   );
 

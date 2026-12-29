@@ -36,8 +36,8 @@ export const de: Messages = {
     ram: "RAM-Vergleich und Details",
     ramNote: "44,8 MB statt 480 MB mit Electron",
     explore: "Funktionen ansehen",
-    imageAlt: "Startseite des Kuro Launchers mit ELDEN-RING-Artwork, Favoritenleiste und Kuro Boost",
-    imageCaption: "Kuro Desktop — Startseite, HD-Artwork-Diashow, Favoritenleiste und aktiver Kuro Boost",
+    imageAlt: "Startseite des Kuro Launchers mit ELDEN-RING-Artwork, Spielen-Button und zuletzt gespielten Spielen",
+    imageCaption: "Kuro Desktop — Startseite mit HD-Artworks, Start per Klick und zuletzt gespielten Spielen",
     expand: "Vergrößern",
   },
   stats: {
@@ -58,7 +58,7 @@ export const de: Messages = {
         "Start mit 1 Klick, Erkennung laufender Spiele in Echtzeit, sauberes Beenden von Prozessen, bis zu 16 Favoriten in der oberen Leiste, HD-Hintergründe als Diashow und ausführliche Spielseiten mit Metacritic-Wertung und weltweiter Seltenheit der Steam-Errungenschaften.",
       ],
       cta: "Zum Bibliotheks-Guide",
-      alt: "Kuro-Bibliothek: Artwork des ausgewählten Spiels über dem Cover-Raster",
+      alt: "Kuro-Bibliothek: Cover-Raster mit Filtern für jeden Store und Sammlungen",
       caption: "Gemeinsame PC-Bibliothek — Store-Filter, sofortiges Sortieren und Favoriten",
     },
     boost: {
@@ -98,7 +98,7 @@ export const de: Messages = {
         "Behalte deine Steam-Freunde live im Blick und passe dein Profil an: Anzeigename, Avatar, Banner, Farbe des Rings und eigener Status.",
       ],
       cta: "Zum Guide für den Discord-Status",
-      alt: "Freundesliste in Kuro mit Spielstatus und Wechsel des Steam-Kontos",
+      alt: "Freundesliste in Kuro mit dem Spiel, das jeder Steam-Freund gerade spielt",
       caption: "Nativer Discord-Status — Profil anpassen und Steam-Freunde live sehen",
     },
   },

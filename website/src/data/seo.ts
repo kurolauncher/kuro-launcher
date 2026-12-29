@@ -234,10 +234,10 @@ const SOFTWARE_APP = {
   installUrl: KURO_LINKS.release,
   image: COVER_IMAGE.url,
   screenshot: [
-    absoluteUrl("screenshots/kuro-hero.png"),
-    absoluteUrl("screenshots/kuro-library.png"),
-    absoluteUrl("screenshots/kuro-replay.png"),
-    absoluteUrl("screenshots/kuro-boost.png"),
+    absoluteUrl("screenshots/v2/kuro-hero.png"),
+    absoluteUrl("screenshots/v2/kuro-library.png"),
+    absoluteUrl("screenshots/v2/kuro-replay.png"),
+    absoluteUrl("screenshots/v2/kuro-boost.png"),
   ],
   offers: {
     "@type": "Offer",

@@ -36,8 +36,8 @@ export const es: Messages = {
     ram: "Comparativa de RAM y detalles",
     ramNote: "44,8 MB frente a 480 MB con Electron",
     explore: "Ver las funciones",
-    imageAlt: "Pantalla de inicio de Kuro con el arte de ELDEN RING, la barra de favoritos y Kuro Boost",
-    imageCaption: "Kuro Desktop — Inicio, pase de imágenes HD, barra de favoritos y Kuro Boost activo",
+    imageAlt: "Pantalla de inicio de Kuro con el arte de ELDEN RING, el botón Jugar y los juegos recientes",
+    imageCaption: "Kuro Desktop — Inicio con arte HD, inicio en un clic y juegos recientes",
     expand: "Ampliar",
   },
   stats: {
@@ -58,7 +58,7 @@ export const es: Messages = {
         "Inicio con 1 clic, detección en tiempo real del juego abierto, cierre limpio de procesos, hasta 16 favoritos en la barra superior, fondos HD en pase de imágenes y fichas completas con notas de Metacritic y rareza mundial de los logros de Steam.",
       ],
       cta: "Leer la guía de la biblioteca",
-      alt: "Biblioteca de Kuro: arte del juego seleccionado sobre la cuadrícula de portadas",
+      alt: "Biblioteca de Kuro: cuadrícula de portadas con un filtro por tienda y colecciones",
       caption: "Biblioteca de PC unificada — Filtros por tienda, orden instantáneo y favoritos",
     },
     boost: {
@@ -98,7 +98,7 @@ export const es: Messages = {
         "Ten a la vista a tus amigos de Steam conectados y personaliza tu perfil: nombre, avatar, banner, color del anillo y estado.",
       ],
       cta: "Leer la guía del estado de Discord",
-      alt: "Lista de amigos de Kuro con el estado en juego y el cambio de cuenta de Steam",
+      alt: "Lista de amigos de Kuro con el juego al que juega cada amigo de Steam",
       caption: "Estado de Discord nativo — Perfil personalizable y amigos de Steam en directo",
     },
   },
