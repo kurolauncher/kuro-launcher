@@ -203,6 +203,9 @@ pub struct CaptureSettings {
     /// after the usual mix, to set their volumes when editing.
     #[serde(default)]
     pub separate_audio: bool,
+    /// Windows: what the game plays, not Discord or music (system_sound.rs).
+    #[serde(default)]
+    pub game_sound_only: bool,
     #[serde(default)]
     pub max_storage_gb: u32,
     #[serde(default = "default_true")]
@@ -246,6 +249,7 @@ impl Default for CaptureSettings {
             mic_device: default_mic_device(),
             mic_noise_suppression: true,
             separate_audio: false,
+            game_sound_only: false,
             max_storage_gb: 0,
             overlay_enabled: true,
             overlay_position: default_overlay_position(),
@@ -608,6 +612,8 @@ pub struct CaptureTest {
     pub encoder: String,
     /// "ok" or "black".
     pub video: String,
+    /// The sound is the game's alone, not the whole PC's.
+    pub game_sound: bool,
     /// "ok", "silent" (recorded, but nothing heard), "missing" or "off".
     pub sound: String,
     /// "ok", "missing" or "off".

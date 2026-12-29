@@ -6,13 +6,13 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[cfg(target_os = "windows")]
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 #[cfg(not(target_os = "windows"))]
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::HWND;
 #[cfg(target_os = "windows")]
@@ -545,6 +545,7 @@ fn start_cs2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
         let Ok(listener) = TcpListener::bind("127.0.0.1:47892") else {
             return;
         };
+        prepare_gsi(&app);
         let mut round = Cs2Round::default();
 
         for stream in listener.incoming().flatten() {
@@ -564,6 +565,9 @@ fn start_cs2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
             let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else {
                 continue;
             };
+            if !gsi_allowed(&json) {
+                continue;
+            }
             let min_kills = settings.capture.valorant_min_kills.max(2);
             let kills_before = round.kill_times.len();
             let clip = round.update(&json, SystemTime::now(), min_kills);
@@ -717,6 +721,7 @@ fn start_dota2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
         let mut prev_kills: Option<u64> = None;
         let mut recent_kill_times: Vec<Instant> = Vec::new();
         let mut last_streak: u64 = 0;
+        prepare_gsi(&app);
 
         for stream in listener.incoming().flatten() {
             let mut stream = stream;
@@ -737,6 +742,9 @@ fn start_dota2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
             let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else {
                 continue;
             };
+            if !gsi_allowed(&json) {
+                continue;
+            }
 
             let provider_id = json
                 .get("provider")
@@ -819,6 +827,7 @@ fn start_dota2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
 /// At startup: CS2 auto-clips on (once, like Medal), and Kuro's GSI config
 /// kept up to date in the game folder (official Valve integration, VAC-safe).
 pub fn ensure_cs2_gsi(app: &AppHandle) {
+    prepare_gsi(app);
     let edit = lock_settings();
     let mut settings = load_settings(app);
     if !settings.capture.cs2_auto_enabled_once {
@@ -829,6 +838,57 @@ pub fn ensure_cs2_gsi(app: &AppHandle) {
     drop(edit);
     if settings.capture.auto_clip_cs2_gsi {
         let _ = install_cs2_gsi_config();
+    }
+}
+
+/// Secret written in the games' config files and sent back with every event:
+/// a web page or another program can't make up kills.
+static GSI_TOKEN: OnceLock<String> = OnceLock::new();
+/// A config file just got its token: a game already open still sends none.
+static GSI_JUST_UPDATED: AtomicBool = AtomicBool::new(false);
+
+fn gsi_token() -> &'static str {
+    GSI_TOKEN.get_or_init(|| uuid::Uuid::new_v4().simple().to_string())
+}
+
+/// Reads the token (or makes it), then gives it to configs from older versions.
+/// Once: the callers wait for the first one.
+fn prepare_gsi(app: &AppHandle) {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| load_gsi_token(app));
+}
+
+fn load_gsi_token(app: &AppHandle) {
+    if let Ok(path) = app.path().app_config_dir().map(|d| d.join("gsi_token")) {
+        match fs::read_to_string(&path).ok().filter(|t| t.len() == 32) {
+            Some(token) => {
+                let _ = GSI_TOKEN.set(token);
+            }
+            None => {
+                let _ = fs::write(&path, gsi_token());
+            }
+        }
+    }
+    for (appid, folder, install) in [
+        ("730", "game/csgo/cfg", install_cs2_gsi_config as fn() -> Result<String, String>),
+        ("570", "game/dota/cfg/gamestate_integration", install_dota2_gsi_config),
+    ] {
+        let config = scan_steam_games()
+            .into_iter()
+            .find(|g| g.id == appid)
+            .and_then(|g| g.install_dir)
+            .map(|d| PathBuf::from(d).join(folder).join("gamestate_integration_steamlauncher.cfg"));
+        if config.and_then(|p| fs::read_to_string(p).ok()).is_some_and(|raw| !raw.contains(gsi_token())) {
+            GSI_JUST_UPDATED.store(true, Ordering::Relaxed);
+            let _ = install();
+        }
+    }
+}
+
+fn gsi_allowed(json: &serde_json::Value) -> bool {
+    match json["auth"]["token"].as_str() {
+        Some(token) => token == gsi_token(),
+        None => GSI_JUST_UPDATED.load(Ordering::Relaxed),
     }
 }
 
@@ -848,6 +908,10 @@ pub fn install_cs2_gsi_config() -> Result<String, String> {
     let content = r#""SteamLauncher Auto-Clip"
 {
     "uri" "http://127.0.0.1:47892"
+    "auth"
+    {
+        "token" "KURO_TOKEN"
+    }
     "timeout" "5.0"
     "buffer" "0.05"
     "throttle" "0.05"
@@ -864,7 +928,7 @@ pub fn install_cs2_gsi_config() -> Result<String, String> {
     }
 }
 "#;
-    fs::write(&cfg_path, content)
+    fs::write(&cfg_path, content.replace("KURO_TOKEN", gsi_token()))
         .map_err(|e| crate::tr!("Impossible d'écrire la config GSI: {e}", "Couldn't write the GSI config: {e}"))?;
     Ok(cfg_path.to_string_lossy().to_string())
 }
@@ -888,6 +952,10 @@ pub fn install_dota2_gsi_config() -> Result<String, String> {
     let content = r#""SteamLauncher Dota 2 Auto-Clip"
 {
     "uri" "http://127.0.0.1:47893"
+    "auth"
+    {
+        "token" "KURO_TOKEN"
+    }
     "timeout" "5.0"
     "buffer" "0.1"
     "throttle" "0.5"
@@ -900,7 +968,7 @@ pub fn install_dota2_gsi_config() -> Result<String, String> {
     }
 }
 "#;
-    fs::write(&cfg_path, content)
+    fs::write(&cfg_path, content.replace("KURO_TOKEN", gsi_token()))
         .map_err(|e| crate::tr!("Impossible d'écrire la config GSI Dota 2: {e}", "Couldn't write the Dota 2 GSI config: {e}"))?;
     Ok(cfg_path.to_string_lossy().to_string())
 }

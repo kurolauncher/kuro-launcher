@@ -203,11 +203,19 @@ function TestResult({ test }: { test: CaptureTest | { error: string } }) {
           }
     );
     if (test.sound === "ok") {
-      lines.push({ good: true, text: pick("Le son marche", "Sound works", "El sonido funciona", "Ton funktioniert", "Dźwięk działa") });
+      lines.push({ good: true, text: test.game_sound
+          ? pick("Le son du jeu marche", "Game sound works", "El sonido del juego funciona", "Spielton funktioniert", "Dźwięk gry działa")
+          : pick("Le son du PC marche", "PC sound works", "El sonido del PC funciona", "PC-Ton funktioniert", "Dźwięk komputera działa") });
     } else if (test.sound === "silent") {
       lines.push({
         good: false,
-        text: pick(
+        text: test.game_sound ? pick(
+          "Le jeu n'a fait aucun bruit pendant le test",
+          "The game made no sound during the test",
+          "El juego no hizo ruido durante la prueba",
+          "Das Spiel war während des Tests stumm",
+          "Gra nie wydała dźwięku podczas testu"
+        ) : pick(
           "Aucun son entendu : monte le volume du PC ou choisis une autre source dans les réglages",
           "No sound heard: turn the PC's volume up or pick another source in the settings",
           "No se oye nada: sube el volumen del PC o elige otra fuente en los ajustes",

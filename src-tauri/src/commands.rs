@@ -2766,6 +2766,8 @@ pub fn update_capture_settings(
     }
     let clips_toggled = prev.capture.clips_enabled != capture_settings.clips_enabled;
     crate::voice::apply(&app, capture_settings.voice_commands);
+    #[cfg(target_os = "windows")]
+    crate::system_sound::set_game_only(capture_settings.game_sound_only);
 
     let next = {
         let _edit = lock_settings();

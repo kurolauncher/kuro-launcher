@@ -42,6 +42,7 @@ const SETTINGS: SettingEntry[] = [
   { tab: "captures", fold: "files", label: ["Suppression de bruit du microphone", "Microphone noise suppression", "Supresión de ruido del micrófono", "Mikrofon-Rauschunterdrückung"], words: "mic" },
   { tab: "captures", fold: "files", label: ["Limite de stockage automatique", "Automatic storage limit", "Límite de almacenamiento automático", "Automatisches Speicherlimit"], words: "disk space gb cleanup" },
   { tab: "captures", fold: "files", label: ["Son de confirmation", "Confirmation sound", "Sonido de confirmación", "Bestätigungston"], words: "chime audio" },
+  { tab: "captures", fold: "files", label: ["Son du jeu seul", "Game sound only", "Solo el sonido del juego", "Nur Spielton", "Tylko dźwięk gry"], words: "discord music audio clip" },
   { tab: "captures", fold: "files", label: ["Jeu et micro sur des pistes séparées", "Game and mic on separate tracks", "Juego y micro en pistas separadas", "Spiel und Mikro auf eigenen Spuren", "Gra i mikrofon na osobnych ścieżkach"], words: "audio sound track edit montage volume" },
   { tab: "captures", fold: "files", label: ["Commandes vocales", "Voice commands", "Comandos de voz", "Sprachbefehle", "Polecenia głosowe"], words: "kuro clip speech microphone", needs: "windows" },
   { tab: "captures", fold: "autoclip", label: ["Auto-Clip sur succès Steam", "Auto-Clip on Steam achievement", "Auto-Clip al desbloquear logro Steam", "Auto-Clip bei Steam-Erfolg"], words: "autoclip" },

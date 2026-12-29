@@ -25,6 +25,17 @@ pub fn add_game_pids(pids: impl IntoIterator<Item = u32>) {
     GAME_PIDS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).extend(pids);
 }
 
+/// Those still running.
+#[cfg(target_os = "windows")]
+pub fn game_pids() -> HashSet<u32> {
+    let mut pids = GAME_PIDS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    if !pids.is_empty() {
+        let running = crate::proc_scan::processes();
+        pids.retain(|pid| running.iter().any(|p| p.pid == *pid));
+    }
+    pids
+}
+
 /// No game running any more: nothing to follow.
 pub fn clear() {
     *GAME_PIDS.lock().unwrap_or_else(|e| e.into_inner()) = None;

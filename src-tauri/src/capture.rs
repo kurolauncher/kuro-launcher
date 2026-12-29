@@ -905,7 +905,9 @@ fn audio_graph(
     separate: bool,
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
     let mic_filter = if mic_ns { ",highpass=f=80,afftdn=nf=-25" } else { "" };
-    let norm = "aresample=async=1:first_pts=0,aformat=channel_layouts=stereo";
+    // async=1000: a USB mic's clock drifts (up to 360 ms an hour), stretched
+    // back a little at a time. async=1 only acts past 100 ms, with a jump.
+    let norm = "aresample=async=1000:first_pts=0,aformat=channel_layouts=stereo";
     // The microphone first: it takes a while to open, and the PC's sound must
     // start as close as possible to the first frame.
     let mut inputs = Vec::new();
@@ -1269,6 +1271,8 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
     let sys_audio = resolve_system_audio_device(&cap_cfg.audio_device, &available_devs);
     let mic_audio = resolve_mic_device(&cap_cfg.mic_device, &available_devs, sys_audio.as_deref());
 
+    #[cfg(target_os = "windows")]
+    crate::system_sound::set_game_only(cap_cfg.game_sound_only);
     let pipelines = build_video_pipelines(
         fps,
         &cap_cfg.codec,
@@ -1833,11 +1837,16 @@ pub fn test_capture(app: &AppHandle) -> Result<crate::models::CaptureTest, Strin
     }
     let _ = app.emit("replay-status-changed", get_replay_status(app));
     let (black, loudest) = result?;
+    #[cfg(target_os = "windows")]
+    let game_sound = crate::system_sound::records_game_only();
+    #[cfg(not(target_os = "windows"))]
+    let game_sound = false;
 
     let capture = load_settings(app).capture;
     let off = |device: &str| matches!(device.trim().to_ascii_lowercase().as_str(), "" | "none");
     Ok(crate::models::CaptureTest {
         encoder: status.encoder,
+        game_sound,
         video: if black { "black" } else { "ok" }.to_string(),
         sound: if off(&capture.audio_device) {
             "off"
