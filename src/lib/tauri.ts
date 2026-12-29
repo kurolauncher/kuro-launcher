@@ -129,6 +129,13 @@ export interface GameDlssInfo {
 }
 
 /** Installed version info for the details page. */
+/** Performance settings of one game (Windows). */
+export interface GamePerf {
+  adjust_game: boolean;
+  /** Watches the game: its process is then never touched. */
+  anti_cheat: string | null;
+}
+
 export interface GameInstallInfo {
   build_id: string | null;
   last_updated: number | null;
@@ -304,6 +311,8 @@ export const api = {
     invoke<AppSettings>("apply_boost_preset", { preset }),
   setGameBoostConfig: (gameId: string, profile: string, launchArgs: string) =>
     invoke<AppSettings>("set_game_boost_config", { gameId, profile, launchArgs }),
+  getGamePerf: (gameId: string) => invoke<GamePerf>("get_game_perf", { gameId }),
+  setGameAdjust: (gameId: string, on: boolean) => invoke<void>("set_game_adjust", { gameId, on }),
   applyWindowsGamingBaseline: () =>
     invoke<BoostStatus>("apply_windows_gaming_baseline"),
   runManualBoost: () => invoke<BoostStatus>("run_manual_boost"),

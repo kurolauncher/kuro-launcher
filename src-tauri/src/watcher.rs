@@ -2198,9 +2198,11 @@ pub fn start_background_watcher(app: AppHandle) {
                 crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
                 active_game_name.as_deref().filter(|_| active_on_status),
             );
-            if let Some(effective_boost) =
+            if let Some(mut effective_boost) =
                 optimizer::resolve_effective_boost_settings(&settings.boost, active_override)
             {
+                effective_boost.adjust_game =
+                    active_game_obj.is_some_and(|g| settings.adjusted_games.contains(&g.id));
                 if let Some(ref gname) = active_game_name {
                     optimizer::maintain_boost_for_running_game(
                         &effective_boost,

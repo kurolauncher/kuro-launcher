@@ -7,7 +7,7 @@ import {
   installPendingUpdate,
   useUpdaterStatus,
 } from "../lib/updater";
-import { CorbelSwitch } from "./SettingsView";
+import { CorbelSwitch } from "./CorbelSwitch";
 import type { UpdateChannel } from "../types";
 
 /** Settings → System: silent auto-update toggle, current version and manual check. */

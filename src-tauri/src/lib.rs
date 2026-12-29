@@ -15,6 +15,7 @@ mod extra_launchers;
 mod focus_log;
 mod game_scan;
 mod fortnite;
+mod game_perf;
 mod gamepad;
 #[macro_use]
 mod i18n;
@@ -95,6 +96,7 @@ pub fn run() {
             let handle = app.handle().clone();
             let settings = storage::load_settings(&handle);
             i18n::set_language(&settings.language);
+            optimizer::recover_after_crash(&handle);
             let _ = capture::sync_global_shortcuts(&handle, &settings.capture);
             gamepad::apply_settings(settings.gamepad_enabled, settings.gamepad_home_shortcut);
             gamepad::start_gamepad_thread(handle.clone());
@@ -205,6 +207,8 @@ pub fn run() {
             get_discord_rpc_status,
             send_capture_to_discord_webhook,
             get_boost_status,
+            game_perf::get_game_perf,
+            game_perf::set_game_adjust,
             update_boost_settings,
             apply_boost_preset,
             set_game_boost_config,

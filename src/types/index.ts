@@ -366,7 +366,6 @@ export interface BoostSettings {
   cpu_sets_optimization: boolean;
   eco_qos_background: boolean;
   pro_balance_dynamic: boolean;
-  high_res_timer: boolean;
   directx_gpu_optimizations: boolean;
   trim_ram_on_launch: boolean;
   throttle_background_apps: boolean;
@@ -402,8 +401,6 @@ export interface BoostStatus {
   hags_enabled: boolean;
   last_boost_summary: string;
   optimization_score: number;
-  timer_resolution_ms: number;
-  timer_boost_active: boolean;
   direct_flip_enabled: boolean;
   mouse_accel_disabled: boolean;
   eco_qos_apps_count: number;
@@ -471,7 +468,6 @@ export interface PlatformInfo {
   os: "windows" | "macos" | "linux";
   launchers: GameSource[];
   hyperboost: boolean;
-  timer_resolution: boolean;
   directx: boolean;
   windows_game_mode: boolean;
   game_dvr: boolean;
