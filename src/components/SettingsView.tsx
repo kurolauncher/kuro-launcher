@@ -1897,15 +1897,15 @@ export function SettingsView({
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-white">
-                        {pick("Kuro Reel après Fortnite", "Kuro Reel after Fortnite", "Kuro Reel tras Fortnite", "Kuro Reel nach Fortnite", "Kuro Reel po Fortnite")}
+                        {pick("Kuro Reel après chaque session", "Kuro Reel after each session", "Kuro Reel tras cada sesión", "Kuro Reel nach jeder Session", "Kuro Reel po każdej sesji")}
                       </div>
                       <div className="text-xs text-white/50 mt-0.5 max-w-xl">
                         {pick(
-                          "Quand tu fermes Fortnite, Kuro monte tes meilleurs moments en une vidéo verticale, prête à poster. Tout se fait sur ton PC.",
-                          "When you close Fortnite, Kuro cuts your best moments into a vertical video, ready to post. It all happens on your PC.",
-                          "Al cerrar Fortnite, Kuro monta tus mejores momentos en un vídeo vertical, listo para publicar. Todo en tu PC.",
-                          "Wenn du Fortnite schließt, schneidet Kuro deine besten Momente zu einem Hochkant-Video, bereit zum Posten. Alles auf deinem PC.",
-                          "Gdy zamkniesz Fortnite, Kuro zmontuje najlepsze momenty w pionowy film gotowy do publikacji. Wszystko na twoim komputerze."
+                          "Quand tu fermes ton jeu, Kuro monte tes meilleurs moments en une vidéo verticale, prête à poster. Tout se fait sur ton PC.",
+                          "When you close your game, Kuro cuts your best moments into a vertical video, ready to post. It all happens on your PC.",
+                          "Al cerrar el juego, Kuro monta tus mejores momentos en un vídeo vertical, listo para publicar. Todo en tu PC.",
+                          "Wenn du dein Spiel schließt, schneidet Kuro deine besten Momente zu einem Hochkant-Video, bereit zum Posten. Alles auf deinem PC.",
+                          "Gdy zamkniesz grę, Kuro zmontuje najlepsze momenty w pionowy film gotowy do publikacji. Wszystko na twoim komputerze."
                         )}
                       </div>
                     </div>

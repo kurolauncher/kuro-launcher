@@ -88,6 +88,14 @@ struct CaptureMetaEntry {
     custom_title: Option<String>,
     #[serde(default)]
     markers: Vec<ClipMarker>,
+    /// When the footage starts (unix seconds). Set only when the markers are
+    /// at the very moment of the events: what a reel can be cut from.
+    #[serde(default)]
+    footage_start: Option<f64>,
+}
+
+fn unix_secs(t: SystemTime) -> f64 {
+    t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()
 }
 
 static REPLAY_STATE: OnceLock<Mutex<ReplayState>> = OnceLock::new();
@@ -1690,6 +1698,7 @@ pub fn set_event_markers(app: &AppHandle, path: &str, label: &str, at: &[SystemT
             for t in &times {
                 insert_marker(&mut entry.markers, *t, label, "autoclip");
             }
+            entry.footage_start = clip.segments.first().map(|s| unix_secs(s.start));
             changed = Some(entry.markers.clone());
         }
     });
@@ -1820,10 +1829,12 @@ pub fn save_replay_clip_with_meta(
                 });
             }
 
+            let footage_start = chosen.first().filter(|_| auto_captured && !stand_in).map(|s| unix_secs(s.start));
             save_meta_entry(
                 &out_dir,
                 &filename,
                 CaptureMetaEntry {
+                    footage_start,
                     game_name: resolved_game.clone(),
                     auto_captured,
                     trigger_label: trigger_label.clone(),
@@ -1857,6 +1868,7 @@ pub fn save_replay_clip_with_meta(
 
             let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
             Ok(CaptureItem {
+                footage_start,
                 id: filename.clone(),
                 filename,
                 path: out_path.to_string_lossy().to_string(),
@@ -2137,6 +2149,7 @@ pub fn trim_clip(
         &base,
         &filename,
         CaptureMetaEntry {
+            footage_start: None,
             game_name: game_name.clone(),
             auto_captured: false,
             trigger_label: Some(crate::tr!("Découpé", "Trimmed")),
@@ -2148,6 +2161,7 @@ pub fn trim_clip(
 
     let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     Ok(CaptureItem {
+        footage_start: None,
         id: filename.clone(),
         filename,
         path: out_path.to_string_lossy().to_string(),
@@ -2183,6 +2197,7 @@ pub(crate) fn register_capture(
         &captures_dir(app)?,
         filename,
         CaptureMetaEntry {
+            footage_start: None,
             game_name: game_name.clone(),
             auto_captured: false,
             trigger_label: Some(label.to_string()),
@@ -2192,6 +2207,7 @@ pub(crate) fn register_capture(
         },
     );
     Ok(CaptureItem {
+        footage_start: None,
         id: filename.to_string(),
         filename: filename.to_string(),
         path: path.to_string_lossy().to_string(),
@@ -2353,6 +2369,7 @@ pub fn capture_clip_frame(
         &base,
         &filename,
         CaptureMetaEntry {
+            footage_start: None,
             game_name: game_name.clone(),
             auto_captured: false,
             trigger_label: Some(crate::tr!("Image du clip", "Clip frame")),
@@ -2371,6 +2388,7 @@ pub fn capture_clip_frame(
 
     let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     Ok(CaptureItem {
+        footage_start: None,
         id: filename.clone(),
         filename,
         path: out_path.to_string_lossy().to_string(),
@@ -2478,6 +2496,7 @@ pub fn compress_for_discord(app: &AppHandle, path: String) -> Result<CaptureItem
         &base,
         &filename,
         CaptureMetaEntry {
+            footage_start: None,
             game_name: game_name.clone(),
             auto_captured: false,
             trigger_label: Some("Discord <10Mo".to_string()),
@@ -2489,6 +2508,7 @@ pub fn compress_for_discord(app: &AppHandle, path: String) -> Result<CaptureItem
 
     let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     Ok(CaptureItem {
+        footage_start: None,
         id: filename.clone(),
         filename,
         path: out_path.to_string_lossy().to_string(),
@@ -3134,6 +3154,7 @@ pub fn take_screenshot(app: &AppHandle) -> Result<CaptureItem, String> {
             &out_dir,
             &filename,
             CaptureMetaEntry {
+                footage_start: None,
                 game_name: game_name.clone(),
                 auto_captured: false,
                 trigger_label: None,
@@ -3147,6 +3168,7 @@ pub fn take_screenshot(app: &AppHandle) -> Result<CaptureItem, String> {
 
     let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     Ok(CaptureItem {
+        footage_start: None,
         id: filename.clone(),
         filename,
         path: out_path.to_string_lossy().to_string(),
@@ -3215,6 +3237,7 @@ pub fn list_captures(app: &AppHandle) -> Vec<CaptureItem> {
             pinned: cap_meta.map(|m| m.pinned).unwrap_or(false),
             custom_title: cap_meta.and_then(|m| m.custom_title.clone()),
             markers: cap_meta.map(|m| m.markers.clone()).unwrap_or_default(),
+            footage_start: cap_meta.and_then(|m| m.footage_start),
         });
     }
 

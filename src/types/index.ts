@@ -148,7 +148,7 @@ export interface CaptureSettings {
   sound_feedback: boolean;
   voice_commands?: boolean;
   auto_clip_fortnite?: boolean;
-  /** Kuro Reel: made by itself once Fortnite closes. */
+  /** Kuro Reel: made by itself once the game closes. */
   reel_auto?: boolean;
   /** Music file of the reels ("" = the game's sound alone). */
   reel_music?: string;
@@ -304,6 +304,8 @@ export interface CaptureItem {
   pinned: boolean;
   custom_title: string | null;
   markers: ClipMarker[];
+  /** Set when the markers are exact: the clip can go in a Kuro Reel. */
+  footage_start?: number | null;
 }
 
 export interface CaptureTest {

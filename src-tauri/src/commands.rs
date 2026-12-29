@@ -2691,10 +2691,10 @@ pub fn copy_capture_to_clipboard(app: AppHandle, path: String) -> Result<(), Str
     capture::copy_capture_to_clipboard(&app, path)
 }
 
-/// A vertical video of the last Fortnite session's best clips.
+/// A vertical video of the best clips of the last session (of `game`, if given).
 #[tauri::command(async)]
-pub fn create_reel(app: AppHandle) -> Result<CaptureItem, String> {
-    crate::reel::create(&app, None)
+pub fn create_reel(app: AppHandle, game: Option<String>) -> Result<CaptureItem, String> {
+    crate::reel::create_last(&app, game.as_deref())
 }
 
 #[tauri::command(async)]

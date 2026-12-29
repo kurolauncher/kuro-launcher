@@ -1221,6 +1221,7 @@ fn reconcile_valorant_match(app: &AppHandle) {
 
     let clips = std::mem::take(&mut *VALORANT_LIVE_CLIPS.lock().unwrap_or_else(|e| e.into_inner()));
     let (mut removed, mut renamed, mut added) = (0, 0, 0);
+    let mut checked: Vec<String> = Vec::new();
     let mut kept: Vec<(String, SystemTime, SystemTime)> = Vec::new();
     for (path, from, until) in clips {
         let real = kills.iter().any(|k| *k + Duration::from_secs(2) >= from && *k <= until + Duration::from_secs(2));
@@ -1243,6 +1244,7 @@ fn reconcile_valorant_match(app: &AppHandle) {
                 crate::capture::set_clip_label(app, path, &label);
                 let exact: Vec<SystemTime> = kills.iter().filter(|k| **k >= first && **k <= last).copied().collect();
                 crate::capture::set_event_markers(app, path, "Kill", &exact);
+                checked.push(path.clone());
                 renamed += 1;
                 continue;
             }
@@ -1260,6 +1262,14 @@ fn reconcile_valorant_match(app: &AppHandle) {
                     removed += 1;
                 }
             }
+        }
+    }
+    // Clips with fewer kills than were read live: only the real ones stay marked.
+    for (path, from, until) in kept.iter().filter(|(p, _, _)| !checked.contains(p)) {
+        let exact: Vec<SystemTime> = kills.iter().filter(|k| *k >= from && *k <= until).copied().collect();
+        if !exact.is_empty() {
+            crate::capture::set_clip_label(app, path, &kill_chain_label(exact.len() as u64));
+            crate::capture::set_event_markers(app, path, "Kill", &exact);
         }
     }
     let line = format!(
@@ -1762,12 +1772,34 @@ struct FortniteWatcher {
     /// Fortnite closed: keep looking for the last replay a little longer.
     ended_at: Option<Instant>,
     processed: HashSet<PathBuf>,
-    /// The session's clips, for its reel.
-    clips: Vec<crate::models::CaptureItem>,
 }
 
-/// The last replay is closed a few seconds after the game: then the reel is made.
-const REEL_DELAY: Duration = Duration::from_secs(25);
+/// Once the game is closed, its last clips are still being saved (Fortnite:
+/// from the replay file it closes on the way out).
+const REEL_DELAY: Duration = Duration::from_secs(40);
+
+/// Waits for the end of a gaming session to make its reel.
+#[derive(Default)]
+struct ReelWatcher {
+    since: Option<SystemTime>,
+    ended_at: Option<Instant>,
+}
+
+impl ReelWatcher {
+    fn tick(&mut self, app: &AppHandle, enabled: bool, running: bool) {
+        if running {
+            self.since.get_or_insert_with(SystemTime::now);
+            self.ended_at = None;
+        } else if let Some(since) = self.since {
+            if self.ended_at.get_or_insert_with(Instant::now).elapsed() >= REEL_DELAY {
+                *self = Self::default();
+                if enabled {
+                    crate::reel::create_after_session(app, since);
+                }
+            }
+        }
+    }
+}
 
 const FORTNITE_BUFFER_SECS: u32 = 30 * 60;
 
@@ -1788,12 +1820,6 @@ impl FortniteWatcher {
             self.ended_at = Some(Instant::now());
         }
         self.scan(app, start);
-        if self.ended_at.is_some_and(|t| t.elapsed() > REEL_DELAY) && !self.clips.is_empty() && !running {
-            let clips = std::mem::take(&mut self.clips);
-            if settings.capture.reel_auto {
-                crate::reel::create_after_session(app, clips);
-            }
-        }
         // The last replay is written when the match ends: look for 2 more minutes.
         if self.ended_at.is_some_and(|t| t.elapsed() > Duration::from_secs(120)) {
             *self = FortniteWatcher { processed: std::mem::take(&mut self.processed), ..Default::default() };
@@ -1834,14 +1860,14 @@ impl FortniteWatcher {
                 .ok()
                 .filter(|t| *t < modified)
                 .unwrap_or(modified - Duration::from_millis(m.length_ms as u64));
-            for k in &m.kills {
-                let label = if k.knocked { "Knock" } else { "Elimination" };
-                crate::capture::add_event_marker(app, label, match_start + Duration::from_millis(k.at_ms as u64));
+            // At the shot, not when a downed player bleeds out.
+            for (_, shot) in crate::fortnite::shots(&m) {
+                crate::capture::add_event_marker(app, "Elimination", match_start + Duration::from_millis(shot.at_ms as u64));
             }
             for h in crate::fortnite::highlights(&m, single) {
                 let from = match_start + Duration::from_millis(h.first_ms as u64) - Duration::from_secs(10);
                 let until = match_start + Duration::from_millis(h.last_ms as u64) + Duration::from_secs(4);
-                self.clips.extend(save_auto_clip_now(app, "Fortnite".to_string(), h.label, Some(from), Some(until)));
+                save_auto_clip_now(app, "Fortnite".to_string(), h.label, Some(from), Some(until));
             }
         }
     }
@@ -2095,6 +2121,7 @@ pub fn start_background_watcher(app: AppHandle) {
         let mut minecraft = MinecraftWatcher::default();
         let mut valorant_log: Option<crate::valorant::LogTail> = None;
         let mut buffer_override = 0u32;
+        let mut reel = ReelWatcher::default();
         let mut replay_retry_at: Option<Instant> = None;
         let mut last_playing: Option<Instant> = None;
         let mut sound_alerted = false;
@@ -2252,7 +2279,8 @@ pub fn start_background_watcher(app: AppHandle) {
                 }
             }
 
-            // Before the turn is cut short below: both wait for the game to end.
+            // Before the turn is cut short below: these wait for the game to end.
+            reel.tick(&app, settings.capture.clips_enabled && settings.capture.reel_auto, any_game_running);
             #[cfg(target_os = "windows")]
             crate::nvidia::tick(any_game_running);
             crate::launcher_close::tick(

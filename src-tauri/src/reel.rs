@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter};
 
@@ -15,24 +16,26 @@ use crate::storage::load_settings;
 pub const REEL_LABEL: &str = "Kuro Reel";
 /// Longest reel: a short that is watched to the end.
 const MAX_SECS: f64 = 30.0;
-const MIN_SECS: f64 = 4.0;
 /// Below this, the cuts start earlier to give the video some body.
-const COMFORT_SECS: f64 = 15.0;
-/// Kills further apart are another fight, with its own clip.
+const COMFORT_SECS: f64 = 12.0;
+/// Kills closer than this belong to the same fight, kept or left as a whole.
 const FIGHT_GAP: f64 = 15.0;
+const PRE_ROLL: f64 = 2.4;
 const POST_ROLL: f64 = 1.1;
-/// Clips saved within this time of the newest one: the same session.
-const SESSION_SECS: u64 = 6 * 3600;
+/// Clips recorded within this time of the newest one: the same session.
+const SESSION_SECS: f64 = 6.0 * 3600.0;
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 /// One clip a reel may draw from.
 #[derive(Clone, Debug)]
-pub struct Source {
-    pub path: PathBuf,
-    pub secs: f64,
-    pub label: String,
-    pub markers: Vec<ClipMarker>,
+struct Source {
+    path: PathBuf,
+    secs: f64,
+    /// Unix time of its first picture.
+    from: f64,
+    /// Seconds into the clip where something happens.
+    moments: Vec<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,8 +43,8 @@ struct Cut {
     source: usize,
     start: f64,
     end: f64,
-    /// Words popping up: (seconds into the clip, text).
-    titles: Vec<(f64, String)>,
+    /// Seconds into the clip of the kills shown.
+    moments: Vec<f64>,
 }
 
 /// The beat of a piece of music, from `start` seconds into the file.
@@ -51,117 +54,85 @@ struct Beat {
     period: f64,
 }
 
-/// The kills of the clip's own fight, the last one: (time, elimination).
-/// A 30 s clip can also show the end of the fight before, which has its clip.
-fn fight(s: &Source) -> Vec<(f64, bool)> {
-    let mut marks: Vec<(f64, bool)> = s
-        .markers
-        .iter()
-        .filter(|m| m.kind == "autoclip" && (m.label == "Elimination" || m.label == "Knock"))
-        .filter(|m| m.time_sec >= 0.0 && m.time_sec < s.secs)
-        .map(|m| (m.time_sec, m.label == "Elimination"))
-        .collect();
-    marks.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let Some(last) = marks.iter().rposition(|m| m.1) else { return Vec::new() };
-    marks.truncate(last + 1);
-    let mut from = last;
-    while from > 0 && marks[from].0 - marks[from - 1].0 <= FIGHT_GAP {
-        from -= 1;
-    }
-    marks.split_off(from)
+fn total(cuts: &[Cut]) -> f64 {
+    cuts.iter().map(|c| c.end - c.start).sum()
 }
 
-fn kills_in_label(label: &str) -> usize {
-    match label {
-        "Double Kill" => 2,
-        "Triple Kill" => 3,
-        l => l.strip_prefix("Multi Kill (").and_then(|r| r.trim_end_matches(')').parse().ok()).unwrap_or(0),
-    }
-}
-
-fn streak_word(n: usize) -> Option<String> {
-    match n {
-        0 | 1 => None,
-        2 => Some("DOUBLE".into()),
-        3 => Some("TRIPLE".into()),
-        n => Some(format!("{n} KILLS")),
-    }
-}
-
-/// "Long Distance Shot (107 m)" → "107 M".
-fn distance_word(label: &str) -> Option<String> {
-    let inside = label.split_once("Shot (")?.1.strip_suffix(" m)")?;
-    inside.parse::<u32>().ok().map(|m| format!("{m} M"))
-}
-
-fn cuts_of(index: usize, s: &Source, pre: f64) -> Vec<Cut> {
-    let marks = fight(s);
-    let elims = marks.iter().filter(|m| m.1).count();
-    let mut out: Vec<Cut> = Vec::new();
-    let mut count = 0;
-    let mut seen = 0;
-    for (at, elim) in marks {
-        let (start, end) = ((at - pre).max(0.0), (at + POST_ROLL).min(s.secs));
-        let mut title = None;
-        if elim {
-            count += 1;
-            seen += 1;
-            if seen == elims {
-                // Two kills in the same second share one marker: the label knows.
-                count = count.max(kills_in_label(&s.label));
-            }
-            title = streak_word(count);
-            if seen == elims && count == 1 {
-                title = distance_word(&s.label);
-            }
+/// The session's fights: each kill once, even when two clips show it.
+fn fights(sources: &[Source]) -> Vec<Vec<(usize, f64)>> {
+    let mut all: Vec<(f64, usize, f64)> = Vec::new();
+    for (i, s) in sources.iter().enumerate() {
+        for &t in s.moments.iter().filter(|t| **t >= 0.0 && **t < s.secs) {
+            all.push((s.from + t, i, t));
         }
-        let title = title.map(|t| (at, t));
-        match out.last_mut() {
-            Some(last) if start - last.end < 0.8 => {
-                last.end = end;
-                last.titles.extend(title);
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<Vec<(usize, f64)>> = Vec::new();
+    let mut last: Option<(f64, usize, f64)> = None;
+    for (at, i, t) in all {
+        match last {
+            // The same kill in another clip: the one that shows more of the lead-in.
+            Some((prev, pi, pt)) if at - prev < 0.9 => {
+                if pi != i && t > pt && pt < PRE_ROLL {
+                    if let Some(kill) = out.last_mut().and_then(|f| f.last_mut()) {
+                        *kill = (i, t);
+                    }
+                    last = Some((prev, i, t));
+                }
+                continue;
             }
-            _ => out.push(Cut { source: index, start, end, titles: title.into_iter().collect() }),
+            Some((prev, _, _)) if at - prev <= FIGHT_GAP => {
+                if let Some(fight) = out.last_mut() {
+                    fight.push((i, t));
+                }
+            }
+            _ => out.push(vec![(i, t)]),
+        }
+        last = Some((at, i, t));
+    }
+    out
+}
+
+fn cuts_of(fight: &[(usize, f64)], sources: &[Source], pre: f64) -> Vec<Cut> {
+    let mut out: Vec<Cut> = Vec::new();
+    for &(source, at) in fight {
+        let (start, end) = ((at - pre).max(0.0), (at + POST_ROLL).min(sources[source].secs));
+        match out.last_mut() {
+            Some(last) if last.source == source && start - last.end < 0.8 => {
+                last.end = last.end.max(end);
+                last.moments.push(at);
+            }
+            _ => out.push(Cut { source, start, end, moments: vec![at] }),
         }
     }
     out
 }
 
-fn total(cuts: &[Cut]) -> f64 {
-    cuts.iter().map(|c| c.end - c.start).sum()
-}
-
-/// The best clips that fit, in the order they were played.
+/// The best fights that fit, in the order they were played.
 fn plan(sources: &[Source]) -> Vec<Cut> {
-    let cut_with = |pre: f64, wanted: Option<&[usize]>| -> Vec<(usize, Vec<Cut>)> {
-        (0..sources.len())
-            .filter(|i| wanted.is_none_or(|w| w.contains(i)))
-            .map(|i| (i, cuts_of(i, &sources[i], pre)))
-            .filter(|(_, c)| !c.is_empty())
-            .collect()
-    };
-    let mut ranked = cut_with(2.2, None);
-    let score = |i: usize| {
-        let s = &sources[i];
-        let kills = fight(s).iter().filter(|m| m.1).count().max(kills_in_label(&s.label));
-        kills * 10 + if distance_word(&s.label).is_some() { 15 } else { 0 }
-    };
-    ranked.sort_by_key(|(i, _)| std::cmp::Reverse(score(*i)));
+    let fights = fights(sources);
+    let mut ranked: Vec<usize> = (0..fights.len()).collect();
+    ranked.sort_by_key(|i| std::cmp::Reverse(fights[*i].len()));
     let mut kept: Vec<usize> = Vec::new();
     let mut secs = 0.0;
-    for (i, cuts) in &ranked {
-        let t = total(cuts);
+    for i in ranked {
+        let t = total(&cuts_of(&fights[i], sources, PRE_ROLL));
         if kept.is_empty() || secs + t <= MAX_SECS {
-            kept.push(*i);
+            kept.push(i);
             secs += t;
         }
     }
-    let flat = |pre: f64| -> Vec<Cut> { cut_with(pre, Some(&kept)).into_iter().flat_map(|(_, c)| c).collect() };
-    let mut pre = 2.2;
+    kept.sort_unstable();
+    let flat = |pre: f64| -> Vec<Cut> { kept.iter().flat_map(|i| cuts_of(&fights[*i], sources, pre)).collect() };
+    let mut pre = PRE_ROLL;
     let mut cuts = flat(pre);
-    while total(&cuts) < COMFORT_SECS && pre < 6.0 {
+    while !cuts.is_empty() && total(&cuts) < COMFORT_SECS && pre < 6.0 {
         pre += 0.4;
         cuts = flat(pre);
+    }
+    // One endless fight: its end is the best part.
+    while cuts.len() > 1 && total(&cuts) > MAX_SECS {
+        cuts.remove(0);
     }
     cuts
 }
@@ -170,7 +141,7 @@ fn plan(sources: &[Source]) -> Vec<Cut> {
 fn on_the_beat(cuts: &mut [Cut], sources: &[Source], period: f64) {
     for k in 0..cuts.len() {
         let floor = match k.checked_sub(1) {
-            Some(p) if cuts[p].source == cuts[k].source => cuts[p].end,
+            Some(p) if cuts[p].source == cuts[k].source && cuts[p].end <= cuts[k].start => cuts[p].end,
             _ => 0.0,
         };
         let secs = sources[cuts[k].source].secs;
@@ -282,36 +253,7 @@ fn has_audio(path: &Path) -> bool {
         .is_ok_and(|o| !o.stdout.trim_ascii().is_empty())
 }
 
-/// A bold font every system has, as a drawtext option.
-fn font_option() -> String {
-    #[cfg(target_os = "windows")]
-    {
-        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()).replace('\\', "/");
-        for name in ["impact.ttf", "arialbd.ttf"] {
-            let file = format!("{root}/Fonts/{name}");
-            if Path::new(&file).exists() {
-                return format!("fontfile='{}'", file.replace(':', "\\:"));
-            }
-        }
-    }
-    #[cfg(target_os = "macos")]
-    if Path::new("/System/Library/Fonts/Supplemental/Impact.ttf").exists() {
-        return "fontfile='/System/Library/Fonts/Supplemental/Impact.ttf'".into();
-    }
-    "font='Sans Bold'".into()
-}
-
-/// Some ffmpeg builds can't write text: the reel then goes without.
-fn can_write_text() -> bool {
-    quiet("ffmpeg")
-        .args(["-hide_banner", "-filters"])
-        .stderr(Stdio::null())
-        .output()
-        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(" drawtext "))
-}
-
-fn filter_graph(cuts: &[Cut], sound: &[bool], music: Option<usize>, logo: Option<usize>, text: bool) -> String {
-    let font = font_option();
+fn filter_graph(cuts: &[Cut], sound: &[bool], music: Option<usize>, logo: Option<usize>) -> String {
     let mut g = String::new();
     for (i, c) in cuts.iter().enumerate() {
         let len = c.end - c.start;
@@ -321,20 +263,6 @@ fn filter_graph(cuts: &[Cut], sound: &[bool], music: Option<usize>, logo: Option
              [m{i}]crop='min(iw,ih*3/4)':ih,scale=1080:1440:flags=lanczos[fg{i}];\
              [bg{i}][fg{i}]overlay=0:240"
         );
-        if text {
-            for (at, word) in &c.titles {
-                let t = at - c.start;
-                // Lands in three sizes: a size that changes at every frame crashes ffmpeg.
-                for (size, from, to) in [(260, 0.0, 0.05), (210, 0.05, 0.1), (170, 0.1, 1.6)] {
-                    g += &format!(
-                        ",drawtext={font}:text='{word}':fontcolor=white:borderw=10:bordercolor=black:x=(w-tw)/2:y=390-th/2:\
-                         fontsize={size}:enable='gte(t,{:.3})*lt(t,{:.3})'",
-                        t + from,
-                        t + to
-                    );
-                }
-            }
-        }
         g += &format!(",setsar=1,format=yuv420p[v{i}];");
         if sound[i] {
             g += &format!(
@@ -352,11 +280,7 @@ fn filter_graph(cuts: &[Cut], sound: &[bool], music: Option<usize>, logo: Option
     g += &format!("concat=n={}:v=1:a=1[cv][ca];", cuts.len());
     match logo {
         Some(n) => {
-            g += &format!("[{n}:v]scale=72:72[logo];[cv][logo]overlay=x={}:y=128", if text { 436 } else { 504 });
-            if text {
-                g += &format!(",drawtext={font}:text='KURO':fontcolor=white:fontsize=56:x=528:y=164-th/2");
-            }
-            g += "[v];";
+            g += &format!("[{n}:v]scale=88:88[logo];[cv][logo]overlay=x=(W-w)/2:y=118[v];");
         }
         None => g += "[cv]null[v];",
     }
@@ -375,7 +299,7 @@ fn filter_graph(cuts: &[Cut], sound: &[bool], music: Option<usize>, logo: Option
 }
 
 /// Writes the reel. Returns its length and where the titles are.
-pub fn render(sources: &[Source], music: Option<&Path>, logo: bool, out: &Path) -> Result<(f64, Vec<ClipMarker>), String> {
+fn render(sources: &[Source], music: Option<&Path>, logo: bool, out: &Path) -> Result<(f64, Vec<ClipMarker>), String> {
     let mut cuts = plan(sources);
     let mut song = None;
     if let Some(path) = music {
@@ -388,10 +312,10 @@ pub fn render(sources: &[Source], music: Option<&Path>, logo: bool, out: &Path) 
         song = Some((path, beat.map_or(0.0, |b| b.start)));
     }
     let secs = total(&cuts);
-    if secs < MIN_SECS {
+    if cuts.is_empty() {
         return Err(crate::tr!(
-            "Pas assez de moments forts pour un Reel : il faut au moins une élimination dans un clip automatique",
-            "Not enough highlights for a Reel: it needs at least one elimination in an auto-clip"
+            "Pas encore de moment fort : joue une partie avec cette version de Kuro, puis réessaie",
+            "No highlight yet: play a game with this version of Kuro, then try again"
         ));
     }
 
@@ -416,7 +340,7 @@ pub fn render(sources: &[Source], music: Option<&Path>, logo: bool, out: &Path) 
         inputs.push((&logo_png).into());
         next
     });
-    let graph = filter_graph(&cuts, &sound, music_input, logo_input, can_write_text());
+    let graph = filter_graph(&cuts, &sound, music_input, logo_input);
 
     let encoders: &[&[&str]] = &[
         &["-c:v", "h264_nvenc", "-preset", "p5"],
@@ -465,29 +389,47 @@ pub fn render(sources: &[Source], music: Option<&Path>, logo: bool, out: &Path) 
     let mut markers = Vec::new();
     let mut from = 0.0;
     for c in &cuts {
-        for (at, word) in &c.titles {
-            markers.push(ClipMarker { time_sec: from + at - c.start, label: word.clone(), kind: "autoclip".into() });
+        for at in &c.moments {
+            markers.push(ClipMarker { time_sec: from + at - c.start, label: "Kill".into(), kind: "autoclip".into() });
         }
         from += c.end - c.start;
     }
     Ok((secs, markers))
 }
 
-fn is_fortnite(c: &CaptureItem) -> bool {
-    c.game_name.as_deref().is_some_and(|g| g.to_ascii_lowercase().contains("fortnite"))
+fn game_of(c: &CaptureItem) -> String {
+    c.game_name.clone().unwrap_or_default().to_lowercase()
 }
 
-/// The Fortnite auto-clips of the last session, oldest first.
-fn last_session(items: Vec<CaptureItem>) -> Vec<CaptureItem> {
-    let mut clips: Vec<CaptureItem> = items.into_iter().filter(|c| c.auto_captured && c.kind == "clip" && is_fortnite(c)).collect();
-    clips.sort_by_key(|c| c.created_at);
-    let newest = clips.last().map_or(0, |c| c.created_at);
-    clips.retain(|c| newest - c.created_at <= SESSION_SECS);
+/// The clips a reel can be cut from, oldest first: automatic, with exact markers.
+fn usable(items: Vec<CaptureItem>) -> Vec<CaptureItem> {
+    let mut clips: Vec<CaptureItem> =
+        items.into_iter().filter(|c| c.auto_captured && c.kind == "clip" && c.footage_start.is_some()).collect();
+    clips.sort_by(|a, b| a.footage_start.unwrap_or_default().total_cmp(&b.footage_start.unwrap_or_default()));
     clips
 }
 
-/// Makes a reel of these clips and adds it to the captures.
-pub fn create(app: &AppHandle, clips: Option<Vec<CaptureItem>>) -> Result<CaptureItem, String> {
+/// The last session of one game (`game`, or the one played last).
+fn last_session(items: Vec<CaptureItem>, game: Option<&str>) -> Vec<CaptureItem> {
+    let mut clips = usable(items);
+    if let Some(game) = game {
+        clips.retain(|c| game_of(c) == game.to_lowercase());
+    }
+    if let Some(newest) = clips.last().cloned() {
+        clips.retain(|c| {
+            game_of(c) == game_of(&newest)
+                && newest.footage_start.unwrap_or_default() - c.footage_start.unwrap_or_default() <= SESSION_SECS
+        });
+    }
+    clips
+}
+
+pub fn create_last(app: &AppHandle, game: Option<&str>) -> Result<CaptureItem, String> {
+    create(app, last_session(capture::list_captures(app), game))
+}
+
+/// Makes a reel of these clips (one game's) and adds it to the captures.
+fn create(app: &AppHandle, clips: Vec<CaptureItem>) -> Result<CaptureItem, String> {
     if !capture::is_ffmpeg_available() {
         return Err(crate::tr!("FFmpeg introuvable dans le PATH système", "FFmpeg was not found in the system PATH"));
     }
@@ -502,15 +444,14 @@ pub fn create(app: &AppHandle, clips: Option<Vec<CaptureItem>>) -> Result<Captur
     }
     let _free = Free;
 
-    let clips = clips.unwrap_or_else(|| last_session(capture::list_captures(app)));
     let sources: Vec<Source> = clips
         .iter()
         .filter(|c| Path::new(&c.path).exists())
         .map(|c| Source {
             path: PathBuf::from(&c.path),
             secs: capture::probe_duration_secs(Path::new(&c.path)),
-            label: c.trigger_label.clone().unwrap_or_default(),
-            markers: c.markers.clone(),
+            from: c.footage_start.unwrap_or_default(),
+            moments: c.markers.iter().filter(|m| m.kind == "autoclip").map(|m| m.time_sec).collect(),
         })
         .collect();
     let settings = load_settings(app).capture;
@@ -520,22 +461,32 @@ pub fn create(app: &AppHandle, clips: Option<Vec<CaptureItem>>) -> Result<Captur
     }
     let (filename, out) = capture::new_capture_path(app, "reel")?;
     let (_, markers) = render(&sources, music.as_deref(), settings.reel_logo, &out)?;
-    let item = capture::register_capture(app, &filename, &out, Some("Fortnite".into()), REEL_LABEL, markers)?;
+    let game = clips.last().and_then(|c| c.game_name.clone());
+    let item = capture::register_capture(app, &filename, &out, game, REEL_LABEL, markers)?;
     let _ = app.emit("capture-created", item.clone());
     Ok(item)
 }
 
-/// After a session: makes the reel in the background and says when it's ready.
-pub fn create_after_session(app: &AppHandle, clips: Vec<CaptureItem>) {
+/// After a session: a reel for each game that has clips, in the background.
+pub fn create_after_session(app: &AppHandle, since: SystemTime) {
     let app = app.clone();
-    std::thread::spawn(move || match create(&app, Some(clips)) {
-        Ok(_) => crate::overlay::show_overlay_notification(
-            &app,
-            "autoclip",
-            crate::tr!("Ton Kuro Reel est prêt", "Your Kuro Reel is ready"),
-            "Fortnite".to_string(),
-        ),
-        Err(e) => capture::record_engine_event(crate::tr!("Kuro Reel non créé : {e}", "Kuro Reel not made: {e}")),
+    std::thread::spawn(move || {
+        let since = since.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+        let mut left = usable(capture::list_captures(&app));
+        left.retain(|c| c.footage_start.is_some_and(|t| t >= since - 60.0));
+        while let Some(game) = left.last().map(game_of) {
+            let (clips, rest) = left.into_iter().partition(|c| game_of(c) == game);
+            left = rest;
+            match create(&app, clips) {
+                Ok(item) => crate::overlay::show_overlay_notification(
+                    &app,
+                    "autoclip",
+                    crate::tr!("Ton Kuro Reel est prêt", "Your Kuro Reel is ready"),
+                    item.game_name.unwrap_or_default(),
+                ),
+                Err(e) => capture::record_engine_event(crate::tr!("Kuro Reel non créé : {e}", "Kuro Reel not made: {e}")),
+            }
+        }
     });
 }
 
@@ -543,59 +494,79 @@ pub fn create_after_session(app: &AppHandle, clips: Vec<CaptureItem>) {
 mod tests {
     use super::*;
 
-    fn source(label: &str, marks: &[(f64, &str)]) -> Source {
-        Source {
-            path: PathBuf::from("x.mp4"),
-            secs: 30.0,
-            label: label.into(),
-            markers: marks.iter().map(|(t, l)| ClipMarker { time_sec: *t, label: (*l).into(), kind: "autoclip".into() }).collect(),
-        }
+    fn source(from: f64, moments: &[f64]) -> Source {
+        Source { path: PathBuf::from("x.mp4"), secs: 30.0, from, moments: moments.to_vec() }
     }
 
     #[test]
-    fn cuts_around_the_clips_own_fight() {
-        // The kill at 4 s belongs to an earlier fight.
-        let s = source("Double Kill", &[(4.0, "Elimination"), (20.0, "Elimination"), (26.0, "Elimination")]);
-        let cuts = cuts_of(0, &s, 2.2);
-        assert_eq!(cuts.len(), 2);
-        assert!(cuts[0].titles.is_empty());
-        assert_eq!(cuts[1].titles, vec![(26.0, "DOUBLE".to_string())]);
-        // Both kills in the same second: one marker, still a double.
-        let s = source("Double Kill", &[(24.0, "Elimination")]);
-        assert_eq!(cuts_of(0, &s, 2.2)[0].titles[0].1, "DOUBLE");
-        let s = source("Long Distance Shot (107 m)", &[(24.0, "Elimination")]);
-        assert_eq!(cuts_of(0, &s, 2.2)[0].titles[0].1, "107 M");
-        assert!(cuts_of(0, &source("Double Kill", &[]), 2.2).is_empty());
+    fn every_kill_is_shown_once() {
+        // Two clips of the same round: the kill at 1010 is in both.
+        let sources = [source(1000.0, &[1.0, 10.0]), source(985.0, &[16.2, 25.1])];
+        let f = fights(&sources);
+        assert_eq!(f, vec![vec![(1, 16.2), (0, 10.0)]]);
+        for c in plan(&sources) {
+            assert!(c.moments.iter().all(|t| *t - c.start >= 2.0 && c.end - t >= 1.0), "{c:?}");
+        }
+        assert_eq!(fights(&[source(0.0, &[2.0, 8.0, 28.0])]).len(), 2);
+        assert!(plan(&[source(0.0, &[])]).is_empty());
     }
 
     #[test]
     fn keeps_the_best_within_the_time() {
-        let mut all: Vec<Source> = (0..12).map(|_| source("Double Kill", &[(15.0, "Elimination"), (25.0, "Elimination")])).collect();
-        all.push(source("Triple Kill", &[(5.0, "Elimination"), (15.0, "Elimination"), (25.0, "Elimination")]));
+        let mut all: Vec<Source> = (0..12).map(|i| source(i as f64 * 100.0, &[12.0, 25.0])).collect();
+        all.push(source(5000.0, &[5.0, 15.0, 25.0]));
         let cuts = plan(&all);
         assert!(total(&cuts) <= MAX_SECS, "{}", total(&cuts));
         assert!(cuts.iter().any(|c| c.source == 12), "the triple is in");
         assert!(cuts.windows(2).all(|w| w[0].source <= w[1].source), "in the order played");
-        // A single kill gets a longer lead-in.
-        assert!(total(&plan(&[source("Long Distance Shot (107 m)", &[(20.0, "Elimination")])])) > 6.0);
-        assert!(plan(&[]).is_empty());
+        // A lone kill gets a longer lead-in.
+        assert!(total(&plan(&[source(0.0, &[20.0])])) > 6.0);
+        // A whole team wiped slowly: still a short.
+        let long: Vec<Source> = (0..14).map(|i| source(i as f64 * 10.0, &[8.0])).collect();
+        assert!(total(&plan(&long)) <= MAX_SECS);
     }
 
     #[test]
     fn every_cut_lands_on_a_beat() {
-        let sources = [
-            source("Triple Kill", &[(2.0, "Elimination"), (8.0, "Elimination"), (29.5, "Elimination")]),
-            source("Double Kill", &[(1.0, "Elimination"), (6.0, "Elimination")]),
-        ];
+        let sources = [source(0.0, &[2.0, 8.0, 29.5]), source(500.0, &[1.0, 6.0])];
         let mut cuts = plan(&sources);
         let period = 60.0 / 128.0;
         on_the_beat(&mut cuts, &sources, period);
         let mut t = 0.0;
         for c in &cuts {
             assert!(c.start >= 0.0 && c.end <= 30.0 + 1e-6 && c.end > c.start, "{c:?}");
+            assert!(c.moments.iter().all(|m| *m > c.start && *m < c.end), "{c:?}");
             t += c.end - c.start;
             assert!((t / period - (t / period).round()).abs() < 0.01, "{t}");
         }
+    }
+
+    #[test]
+    fn a_reel_is_one_session_of_one_game() {
+        let clip = |game: &str, at: Option<f64>| CaptureItem {
+            id: String::new(),
+            filename: String::new(),
+            path: String::new(),
+            kind: "clip".into(),
+            created_at: 0,
+            size_bytes: 0,
+            game_name: Some(game.into()),
+            auto_captured: true,
+            trigger_label: None,
+            pinned: false,
+            custom_title: None,
+            markers: Vec::new(),
+            footage_start: at,
+        };
+        let all = vec![
+            clip("Valorant", Some(100_000.0)),
+            clip("VALORANT", Some(99_000.0)),
+            clip("Valorant", Some(10_000.0)),
+            clip("Fortnite", Some(99_500.0)),
+            clip("Valorant", None),
+        ];
+        assert_eq!(last_session(all.clone(), None).len(), 2);
+        assert_eq!(last_session(all, Some("fortnite")).len(), 1);
     }
 
     #[test]
@@ -631,8 +602,8 @@ mod tests {
             .map(|n| Source {
                 path: Path::new(&dir).join(n),
                 secs: capture::probe_duration_secs(&Path::new(&dir).join(n)),
-                label: meta[n]["trigger_label"].as_str().unwrap_or_default().into(),
-                markers: serde_json::from_value(meta[n]["markers"].clone()).unwrap_or_default(),
+                from: meta[n]["footage_start"].as_f64().unwrap_or_default(),
+                moments: meta[n]["markers"].as_array().unwrap().iter().filter_map(|m| m["time_sec"].as_f64()).collect(),
             })
             .collect();
         let t = std::time::Instant::now();

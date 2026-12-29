@@ -178,7 +178,7 @@ pub struct CaptureSettings {
     /// Fortnite: clips cut from the match replay once it ends (multi-kills, long shots).
     #[serde(default = "default_true")]
     pub auto_clip_fortnite: bool,
-    /// Kuro Reel: a vertical video of the session's best clips, once Fortnite closes.
+    /// Kuro Reel: a vertical video of the session's best clips, once the game closes.
     #[serde(default = "default_true")]
     pub reel_auto: bool,
     /// Music file of the reels, cut on its beat (empty: the game's sound alone).
@@ -628,6 +628,9 @@ pub struct CaptureItem {
     pub custom_title: Option<String>,
     #[serde(default)]
     pub markers: Vec<ClipMarker>,
+    /// Unix time of the first picture, when the markers are exact.
+    #[serde(default)]
+    pub footage_start: Option<f64>,
 }
 
 /// What "Test my clips" found in a few recorded seconds.
