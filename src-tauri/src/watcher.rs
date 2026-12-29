@@ -1940,6 +1940,11 @@ struct ActiveGame<'a> {
     on_status: bool,
 }
 
+/// Something else than tools runs. Not in the library: a game.
+fn a_game_runs(running_ids: &[String], games: &[Game]) -> bool {
+    running_ids.iter().any(|id| !games.iter().any(|g| &g.id == id && crate::discord_rpc::is_tool(g)))
+}
+
 /// Picks the active game: the last one started that isn't hidden from the
 /// Discord status, so a crosshair tool opened first never stands for the game.
 fn pick_active_game<'a>(
@@ -2056,7 +2061,17 @@ pub fn start_background_watcher(app: AppHandle) {
 
             let (running_ids, running_pids) = collect_running_games_and_pids(&app);
             let external_game = detect_active_external_game();
-            let any_game_running = !running_ids.is_empty() || external_game.is_some();
+            if !running_ids.is_empty() {
+                // Refresh cached games at most every 60s
+                let cache_stale = cached_games_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
+                if cache_stale || cached_games.is_empty() {
+                    cached_games = get_games_cached(&app);
+                    cached_games_at = Some(Instant::now());
+                }
+            }
+            // A crosshair or a wallpaper left open all day isn't a game being
+            // played: its time counts, but no boost and no recording.
+            let any_game_running = external_game.is_some() || a_game_runs(&running_ids, &cached_games);
             let fortnite_running = external_game.as_deref().is_some_and(|n| n.to_ascii_lowercase().contains("fortnite"))
                 || running_ids
                     .iter()
@@ -2177,6 +2192,15 @@ pub fn start_background_watcher(app: AppHandle) {
                 }
             }
 
+            // Before the turn is cut short below: both wait for the game to end.
+            #[cfg(target_os = "windows")]
+            crate::nvidia::tick(any_game_running);
+            crate::launcher_close::tick(
+                settings.close_launcher_after_launch,
+                &settings.launchers_kept_open,
+                any_game_running,
+            );
+
             if !any_game_running {
                 if was_game_running {
                     // The real-time loop re-boosts on its own if another fullscreen game is up.
@@ -2192,6 +2216,12 @@ pub fn start_background_watcher(app: AppHandle) {
                     audio_retries = 0;
                     sound_alerted = false;
                     admin_alerted = false;
+                }
+            }
+            if !any_game_running && running_ids.is_empty() {
+                // Only tools were left.
+                if let Some(s) = session.take() {
+                    end_session(&app, s, false);
                 }
                 set_active_game_telemetry(None);
                 crate::focus_log::clear();
@@ -2210,20 +2240,11 @@ pub fn start_background_watcher(app: AppHandle) {
                 lol_active_player = None;
                 continue;
             }
-            if !was_game_running {
+            if any_game_running && !was_game_running {
                 optimizer::set_launcher_in_background(true);
                 crate::webview_mem::set_low_memory(&app, true);
             }
-            was_game_running = true;
-
-            // Refresh cached games at most every 60s
-            let cache_stale = cached_games_at
-                .map(|t| t.elapsed() >= Duration::from_secs(60))
-                .unwrap_or(true);
-            if cache_stale || cached_games.is_empty() {
-                cached_games = get_games_cached(&app);
-                cached_games_at = Some(Instant::now());
-            }
+            was_game_running = any_game_running;
 
             let active = pick_active_game(&running_ids, &cached_games, external_game.as_deref(), &game_started_at, &settings);
             let active_on_status = active.on_status;
@@ -2272,14 +2293,14 @@ pub fn start_background_watcher(app: AppHandle) {
                 }
             }
 
-            set_active_game_telemetry(active_game_name.clone());
+            set_active_game_telemetry(active_game_name.clone().filter(|_| any_game_running));
             crate::discord_rpc::sync_discord_presence(
                 settings.discord_rpc_enabled,
                 crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
                 active_game_name.as_deref().filter(|_| active_on_status),
             );
             if let Some(mut effective_boost) =
-                optimizer::resolve_effective_boost_settings(&settings.boost, active_override)
+                optimizer::resolve_effective_boost_settings(&settings.boost, active_override).filter(|_| any_game_running)
             {
                 effective_boost.adjust_game =
                     active_game_obj.is_some_and(|g| settings.adjusted_games.contains(&g.id));
@@ -2380,13 +2401,6 @@ pub fn start_background_watcher(app: AppHandle) {
             active_ms.retain(|id, _| running_ids.contains(id));
             game_started_at.retain(|id, _| running_ids.contains(id));
 
-            #[cfg(target_os = "windows")]
-            crate::nvidia::tick(!running_ids.is_empty());
-            crate::launcher_close::tick(
-                settings.close_launcher_after_launch,
-                &settings.launchers_kept_open,
-                !running_ids.is_empty(),
-            );
             active_non_steam_sessions.retain(|id, _| running_ids.contains(id));
 
             let replay_active = get_replay_status(&app).active;
@@ -2597,6 +2611,9 @@ mod tests {
         assert_eq!(pick(&["20", "10"], None, &settings), named("Real Game", true));
         // Only the tool: still tracked, not on the status.
         assert_eq!(pick(&["1366800"], None, &settings), named("Crosshair X", false));
+        // No boost and no recording for it.
+        assert!(!a_game_runs(&ids(&["1366800"]), &games) && !a_game_runs(&[], &games));
+        assert!(a_game_runs(&ids(&["1366800", "10"]), &games) && a_game_runs(&ids(&["unknown"]), &games));
         // A game known by its process only wins over the tool.
         assert_eq!(pick(&["1366800"], Some("Overwatch 2"), &settings), named("Overwatch 2", true));
         assert_eq!(pick(&[], None, &settings), (None, false));

@@ -2804,13 +2804,12 @@ pub fn update_capture_settings(
 
 pub fn detect_active_game_name(app: &AppHandle) -> Option<String> {
     let running = get_running_games(app.clone());
-    if let Some(first_id) = running.first() {
-        if let Some(name) = get_games_cached(app)
+    if !running.is_empty() {
+        let game = get_games_cached(app)
             .into_iter()
-            .find(|g| &g.id == first_id)
-            .map(|g| g.name)
-        {
-            return Some(name);
+            .find(|g| running.contains(&g.id) && !crate::discord_rpc::is_tool(g));
+        if let Some(game) = game {
+            return Some(game.name);
         }
     }
     watcher::detect_active_external_game()
