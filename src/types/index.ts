@@ -157,6 +157,8 @@ export interface CaptureSettings {
   mic_noise_suppression: boolean;
   /** PC sound and microphone also on their own tracks. */
   separate_audio?: boolean;
+  /** Windows: the game alone, not Discord or music. */
+  game_sound_only?: boolean;
   max_storage_gb: number;
   overlay_enabled: boolean;
   overlay_position: OverlayPosition;
@@ -298,6 +300,8 @@ export interface CaptureItem {
 export interface CaptureTest {
   encoder: string;
   video: "ok" | "black";
+  /** The game's sound alone, not the whole PC's. */
+  game_sound: boolean;
   sound: "ok" | "silent" | "missing" | "off";
   mic: "ok" | "missing" | "off";
 }

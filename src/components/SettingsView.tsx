@@ -1384,6 +1384,30 @@ export function SettingsView({
                     </div>
                   </div>
 
+                  {platform?.os === "windows" && settings.capture.audio_device !== "none" && (
+                    <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-semibold text-white">
+                          {pick("Son du jeu seul", "Game sound only", "Solo el sonido del juego", "Nur Spielton", "Tylko dźwięk gry")}
+                        </div>
+                        <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                          {pick(
+                            "Discord, la musique et les notifications ne sont plus dans vos clips. Si le jeu ne le permet pas, tout le PC est enregistré comme avant.",
+                            "Discord, music and notifications stay out of your clips. If the game doesn't allow it, the whole PC is recorded as before.",
+                            "Discord, la música y las notificaciones quedan fuera de tus clips. Si el juego no lo permite, se graba todo el PC como antes.",
+                            "Discord, Musik und Benachrichtigungen bleiben aus deinen Clips. Lässt das Spiel es nicht zu, wird wie bisher der ganze PC aufgenommen.",
+                            "Discord, muzyka i powiadomienia nie trafią do klipów. Jeśli gra na to nie pozwala, nagrywany jest cały komputer jak dotąd."
+                          )}
+                        </div>
+                      </div>
+                      <CorbelSwitch
+                        on={settings.capture.game_sound_only ?? false}
+                        label={pick("Son du jeu seul", "Game sound only", "Solo el sonido del juego", "Nur Spielton", "Tylko dźwięk gry")}
+                        onChange={(v) => void applyCapturePatch({ game_sound_only: v })}
+                      />
+                    </div>
+                  )}
+
                   {(settings.capture.mic_device ?? "none") !== "none" && (
                     <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
                       <div>
