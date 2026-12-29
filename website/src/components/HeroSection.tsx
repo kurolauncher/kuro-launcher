@@ -55,7 +55,7 @@ export function HeroSection({
           {/* Announcement pill */}
           <a
             href={getArticleHref("fortnite-auto-clip")}
-            className="kuro-rise inline-flex items-center gap-2 rounded-full bg-[#333333] hover:bg-[#3d3d3d] px-[10px] py-[6px] text-[14px] font-medium text-[#f5f5f5] transition-colors mb-7"
+            className="kuro-enter inline-flex items-center gap-2 rounded-full bg-[#333333] hover:bg-[#3d3d3d] px-[10px] py-[6px] text-[14px] font-medium text-[#f5f5f5] transition-colors mb-7"
           >
             <span
               className="px-2 py-1 rounded-full text-[11px] font-semibold leading-none tracking-[0.02em]"
@@ -82,7 +82,7 @@ export function HeroSection({
 
           {/* 2-line subtitle */}
           <p
-            className="kuro-rise mt-7 max-w-[620px] mx-auto text-[18px] sm:text-[21px] leading-[1.55] tracking-[-0.02em] text-[#e4e4e4]"
+            className="kuro-rise [--delay:70ms] mt-7 max-w-[620px] mx-auto text-[18px] sm:text-[21px] leading-[1.55] tracking-[-0.02em] text-[#e4e4e4]"
             style={{ textWrap: "balance" }}
           >
             {t.hero.subtitle}
@@ -93,11 +93,11 @@ export function HeroSection({
 
           {/* Dual CTAs with download dropdown */}
           <div
-            className="kuro-rise mt-10 flex flex-wrap items-center justify-center gap-3 relative z-30"
+            className="kuro-enter [--delay:160ms] mt-10 flex flex-wrap items-center justify-center gap-3 relative z-30"
           >
             <div ref={dropdownRef} className="relative">
               <div
-                className="inline-flex items-center min-h-[58px] rounded-full overflow-hidden"
+                className="kuro-lift inline-flex items-center min-h-[58px] rounded-full overflow-hidden"
                 style={{
                   backgroundColor: palette.primaryHex,
                   color: palette.primaryTextHex,
@@ -130,7 +130,7 @@ export function HeroSection({
               </div>
                 {dropdownOpen && (
                   <div
-                    className="kuro-fade absolute left-1/2 -translate-x-1/2 top-[calc(100%+12px)] w-[min(420px,calc(100vw-28px))] rounded-[20px] bg-[#333333] p-2.5 shadow-[0_18px_44px_rgba(0,0,0,0.45)] text-left z-50"
+                    className="kuro-drop absolute left-1/2 -translate-x-1/2 top-[calc(100%+12px)] w-[min(420px,calc(100vw-28px))] rounded-[20px] bg-[#333333] p-2.5 shadow-[0_18px_44px_rgba(0,0,0,0.45)] text-left z-50"
                   >
                     <div className="flex items-center justify-between px-3 pt-2 pb-2.5 text-[12px] text-[#b4b4b4]">
                       <span>{t.hero.platforms}</span>
@@ -227,7 +227,7 @@ export function HeroSection({
 
             <a
               href="#library"
-              className="kuro-press inline-flex items-center justify-center min-h-[58px] px-6 rounded-full text-[15px] font-semibold bg-[#383838] hover:bg-[#484848] text-[#f5f5f5]"
+              className="kuro-lift inline-flex items-center justify-center min-h-[58px] px-6 rounded-full text-[15px] font-semibold bg-[#383838] hover:bg-[#484848] text-[#f5f5f5]"
             >
               {t.hero.explore}
             </a>
@@ -238,7 +238,7 @@ export function HeroSection({
 
         {/* Real Kuro Desktop App Screenshot inside Luminous Studio Frame */}
         <div
-          className="kuro-rise w-full max-w-[1120px] mx-auto mt-14 sm:mt-[72px]"
+          className="kuro-rise [--rise:56px] [--delay:120ms] w-full max-w-[1120px] mx-auto mt-14 sm:mt-[72px]"
         >
           <button
             type="button"
@@ -260,9 +260,9 @@ export function HeroSection({
               width={1360}
               height={820}
               {...({ fetchpriority: "high" } as Record<string, string>)}
-              className="w-full h-auto aspect-[1360/820] block rounded-[16px] sm:rounded-[18px] shadow-[0_24px_70px_rgba(0,0,0,0.45)] transition-transform duration-300 group-hover:scale-[1.008]"
+              className="w-full h-auto aspect-[1360/820] block rounded-[16px] sm:rounded-[18px] shadow-[0_24px_70px_rgba(0,0,0,0.45)] transition-transform duration-700 ease-out group-hover:scale-[1.015]"
             />
-            <span className="pointer-events-none absolute right-6 bottom-6 sm:right-10 sm:bottom-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md text-[11px] font-medium text-white opacity-0 group-hover:opacity-100 transition-opacity">
+            <span className="pointer-events-none absolute right-6 bottom-6 sm:right-10 sm:bottom-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md text-[11px] font-medium text-white opacity-0 group-hover:opacity-100 transition-opacity duration-300">
               <Maximize2 className="w-3.5 h-3.5" />
               <span>{t.hero.expand}</span>
             </span>

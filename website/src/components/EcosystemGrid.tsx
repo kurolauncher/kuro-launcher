@@ -26,15 +26,16 @@ export function EcosystemGrid({
           {ECOSYSTEM_CARDS.map((card) => (
             <a
               key={card.id}
+              data-reveal=""
               href={getArticleHref(card.id)}
               onClick={(e) => {
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                 e.preventDefault();
                 onOpenArticle(card.id);
               }}
-              className="group text-left rounded-[26px] bg-[#2a2a2a] hover:bg-[#333333] transition-colors p-3.5 sm:px-[18px] sm:py-[14px] min-h-[186px] grid grid-cols-1 sm:grid-cols-[200px_minmax(0,1fr)] items-center gap-4 sm:gap-[22px]"
+              className="kuro-lift group text-left rounded-[26px] bg-[#2a2a2a] hover:bg-[#333333] p-3.5 sm:px-[18px] sm:py-[14px] min-h-[186px] grid grid-cols-1 sm:grid-cols-[200px_minmax(0,1fr)] items-center gap-4 sm:gap-[22px]"
             >
-              <div className="w-full sm:w-[200px] h-[136px] sm:h-[164px] rounded-[20px] overflow-hidden">
+              <div className="kuro-zoom w-full sm:w-[200px] h-[136px] sm:h-[164px] rounded-[20px] overflow-hidden">
                 <ArticleCover articleId={card.id} size="card" />
               </div>
 
@@ -64,11 +65,11 @@ export function EcosystemGrid({
               e.preventDefault();
               onOpenBlog();
             }}
-            className="inline-flex items-center gap-2 text-[14px] font-semibold hover:opacity-70 transition-opacity"
+            className="group inline-flex items-center gap-2 text-[14px] font-semibold hover:opacity-70 transition-opacity"
             style={{ color: palette.accentHex }}
           >
             <span>{t.ecosystem.viewAll}</span>
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-4 h-4 transition-transform duration-300 ease-out group-hover:translate-x-1" />
           </a>
         </div>
       </div>

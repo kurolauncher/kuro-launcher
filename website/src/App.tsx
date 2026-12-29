@@ -31,6 +31,7 @@ import { LanguageLinks } from "./components/LanguageLinks";
 import type { PrivacyText } from "./privacy";
 import { ConsentBanner, PrivacyLinks } from "./components/ConsentBanner";
 import { DownloadHelp } from "./components/DownloadHelp";
+import { useReveal } from "./data/useReveal";
 
 type AppView =
   | { kind: "home"; locale: Locale }
@@ -71,6 +72,7 @@ export default function App({ initialPath, messages = en, privacy }: AppProps) {
   });
 
   const palette = PALETTES[paletteId];
+  useReveal(view);
 
   // The home and privacy pages are translated; the blog is English
   const locale: Locale = "locale" in view ? view.locale : "en";
@@ -181,6 +183,7 @@ export default function App({ initialPath, messages = en, privacy }: AppProps) {
 
         {view.kind === "article" && (
           <ArticlePage
+            key={view.id}
             articleId={view.id}
             from={view.from}
             palette={palette}
