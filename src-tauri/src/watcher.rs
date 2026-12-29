@@ -2161,6 +2161,10 @@ pub fn start_background_watcher(app: AppHandle) {
                     let _ = start_replay_buffer(&app);
                     let _ = app.emit("replay-status-changed", get_replay_status(&app));
                 }
+                #[cfg(target_os = "windows")]
+                if any_game_running {
+                    crate::capture::follow_game_window(&app);
+                }
                 if any_game_running && status.audio_missing && audio_retries >= 3 && !sound_alerted {
                     sound_alerted = true;
                     crate::overlay::show_overlay_notification(

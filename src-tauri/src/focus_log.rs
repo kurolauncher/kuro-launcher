@@ -48,6 +48,23 @@ pub fn front_pid() -> Option<u32> {
     foreground_pid()
 }
 
+/// The game's window, when it is the one in front: (handle, width, height).
+/// Not a splash screen or a small launcher.
+#[cfg(target_os = "windows")]
+pub fn game_window() -> Option<(isize, u32, u32)> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow};
+    let front = foreground_pid().filter(|pid| game_pids().contains(pid))?;
+    // Minecraft Java draws with OpenGL: Windows can freeze on its first picture.
+    if crate::proc_scan::processes().iter().any(|p| p.pid == front && p.name.starts_with("java")) {
+        return None;
+    }
+    let hwnd = unsafe { GetForegroundWindow() };
+    let mut r = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut r) }.ok()?;
+    (r.right >= 960 && r.bottom >= 540).then_some((hwnd.0 as isize, r.right as u32, r.bottom as u32))
+}
+
 #[cfg(target_os = "windows")]
 fn foreground_pid() -> Option<u32> {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+#[cfg(target_os = "windows")]
+use std::sync::atomic::AtomicIsize;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -827,6 +829,10 @@ fn encoder_candidates_for_codec(codec: &str, cq: &str) -> Vec<(&'static str, &'s
             cq.into(),
         ],
     ));
+    // Quality decides, up to a ceiling: a very busy scene can't make huge clips.
+    for (_, _, args) in list.iter_mut().filter(|e| e.1 == "nvenc") {
+        args.extend(["-maxrate", "50M", "-bufsize", "100M"].map(String::from));
+    }
     list
 }
 
@@ -945,7 +951,56 @@ fn audio_graph(
     (inputs, vec![chain], maps)
 }
 
+/// The game's window to record, and the height to scale it to.
+#[derive(Clone, Copy)]
+struct GameWindow {
+    hwnd: isize,
+    size: (u32, u32),
+    height: Option<u32>,
+}
+
+/// Recording the game's own window (Windows Graphics Capture): the same smooth
+/// picture as the screen, scaling included, for about an eighth of the CPU, and
+/// nothing else on screen gets in the clip. NVIDIA only: an Intel chip lost a
+/// third of the frames, AMD is untested.
+#[cfg(target_os = "windows")]
+fn window_pipeline_chain(w: &GameWindow, fps: u32, draw_mouse: &str) -> String {
+    let scale = match w.height.filter(|h| *h < w.size.1) {
+        Some(h) => {
+            let width = (w.size.0 * h / w.size.1) & !1;
+            format!(":width={width}:height={h}")
+        }
+        None => String::new(),
+    };
+    // The clip keeps its size when the game changes resolution.
+    format!("gfxcapture=hwnd={}:max_framerate={fps}:capture_cursor={draw_mouse}:resize_mode=scale_aspect{scale}", w.hwnd)
+}
+
+const WINDOW_LABEL: &str = "WGC";
+/// The window this didn't work with: the screen is recorded instead.
+#[cfg(target_os = "windows")]
+static WINDOW_REFUSED: AtomicIsize = AtomicIsize::new(0);
+
+/// Recording started before the game had its window: start over on it, once.
+#[cfg(target_os = "windows")]
+pub fn follow_game_window(app: &AppHandle) {
+    static SEEN: AtomicIsize = AtomicIsize::new(0);
+    let status = get_replay_status(app);
+    if !status.active || !status.encoder.contains("NVENC") || status.encoder.starts_with(WINDOW_LABEL) {
+        return;
+    }
+    let Some((hwnd, _, _)) = crate::focus_log::game_window() else { return };
+    // In front twice in a row (5 s apart): not a window passing by.
+    if hwnd == WINDOW_REFUSED.load(Ordering::Relaxed) || SEEN.swap(hwnd, Ordering::Relaxed) != hwnd {
+        return;
+    }
+    stop_replay_buffer_process();
+    let _ = start_replay_buffer(app);
+    let _ = app.emit("replay-status-changed", get_replay_status(app));
+}
+
 /// Every capture pipeline worth trying, best first. On Windows:
+/// 0. The game's window alone, on NVIDIA cards (see `window_pipeline_chain`).
 /// 1. Desktop Duplication straight into the GPU encoder (zero-copy: frames never
 ///    leave VRAM, the Medal/ShadowPlay approach, near-zero CPU cost).
 /// 2. Desktop Duplication with a CPU round-trip (needed for downscaling).
@@ -963,7 +1018,10 @@ fn build_video_pipelines(
     mic_audio: Option<&str>,
     mic_ns: bool,
     separate: bool,
+    window: Option<GameWindow>,
 ) -> Vec<PipelineSpec> {
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
     #[cfg(not(target_os = "windows"))]
     let fps_str = fps.to_string();
     let encoders = encoder_candidates_for_codec(codec, cq);
@@ -976,16 +1034,28 @@ fn build_video_pipelines(
         #[cfg(target_os = "windows")]
         {
             let dda = format!("ddagrab=framerate={fps}:draw_mouse={draw_mouse}");
-            let mut push_dda = |label: String, video_chain: String, enc_args: &Vec<String>| {
+            let mut push = |device: &[&str], label: String, video_chain: String, enc_args: &Vec<String>| {
                 let (inputs, mut fc_parts, maps) = audio_graph(0, sys, mic, mic_ns, separate);
                 fc_parts.insert(0, format!("{video_chain},setpts=PTS-STARTPTS[vout]"));
-                let mut args = vec!["-init_hw_device".to_string(), "d3d11va".to_string()];
+                let mut args: Vec<String> = device.iter().map(|a| a.to_string()).collect();
                 args.extend(inputs);
                 args.extend(["-filter_complex".into(), fc_parts.join(";")]);
                 args.extend(["-map".into(), "[vout]".into()]);
                 args.extend(maps);
                 args.extend(enc_args.iter().cloned());
                 list.push(PipelineSpec { label, sys: sys.map(str::to_string), has_audio, has_mic, args });
+            };
+
+            // 0) By brand: the order of the graphics cards changes.
+            if let (Some(w), Some((enc_label, _, enc_args))) = (&window, encoders.iter().find(|e| e.1 == "nvenc")) {
+                let device = ["-init_hw_device", "d3d11va=d:,vendor_id=0x10de", "-filter_hw_device", "d"];
+                let mut args = enc_args.clone();
+                // No new frame while the game is minimized: a gap, not a burst after it.
+                args.extend(["-fps_mode".into(), "vfr".into()]);
+                push(&device, format!("{WINDOW_LABEL}+{enc_label}"), window_pipeline_chain(w, fps, draw_mouse), &args);
+            }
+            let mut push_dda = |label: String, video_chain: String, enc_args: &Vec<String>| {
+                push(&["-init_hw_device", "d3d11va"], label, video_chain, enc_args)
             };
 
             // 1) Zero-copy: NVENC and AMF take D3D11 textures directly; QSV maps them.
@@ -1247,12 +1317,13 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
     let segments = (buffer_secs(cap_cfg.replay_duration) / SEGMENT_SECS).max(4);
     let wrap_count = (segments + 3).to_string();
 
-    let scale_opt = match cap_cfg.resolution.as_str() {
+    let target = match cap_cfg.resolution.as_str() {
         "1440p" => Some((1440, "scale=-2:1440")),
         "1080p" => Some((1080, "scale=-2:1080")),
         "720p" => Some((720, "scale=-2:720")),
         _ => None,
-    }
+    };
+    let scale_opt = target
     // Scaling forces the CPU round-trip; skip it when the screen is no taller
     // than the target so capture stays zero-copy.
     .filter(|(h, _)| primary_screen_height().is_none_or(|screen| screen > *h))
@@ -1273,6 +1344,12 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
 
     #[cfg(target_os = "windows")]
     crate::system_sound::set_game_only(cap_cfg.game_sound_only);
+    #[cfg(target_os = "windows")]
+    let window = crate::focus_log::game_window()
+        .filter(|(hwnd, _, _)| *hwnd != WINDOW_REFUSED.load(Ordering::Relaxed))
+        .map(|(hwnd, w, h)| GameWindow { hwnd, size: (w, h), height: target.map(|(height, _)| height) });
+    #[cfg(not(target_os = "windows"))]
+    let window: Option<GameWindow> = None;
     let pipelines = build_video_pipelines(
         fps,
         &cap_cfg.codec,
@@ -1283,12 +1360,14 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         mic_audio.as_deref(),
         cap_cfg.mic_noise_suppression,
         cap_cfg.separate_audio,
+        window,
     );
 
     let mut pipelines = pipelines;
     if let Some(good) = LAST_GOOD_PIPELINE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         // Stable: keeps that pipeline's audio variants in their usual order.
-        pipelines.sort_by_key(|p| p.label != good);
+        // The game's window still comes first, when there is one.
+        pipelines.sort_by_key(|p| p.label != good && !p.label.starts_with(WINDOW_LABEL));
     }
 
     let audio_wanted = sys_audio.is_some() || mic_audio.is_some();
@@ -1341,7 +1420,13 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
             if spec.has_mic { " + Micro" } else { "" }
         ));
         drop(guard);
-        *LAST_GOOD_PIPELINE.lock().unwrap_or_else(|e| e.into_inner()) = Some(spec.label.clone());
+        if !spec.label.starts_with(WINDOW_LABEL) {
+            #[cfg(target_os = "windows")]
+            if let Some(w) = window {
+                WINDOW_REFUSED.store(w.hwnd, Ordering::Relaxed);
+            }
+            *LAST_GOOD_PIPELINE.lock().unwrap_or_else(|e| e.into_inner()) = Some(spec.label.clone());
+        }
         return Ok(get_replay_status(app));
     }
 
@@ -3311,6 +3396,21 @@ mod tests {
         assert!(mic.is_some() && mic < inputs.iter().position(|a| a == "pipe:0"));
     }
 
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_games_window_comes_first_on_nvidia() {
+        let window = Some(GameWindow { hwnd: 42, size: (2560, 1440), height: Some(1080) });
+        let specs = build_video_pipelines(60, "h264", "0", "23", Some("scale=-2:1080"), Some(SYSTEM_SOUND), None, false, false, window);
+        let first = &specs[0];
+        assert!(first.label.starts_with(WINDOW_LABEL) && first.has_audio);
+        let graph = first.args.join(" ");
+        assert!(graph.contains("gfxcapture=hwnd=42:max_framerate=60:capture_cursor=0:resize_mode=scale_aspect:width=1920:height=1080"), "{graph}");
+        assert!(graph.contains("vendor_id=0x10de") && !graph.contains("hwdownload"));
+        // A smaller window isn't enlarged.
+        let small = GameWindow { hwnd: 42, size: (1280, 720), height: Some(1080) };
+        assert!(!window_pipeline_chain(&small, 60, "1").contains("width"));
+    }
+
     #[test]
     fn separate_sound_comes_after_the_mix() {
         let maps = |sys, mic, separate| {
@@ -3344,7 +3444,7 @@ mod tests {
     fn records_with_sound() {
         let dir = std::env::temp_dir().join(format!("kuro-sound-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let specs = build_video_pipelines(60, "h264", "1", "23", None, Some(SYSTEM_SOUND), None, false, false);
+        let specs = build_video_pipelines(60, "h264", "1", "23", None, Some(SYSTEM_SOUND), None, false, false, None);
         let mut child = try_pipeline(&specs[0], "60", "30", &dir).map_err(|e| e.message).unwrap();
         let begin = Instant::now();
         overlay::play_chime("clip");
