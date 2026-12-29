@@ -394,6 +394,8 @@ export const api = {
   saveReplayClip: () => invoke<CaptureItem>("save_replay_clip"),
   trimClip: (path: string, startSec: number, endSec: number) =>
     invoke<CaptureItem>("trim_clip", { path, startSec, endSec }),
+  /** Vertical video of the last Fortnite session; also sent as "capture-created". */
+  createReel: () => invoke<CaptureItem>("create_reel"),
   compressForDiscord: (path: string) =>
     invoke<CaptureItem>("compress_for_discord", { path }),
   shareClipLink: (path: string, expireMinutes: number) =>

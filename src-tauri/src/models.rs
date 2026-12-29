@@ -178,6 +178,14 @@ pub struct CaptureSettings {
     /// Fortnite: clips cut from the match replay once it ends (multi-kills, long shots).
     #[serde(default = "default_true")]
     pub auto_clip_fortnite: bool,
+    /// Kuro Reel: a vertical video of the session's best clips, once Fortnite closes.
+    #[serde(default = "default_true")]
+    pub reel_auto: bool,
+    /// Music file of the reels, cut on its beat (empty: the game's sound alone).
+    #[serde(default)]
+    pub reel_music: String,
+    #[serde(default = "default_true")]
+    pub reel_logo: bool,
     /// Also clip single eliminations / kills (Medal skips them by default).
     #[serde(default)]
     pub auto_clip_single_kills: bool,
@@ -240,6 +248,9 @@ impl Default for CaptureSettings {
             sound_feedback: true,
             voice_commands: false,
             auto_clip_fortnite: true,
+            reel_auto: true,
+            reel_music: String::new(),
+            reel_logo: true,
             auto_clip_single_kills: false,
             clip_game_only: false,
             valorant_min_kills: default_min_round_kills(),

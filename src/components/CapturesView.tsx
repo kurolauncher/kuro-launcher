@@ -287,6 +287,21 @@ export function CapturesView({
       setTest({ error: String(err) });
     }
   };
+  const [reel, setReel] = useState<"idle" | "busy" | { error: string }>("idle");
+  const canReel = useMemo(
+    () => captures.some((c) => c.auto_captured && c.kind === "clip" && c.game_name?.toLowerCase().includes("fortnite") && c.markers?.length),
+    [captures]
+  );
+  const makeReel = async () => {
+    setReel("busy");
+    try {
+      const item = await api.createReel();
+      setReel("idle");
+      setPreviewItem(item);
+    } catch (err) {
+      setReel({ error: String(err) });
+    }
+  };
   // Nothing wrong: it just waits for the next game.
   const waiting = !replayStatus.active && replayStatus.clips_enabled && replayStatus.ffmpeg_available && !replayStatus.last_error;
 
@@ -651,6 +666,24 @@ export function CapturesView({
                 ))}
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              {canReel && (
+                <button
+                  type="button"
+                  disabled={reel === "busy"}
+                  onClick={() => void makeReel()}
+                  title={pick(
+                    "Une vidéo verticale des meilleurs moments de ta dernière session Fortnite",
+                    "A vertical video of your last Fortnite session's best moments",
+                    "Un vídeo vertical con lo mejor de tu última sesión de Fortnite",
+                    "Ein Hochkant-Video mit den besten Momenten deiner letzten Fortnite-Session",
+                    "Pionowy film z najlepszymi momentami ostatniej sesji Fortnite"
+                  )}
+                  className="h-9 px-4 rounded-full bg-white text-zinc-950 inline-flex items-center gap-2 text-sm font-semibold hover:bg-zinc-200 transition disabled:opacity-60"
+                >
+                  {reel === "busy" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                  {reel === "busy" ? pick("Montage…", "Editing…", "Montando…", "Schnitt läuft…", "Montowanie…") : "Kuro Reel"}
+                </button>
+              )}
               <button
                 onClick={onOpenCaptureSettings}
                 title={pick("Paramètres de capture", "Capture settings", "Ajustes de captura", "Aufnahme-Einstellungen", "Ustawienia nagrywania")}
@@ -667,6 +700,13 @@ export function CapturesView({
               </button>
             </div>
           </div>
+
+          {typeof reel === "object" && (
+            <p role="alert" className="flex items-center gap-2 text-sm text-amber-300">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {reel.error}
+            </p>
+          )}
 
           <div className="pt-4">
           {filtered.length === 0 ? (

@@ -513,6 +513,17 @@ export function SettingsView({
       await applyCapturePatch({ custom_captures_dir: selected });
     }
   };
+  const handleBrowseReelMusic = async () => {
+    const title = pick("Musique du Reel", "Reel music", "Música del Reel", "Reel-Musik", "Muzyka Reela");
+    const selected = await open({
+      multiple: false,
+      title,
+      filters: [{ name: title, extensions: ["mp3", "wav", "m4a", "aac", "ogg", "opus", "flac"] }],
+    });
+    if (typeof selected === "string" && selected) {
+      await applyCapturePatch({ reel_music: selected });
+    }
+  };
   const [gameName, setGameName] = useState("");
   const [exePath, setExePath] = useState("");
   const [heroUrl, setHeroUrl] = useState("");
@@ -1880,6 +1891,75 @@ export function SettingsView({
                       on={settings.capture.auto_clip_fortnite ?? true}
                       label="Auto-Clip Fortnite"
                       onChange={(v) => void applyCapturePatch({ auto_clip_fortnite: v })}
+                    />
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick("Kuro Reel après Fortnite", "Kuro Reel after Fortnite", "Kuro Reel tras Fortnite", "Kuro Reel nach Fortnite", "Kuro Reel po Fortnite")}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                        {pick(
+                          "Quand tu fermes Fortnite, Kuro monte tes meilleurs moments en une vidéo verticale, prête à poster. Tout se fait sur ton PC.",
+                          "When you close Fortnite, Kuro cuts your best moments into a vertical video, ready to post. It all happens on your PC.",
+                          "Al cerrar Fortnite, Kuro monta tus mejores momentos en un vídeo vertical, listo para publicar. Todo en tu PC.",
+                          "Wenn du Fortnite schließt, schneidet Kuro deine besten Momente zu einem Hochkant-Video, bereit zum Posten. Alles auf deinem PC.",
+                          "Gdy zamkniesz Fortnite, Kuro zmontuje najlepsze momenty w pionowy film gotowy do publikacji. Wszystko na twoim komputerze."
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.capture.reel_auto ?? true}
+                      label="Kuro Reel"
+                      onChange={(v) => void applyCapturePatch({ reel_auto: v })}
+                    />
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-white">
+                        {pick("Musique du Reel", "Reel music", "Música del Reel", "Reel-Musik", "Muzyka Reela")}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5 max-w-xl truncate">
+                        {settings.capture.reel_music?.split(/[/\\]/).pop() ||
+                          pick(
+                            "Aucune. Choisis un fichier : les coupes suivront le rythme.",
+                            "None. Pick a file: the cuts will follow the beat.",
+                            "Ninguna. Elige un archivo: los cortes seguirán el ritmo.",
+                            "Keine. Wähle eine Datei: Die Schnitte folgen dem Takt.",
+                            "Brak. Wybierz plik: cięcia będą w rytmie."
+                          )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {settings.capture.reel_music && (
+                        <button
+                          type="button"
+                          onClick={() => void applyCapturePatch({ reel_music: "" })}
+                          className="h-9 px-4 rounded-full text-sm font-medium text-white/70 hover:text-white hover:bg-white/[0.07] transition"
+                        >
+                          {pick("Retirer", "Remove", "Quitar", "Entfernen", "Usuń")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleBrowseReelMusic()}
+                        className="h-9 px-4 rounded-full text-sm font-semibold text-white bg-white/[0.08] hover:bg-white/[0.14] transition"
+                      >
+                        {pick("Choisir", "Choose", "Elegir", "Wählen", "Wybierz")}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="text-sm font-semibold text-white">
+                      {pick("Logo Kuro sur le Reel", "Kuro logo on the Reel", "Logo de Kuro en el Reel", "Kuro-Logo im Reel", "Logo Kuro na Reelu")}
+                    </div>
+                    <CorbelSwitch
+                      on={settings.capture.reel_logo ?? true}
+                      label={pick("Logo Kuro sur le Reel", "Kuro logo on the Reel", "Logo de Kuro en el Reel", "Kuro-Logo im Reel", "Logo Kuro na Reelu")}
+                      onChange={(v) => void applyCapturePatch({ reel_logo: v })}
                     />
                   </div>
 

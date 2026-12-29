@@ -30,6 +30,7 @@ mod ocr;
 mod optimizer;
 mod overlay;
 mod platform;
+mod reel;
 mod plugins;
 mod proc_scan;
 mod steam_api;
@@ -70,7 +71,7 @@ mod windows_native;
 
 use commands::{
     add_custom_game, add_timeline_bookmark, apply_boost_preset, apply_windows_gaming_baseline,
-    capture_clip_frame, check_for_update, clean_shader_and_temp_cache, compress_for_discord,
+    capture_clip_frame, check_for_update, clean_shader_and_temp_cache, compress_for_discord, create_reel,
     copy_capture_to_clipboard, delete_capture, download_and_install_update, open_release_page, get_boost_status, get_clip_waveform,
     get_discord_rpc_status, get_epic_path, get_launcher_diagnostics, export_launcher_diagnostics, get_game_achievements, get_game_details, get_games,
     get_hd_backdrop, get_latest_overlay_toast, get_playtime_analytics, get_replay_status,
@@ -273,6 +274,7 @@ pub fn run() {
             save_replay_clip,
             trim_clip,
             compress_for_discord,
+            create_reel,
             share_clip_link,
             get_clip_waveform,
             capture_clip_frame,

@@ -1762,7 +1762,12 @@ struct FortniteWatcher {
     /// Fortnite closed: keep looking for the last replay a little longer.
     ended_at: Option<Instant>,
     processed: HashSet<PathBuf>,
+    /// The session's clips, for its reel.
+    clips: Vec<crate::models::CaptureItem>,
 }
+
+/// The last replay is closed a few seconds after the game: then the reel is made.
+const REEL_DELAY: Duration = Duration::from_secs(25);
 
 const FORTNITE_BUFFER_SECS: u32 = 30 * 60;
 
@@ -1783,6 +1788,12 @@ impl FortniteWatcher {
             self.ended_at = Some(Instant::now());
         }
         self.scan(app, start);
+        if self.ended_at.is_some_and(|t| t.elapsed() > REEL_DELAY) && !self.clips.is_empty() && !running {
+            let clips = std::mem::take(&mut self.clips);
+            if settings.capture.reel_auto {
+                crate::reel::create_after_session(app, clips);
+            }
+        }
         // The last replay is written when the match ends: look for 2 more minutes.
         if self.ended_at.is_some_and(|t| t.elapsed() > Duration::from_secs(120)) {
             *self = FortniteWatcher { processed: std::mem::take(&mut self.processed), ..Default::default() };
@@ -1830,7 +1841,7 @@ impl FortniteWatcher {
             for h in crate::fortnite::highlights(&m, single) {
                 let from = match_start + Duration::from_millis(h.first_ms as u64) - Duration::from_secs(10);
                 let until = match_start + Duration::from_millis(h.last_ms as u64) + Duration::from_secs(4);
-                save_auto_clip_now(app, "Fortnite".to_string(), h.label, Some(from), Some(until));
+                self.clips.extend(save_auto_clip_now(app, "Fortnite".to_string(), h.label, Some(from), Some(until)));
             }
         }
     }

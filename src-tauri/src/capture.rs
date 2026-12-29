@@ -2163,6 +2163,50 @@ pub fn trim_clip(
     })
 }
 
+/// Name and path of a new video in the captures folder.
+pub(crate) fn new_capture_path(app: &AppHandle, prefix: &str) -> Result<(String, PathBuf), String> {
+    let filename = format!("{prefix}_{}_{}.mp4", now_unix(), FILE_SEQ.fetch_add(1, Ordering::Relaxed));
+    let path = captures_dir(app)?.join(&filename);
+    Ok((filename, path))
+}
+
+/// Records a video made from clips (a reel) among the captures.
+pub(crate) fn register_capture(
+    app: &AppHandle,
+    filename: &str,
+    path: &Path,
+    game_name: Option<String>,
+    label: &str,
+    markers: Vec<ClipMarker>,
+) -> Result<CaptureItem, String> {
+    save_meta_entry(
+        &captures_dir(app)?,
+        filename,
+        CaptureMetaEntry {
+            game_name: game_name.clone(),
+            auto_captured: false,
+            trigger_label: Some(label.to_string()),
+            pinned: false,
+            custom_title: None,
+            markers: markers.clone(),
+        },
+    );
+    Ok(CaptureItem {
+        id: filename.to_string(),
+        filename: filename.to_string(),
+        path: path.to_string_lossy().to_string(),
+        kind: "clip".to_string(),
+        created_at: now_unix(),
+        size_bytes: fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+        game_name,
+        auto_captured: false,
+        trigger_label: Some(label.to_string()),
+        pinned: false,
+        custom_title: None,
+        markers,
+    })
+}
+
 /// Timestamp of a file's first packet (MPEG-TS segments start around 1.4s, not 0).
 fn probe_start_secs(path: &Path) -> f64 {
     Command::new("ffprobe")
@@ -2178,7 +2222,7 @@ fn probe_start_secs(path: &Path) -> f64 {
         .unwrap_or(1.4)
 }
 
-fn probe_duration_secs(path: &Path) -> f64 {
+pub(crate) fn probe_duration_secs(path: &Path) -> f64 {
     let Ok(output) = Command::new("ffprobe")
         .args([
             "-v",

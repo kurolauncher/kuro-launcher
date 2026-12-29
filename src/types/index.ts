@@ -148,6 +148,11 @@ export interface CaptureSettings {
   sound_feedback: boolean;
   voice_commands?: boolean;
   auto_clip_fortnite?: boolean;
+  /** Kuro Reel: made by itself once Fortnite closes. */
+  reel_auto?: boolean;
+  /** Music file of the reels ("" = the game's sound alone). */
+  reel_music?: string;
+  reel_logo?: boolean;
   auto_clip_single_kills?: boolean;
   clip_game_only?: boolean;
   valorant_min_kills?: number;

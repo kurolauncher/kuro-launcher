@@ -2691,6 +2691,12 @@ pub fn copy_capture_to_clipboard(app: AppHandle, path: String) -> Result<(), Str
     capture::copy_capture_to_clipboard(&app, path)
 }
 
+/// A vertical video of the last Fortnite session's best clips.
+#[tauri::command(async)]
+pub fn create_reel(app: AppHandle) -> Result<CaptureItem, String> {
+    crate::reel::create(&app, None)
+}
+
 #[tauri::command(async)]
 pub fn compress_for_discord(app: AppHandle, path: String) -> Result<CaptureItem, String> {
     capture::compress_for_discord(&app, path)
