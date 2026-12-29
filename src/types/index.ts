@@ -178,6 +178,8 @@ export interface LauncherPreferences {
   minimize_on_launch: boolean;
   close_to_tray?: boolean;
   close_launcher_after_launch?: boolean;
+  /** Stores left open all the same. */
+  launchers_kept_open?: string[];
   usage_stats?: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
@@ -213,6 +215,8 @@ export interface AppSettings {
   minimize_on_launch: boolean;
   close_to_tray?: boolean;
   close_launcher_after_launch?: boolean;
+  /** Stores left open all the same. */
+  launchers_kept_open?: string[];
   usage_stats?: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
