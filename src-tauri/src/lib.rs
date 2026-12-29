@@ -13,6 +13,8 @@ mod duplicate_games;
 mod epic_local;
 mod extra_launchers;
 mod focus_log;
+#[cfg(target_os = "windows")]
+mod game_keys;
 mod game_scan;
 mod fortnite;
 mod gamepad;

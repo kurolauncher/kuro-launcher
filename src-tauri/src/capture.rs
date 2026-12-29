@@ -981,12 +981,32 @@ const WINDOW_LABEL: &str = "WGC";
 #[cfg(target_os = "windows")]
 static WINDOW_REFUSED: AtomicIsize = AtomicIsize::new(0);
 
-/// Recording started before the game had its window: start over on it, once.
+/// The window being recorded.
 #[cfg(target_os = "windows")]
-pub fn follow_game_window(app: &AppHandle) {
+static WINDOW_RECORDED: AtomicIsize = AtomicIsize::new(0);
+
+/// Recording started before the game had its window, or the game opened another
+/// one: start over on it, once. Without a game, back to the screen when the
+/// player records it (`desktop`).
+#[cfg(target_os = "windows")]
+pub fn follow_game_window(app: &AppHandle, playing: bool, desktop: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
     static SEEN: AtomicIsize = AtomicIsize::new(0);
     let status = get_replay_status(app);
-    if !status.active || !status.encoder.contains("NVENC") || status.encoder.starts_with(WINDOW_LABEL) {
+    if !status.active || !status.encoder.contains("NVENC") {
+        return;
+    }
+    let on_window = status.encoder.starts_with(WINDOW_LABEL);
+    if on_window && unsafe { IsWindow(HWND(WINDOW_RECORDED.load(Ordering::Relaxed) as *mut _)) }.as_bool() {
+        return;
+    }
+    if !playing {
+        // The game is over. Its last moments stay in the buffer otherwise.
+        if on_window && desktop {
+            stop_replay_buffer_process();
+            let _ = start_replay_buffer(app);
+        }
         return;
     }
     let Some((hwnd, _, _)) = crate::focus_log::game_window() else { return };
@@ -1420,6 +1440,10 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
             if spec.has_mic { " + Micro" } else { "" }
         ));
         drop(guard);
+        #[cfg(target_os = "windows")]
+        if let Some(w) = window.filter(|_| spec.label.starts_with(WINDOW_LABEL)) {
+            WINDOW_RECORDED.store(w.hwnd, Ordering::Relaxed);
+        }
         if !spec.label.starts_with(WINDOW_LABEL) {
             #[cfg(target_os = "windows")]
             if let Some(w) = window {
@@ -3209,6 +3233,14 @@ pub fn open_captures_folder(app: &AppHandle) -> Result<(), String> {
     crate::platform::open_folder(&dir)
 }
 
+/// What a shortcut does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Clip,
+    Screenshot,
+    Bookmark,
+}
+
 pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Result<(), String> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
@@ -3229,6 +3261,11 @@ pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Res
 
     let register_opt = |raw: &str, label: &str| -> Result<Option<Shortcut>, String> {
         if raw.is_empty() {
+            return Ok(None);
+        }
+        // A mouse button: read during games only (game_keys.rs).
+        #[cfg(target_os = "windows")]
+        if crate::game_keys::is_mouse(raw) {
             return Ok(None);
         }
         let sc = Shortcut::from_str(raw)
@@ -3264,27 +3301,37 @@ pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Res
     reg.clip_shortcut = clip_shortcut;
     reg.screenshot_shortcut = screenshot_shortcut;
     reg.bookmark_shortcut = bookmark_shortcut;
+    drop(reg);
+    #[cfg(target_os = "windows")]
+    crate::game_keys::bind(&[(clip_str, Action::Clip), (screen_str, Action::Screenshot), (bm_str, Action::Bookmark)]);
     Ok(())
 }
 
 pub fn handle_global_shortcut(app: &AppHandle, shortcut: &Shortcut) {
-    let (is_clip, is_screen, is_bookmark) = {
+    let action = {
         let reg = hotkey_mutex().lock().unwrap_or_else(|e| e.into_inner());
-        (
-            reg.clip_shortcut.as_ref() == Some(shortcut),
-            reg.screenshot_shortcut.as_ref() == Some(shortcut),
-            reg.bookmark_shortcut.as_ref() == Some(shortcut),
-        )
+        if reg.clip_shortcut.as_ref() == Some(shortcut) {
+            Action::Clip
+        } else if reg.screenshot_shortcut.as_ref() == Some(shortcut) {
+            Action::Screenshot
+        } else if reg.bookmark_shortcut.as_ref() == Some(shortcut) {
+            Action::Bookmark
+        } else {
+            return;
+        }
     };
+    run_shortcut(app, action);
+}
 
-    if !is_clip && !is_screen && !is_bookmark {
+pub fn run_shortcut(app: &AppHandle, action: Action) {
+    #[cfg(target_os = "windows")]
+    if crate::game_keys::already_done(action) {
         return;
     }
-
     let app_handle = app.clone();
     std::thread::spawn(move || {
         let sound = load_settings(&app_handle).capture.sound_feedback;
-        if is_bookmark {
+        if action == Action::Bookmark {
             add_timeline_bookmark(&app_handle, Some(crate::tr!("Marqueur F10", "F10 bookmark")), "bookmark");
             if sound {
                 crate::overlay::play_chime("screenshot");
@@ -3297,9 +3344,9 @@ pub fn handle_global_shortcut(app: &AppHandle, shortcut: &Shortcut) {
                     play_sound: false,
                 },
             );
-        } else if is_clip {
+        } else if action == Action::Clip {
             save_clip_with_feedback(&app_handle);
-        } else if is_screen {
+        } else {
             screenshot_with_feedback(&app_handle);
         }
     });
