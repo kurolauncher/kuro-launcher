@@ -770,7 +770,6 @@ pub struct BoostStatus {
     pub game_mode_enabled: bool,
     pub hags_enabled: bool,
     pub last_boost_summary: String,
-    pub optimization_score: u32,
     pub direct_flip_enabled: bool,
     pub mouse_accel_disabled: bool,
     pub eco_qos_apps_count: usize,

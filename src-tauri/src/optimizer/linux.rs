@@ -358,30 +358,11 @@ fn apply_background_containment(
 
 /* -------------------------------- status ------------------------------- */
 
-fn compute_optimization_score(power: &str, ram_available_gb: f32, ram_used_pct: f32, active: bool, accel_off: bool) -> u32 {
-    let mut score = 20u32;
-    let p = power.to_ascii_lowercase();
-    score += if p.contains("performance") { 25 } else { 10 };
-    if ram_available_gb >= 4.0 || ram_used_pct < 75.0 {
-        score += 20;
-    } else if ram_available_gb >= 2.0 {
-        score += 10;
-    }
-    if accel_off {
-        score += 10;
-    }
-    if active {
-        score += 25;
-    }
-    score.min(100)
-}
-
 fn build_status_snapshot(rt: &OptimizerRuntime) -> BoostStatus {
     let (ram_used_pct, ram_available_gb, ram_total_gb, cpu_usage_pct) = read_system_telemetry();
     let power_plan_name = current_power_profile();
     let accel_off = mouse_accel_disabled();
     let topology = detect_cpu_topology();
-    let score = compute_optimization_score(&power_plan_name, ram_available_gb, ram_used_pct, rt.active, accel_off);
     BoostStatus {
         active: rt.active,
         boosted_game: rt.boosted_game.clone(),
@@ -397,7 +378,6 @@ fn build_status_snapshot(rt: &OptimizerRuntime) -> BoostStatus {
         game_mode_enabled: rt.active || power_plan_name.eq_ignore_ascii_case("performance"),
         hags_enabled: false,
         last_boost_summary: rt.last_boost_summary.clone(),
-        optimization_score: score,
         direct_flip_enabled: false,
         mouse_accel_disabled: accel_off,
         eco_qos_apps_count: rt.eco_qos_pids.len(),

@@ -404,7 +404,6 @@ export interface BoostStatus {
   game_mode_enabled: boolean;
   hags_enabled: boolean;
   last_boost_summary: string;
-  optimization_score: number;
   direct_flip_enabled: boolean;
   mouse_accel_disabled: boolean;
   eco_qos_apps_count: number;

@@ -56,6 +56,7 @@ const SETTINGS: SettingEntry[] = [
   { tab: "boost", label: ["Arrière-plan sur les E-cores", "Background on E-cores", "Segundo plano en los E-cores", "Hintergrund auf E-Kerne", "Tło na rdzeniach E"], words: "boost cpu p-cores", advanced: true },
   { tab: "boost", label: ["Mode efficacité pour l'arrière-plan", "Efficiency mode for background apps", "Modo eficiencia en segundo plano", "Effizienzmodus für Hintergrund-Apps", "Tryb wydajności dla aplikacji w tle"], words: "ecoqos", needs: "eco_qos", advanced: true },
   { tab: "boost", label: ["Calmer les pics CPU", "Tame CPU spikes", "Calmar picos de CPU", "CPU-Spitzen dämpfen", "Uspokajanie skoków CPU"], words: "boost", advanced: true },
+  { tab: "boost", label: ["Santé Gaming", "Gaming health", "Salud gaming", "Gaming-Zustand", "Kondycja do gier"], words: "hz screen ram disk vbs hvci check diagnostic" },
   { tab: "boost", label: ["Navigateurs et launchers en retrait", "Hold back browsers & launchers", "Navegadores y launchers en segundo plano", "Browser & Launcher bremsen", "Ogranicz przeglądarki i launchery"], words: "boost chrome background", advanced: true },
   { tab: "boost", label: ["Mode « Meilleures performances »", "\"Best performance\" power mode", "Modo «Mejor rendimiento»", "Energiemodus „Beste Leistung“", "Tryb „Najlepsza wydajność”"], words: "boost energy battery", needs: "power_profile", advanced: true },
   { tab: "boost", label: ["Libérer la RAM", "Free up RAM", "Liberar RAM", "RAM freigeben", "Zwalnianie RAM"], words: "boost memory", needs: "ram_trim", advanced: true },

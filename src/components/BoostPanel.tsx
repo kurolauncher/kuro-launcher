@@ -4,7 +4,9 @@ import { ChevronDown, Loader2, RotateCcw } from "./icons";
 import type { BoostPreset, BoostSettings, BoostStatus, CacheCleanResult, PlatformInfo } from "../types";
 import { api } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
+import { askConfirm } from "./ConfirmDialog";
 import { CorbelSwitch } from "./CorbelSwitch";
+import { HealthCard } from "./HealthCard";
 
 const CALM: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -292,6 +294,18 @@ export function BoostPanel({
             type="button"
             disabled={cleaning}
             onClick={async () => {
+              const ok = await askConfirm({
+                title: pick("Vider les caches GPU ?", "Clear GPU caches?", "¿Vaciar las cachés GPU?", "GPU-Caches leeren?", "Wyczyścić cache GPU?"),
+                text: pick(
+                  "Vos jeux saccaderont pendant les premières parties, le temps de les reconstruire. Utile seulement après un changement de pilote ou en cas de bugs d'affichage.",
+                  "Your games will stutter for the first few sessions while they rebuild. Only useful after a driver change or with display glitches.",
+                  "Tus juegos darán tirones en las primeras partidas mientras se regeneran. Solo útil tras cambiar de controlador o con fallos gráficos.",
+                  "Deine Spiele ruckeln in den ersten Runden, bis die Caches neu aufgebaut sind. Nur nach einem Treiberwechsel oder bei Grafikfehlern sinnvoll.",
+                  "Gry będą się zacinać w pierwszych sesjach, aż cache się odbuduje. Przydatne tylko po zmianie sterownika lub przy błędach obrazu."
+                ),
+                action: pick("Vider", "Clear", "Vaciar", "Leeren", "Wyczyść"),
+              });
+              if (!ok) return;
               setCleaning(true);
               try {
                 setCleanResult(await api.cleanShaderAndTempCache());
@@ -339,6 +353,8 @@ export function BoostPanel({
           </div>
         )}
       </div>
+
+      {isWindows && <HealthCard />}
 
       {/* Presets */}
       <div>

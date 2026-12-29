@@ -33,6 +33,8 @@ mod proc_scan;
 mod steam_api;
 mod steam_local;
 mod steam_stats;
+#[cfg(target_os = "windows")]
+mod health;
 mod launch_follow;
 mod launcher_close;
 #[cfg(target_os = "windows")]
@@ -210,6 +212,10 @@ pub fn run() {
             get_discord_rpc_status,
             send_capture_to_discord_webhook,
             get_boost_status,
+            #[cfg(target_os = "windows")]
+            health::get_gaming_health,
+            #[cfg(target_os = "windows")]
+            health::open_health_page,
             game_perf::get_game_perf,
             game_perf::set_game_adjust,
             update_boost_settings,
