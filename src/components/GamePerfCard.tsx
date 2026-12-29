@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ShieldAlert } from "./icons";
 import type { Game } from "../types";
-import { api, type GamePerf } from "../lib/tauri";
+import { api, type GameGpu, type GamePerf } from "../lib/tauri";
 import { usePlatformInfo } from "../lib/platformInfo";
 import { useI18n } from "../lib/i18n";
 import { CorbelSwitch } from "./CorbelSwitch";
@@ -28,6 +28,15 @@ export function GamePerfCard({ game }: { game: Game }) {
 
   if (!perf) return null;
   const title = pick("Priorité haute pour ce jeu", "High priority for this game", "Prioridad alta para este juego", "Hohe Priorität für dieses Spiel", "Wysoki priorytet dla tej gry");
+  const gpu = perf.gpu;
+  const saveGpu = (next: GameGpu) => {
+    setError(null);
+    api.setGameGpu(game.id, next).then((saved) => setPerf({ ...perf, gpu: saved })).catch((e) => setError(String(e)));
+  };
+  // Just below the screen's rate: G-Sync stays on and the game doesn't queue frames.
+  const suggested = perf.screen_hz ? perf.screen_hz - 3 : null;
+  const limits = [...new Set([30, 60, 90, 120, suggested, gpu?.fps_limit ?? null].filter((v): v is number => v !== null))].sort((a, b) => a - b);
+  const powerTitle = pick("Carte graphique à fond", "Graphics card at full speed", "Gráfica al máximo", "Grafikkarte auf Vollgas", "Karta graficzna na maksa");
   return (
     <div className="rounded-2xl bg-zinc-900 p-5 flex flex-col gap-4">
       <h2 className="text-sm font-semibold text-white">{pick("Performances", "Performance", "Rendimiento", "Leistung", "Wydajność")}</h2>
@@ -68,6 +77,54 @@ export function GamePerfCard({ game }: { game: Game }) {
           />
         )}
       </div>
+      {gpu && (
+        <div className="border-t border-white/[0.06] pt-4">
+          <div className="text-sm text-white/90">{pick("Limite d'images par seconde", "Frame rate limit", "Límite de fotogramas", "Bildraten-Limit", "Limit klatek")}</div>
+          <p className="mt-0.5 text-xs text-white/45 leading-relaxed">
+            {suggested
+              ? pick(
+                  `Par le pilote NVIDIA, le temps de la partie. ${suggested} convient à votre écran : image régulière et moins de latence. Si le jeu a Reflex, activez-le dans ses réglages.`,
+                  `Through the NVIDIA driver, while you play. ${suggested} suits your screen: steady picture, less latency. If the game has Reflex, turn it on in its settings.`,
+                  `Con el controlador de NVIDIA, durante la partida. ${suggested} va bien con tu pantalla: imagen estable y menos latencia. Si el juego tiene Reflex, actívalo en sus ajustes.`,
+                  `Über den NVIDIA-Treiber, solange du spielst. ${suggested} passt zu deinem Bildschirm: ruhiges Bild, weniger Latenz. Hat das Spiel Reflex, aktiviere es dort.`,
+                  `Przez sterownik NVIDIA, na czas gry. ${suggested} pasuje do twojego ekranu: płynny obraz, mniejsze opóźnienie. Jeśli gra ma Reflex, włącz go w jej ustawieniach.`
+                )
+              : pick("Par le pilote NVIDIA, le temps de la partie.", "Through the NVIDIA driver, while you play.", "Con el controlador de NVIDIA, durante la partida.", "Über den NVIDIA-Treiber, solange du spielst.", "Przez sterownik NVIDIA, na czas gry.")}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {[null, ...limits].map((v) => (
+              <button
+                key={v ?? "off"}
+                type="button"
+                aria-pressed={gpu.fps_limit === v}
+                onClick={() => saveGpu({ ...gpu, fps_limit: v })}
+                className={`h-8 px-3 rounded-full text-xs font-semibold tabular-nums transition ${
+                  gpu.fps_limit === v ? "bg-white text-zinc-950" : "bg-white/[0.06] text-white/60 hover:text-white"
+                }`}
+              >
+                {v ?? pick("Aucune", "None", "Ninguno", "Keins", "Brak")}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {gpu && !perf.laptop && (
+        <div className="border-t border-white/[0.06] pt-4 flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="text-sm text-white/90">{powerTitle}</div>
+            <p className="mt-0.5 text-xs text-white/45 leading-relaxed">
+              {pick(
+                "Évite les baisses de fréquence dans les jeux légers. Consomme et chauffe plus.",
+                "Avoids clock drops in light games. Uses more power and runs hotter.",
+                "Evita bajadas de frecuencia en juegos ligeros. Consume y calienta más.",
+                "Verhindert Taktabfälle in leichten Spielen. Mehr Verbrauch und Wärme.",
+                "Zapobiega spadkom taktowania w lekkich grach. Większy pobór mocy i temperatura."
+              )}
+            </p>
+          </div>
+          <CorbelSwitch on={gpu.max_power} label={powerTitle} onChange={(on) => saveGpu({ ...gpu, max_power: on })} />
+        </div>
+      )}
       {error && <p className="text-xs text-red-300">{error}</p>}
     </div>
   );

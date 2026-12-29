@@ -136,11 +136,21 @@ export interface HealthItem {
   value: string;
 }
 
+/** NVIDIA settings applied while a game runs. */
+export interface GameGpu {
+  fps_limit: number | null;
+  max_power: boolean;
+}
+
 /** Performance settings of one game (Windows). */
 export interface GamePerf {
   adjust_game: boolean;
   /** Watches the game: its process is then never touched. */
   anti_cheat: string | null;
+  /** Null without an NVIDIA card. */
+  gpu: GameGpu | null;
+  screen_hz: number | null;
+  laptop: boolean;
 }
 
 export interface GameInstallInfo {
@@ -321,6 +331,7 @@ export const api = {
   getGamingHealth: () => invoke<HealthItem[]>("get_gaming_health"),
   openHealthPage: (id: string) => invoke<void>("open_health_page", { id }),
   getGamePerf: (gameId: string) => invoke<GamePerf>("get_game_perf", { gameId }),
+  setGameGpu: (gameId: string, gpu: GameGpu) => invoke<GameGpu>("set_game_gpu", { gameId, gpu }),
   setGameAdjust: (gameId: string, on: boolean) => invoke<void>("set_game_adjust", { gameId, on }),
   applyWindowsGamingBaseline: () =>
     invoke<BoostStatus>("apply_windows_gaming_baseline"),

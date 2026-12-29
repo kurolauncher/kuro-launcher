@@ -386,6 +386,9 @@ pub struct AppSettings {
     /// Games whose own process may get high priority (Windows, no anti-cheat).
     #[serde(default)]
     pub adjusted_games: std::collections::BTreeSet<String>,
+    /// NVIDIA cards: settings applied while a game runs (nvidia.rs).
+    #[serde(default)]
+    pub game_gpu: HashMap<String, GameGpu>,
     #[serde(default)]
     pub game_launch_args: HashMap<String, String>,
     /// Optional plugins turned on by the user (see plugins.rs).
@@ -475,6 +478,7 @@ impl Default for AppSettings {
             boost: BoostSettings::default(),
             game_boost_profiles: HashMap::new(),
             adjusted_games: Default::default(),
+            game_gpu: Default::default(),
             game_launch_args: HashMap::new(),
             enabled_plugins: Vec::new(),
             enabled_user_plugins: Vec::new(),
@@ -779,6 +783,16 @@ pub struct BoostStatus {
     pub realtime_loop_active: bool,
     pub realtime_ticks: u64,
     pub foreground_boosted_app: Option<String>,
+}
+
+/// See `AppSettings::game_gpu`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GameGpu {
+    /// Images per second at most.
+    #[serde(default)]
+    pub fps_limit: Option<u32>,
+    #[serde(default)]
+    pub max_power: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
