@@ -12,6 +12,7 @@ use windows::Win32::Graphics::Gdi::{
     ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_MODE,
 };
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use winreg::enums::HKEY_LOCAL_MACHINE;
 use winreg::RegKey;
 
@@ -73,6 +74,18 @@ fn screen_hz() -> Option<(u32, u32)> {
 /// 59.94 Hz reads as 59, 143.98 as 143: only a real gap counts.
 fn below_best(now: u32, best: u32) -> bool {
     now + 5 < best
+}
+
+/// The best refresh rate of the screens.
+pub fn best_hz() -> Option<u32> {
+    screen_hz().map(|(_, best)| best).filter(|hz| *hz > 1)
+}
+
+/// A laptop.
+pub fn has_battery() -> bool {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // 128: no battery, 255: unknown.
+    unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.BatteryFlag < 128
 }
 
 /// Memory integrity (HVCI) running now.

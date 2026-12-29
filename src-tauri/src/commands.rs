@@ -593,6 +593,8 @@ fn trigger_launch_boost_if_enabled(
 #[tauri::command(async)]
 pub fn launch_game(app: AppHandle, id: String, source: String, exe_path: Option<String>) -> Result<(), String> {
     crate::launcher_close::note_launch();
+    #[cfg(target_os = "windows")]
+    crate::game_perf::apply_gpu(&app, &id);
     let result = launch_game_inner(app.clone(), id.clone(), source.clone(), exe_path);
     if result.is_ok() {
         let name = get_games_cached(&app).into_iter().find(|g| g.id == id).map(|g| g.name).unwrap_or_default();
@@ -1734,6 +1736,8 @@ pub fn remove_custom_game(app: AppHandle, game_id: String) -> Result<(), String>
     settings.custom_heroes.remove(&game_id);
     settings.custom_logos.remove(&game_id);
     settings.game_boost_profiles.remove(&game_id);
+    settings.adjusted_games.remove(&game_id);
+    settings.game_gpu.remove(&game_id);
     settings.game_launch_args.remove(&game_id);
     for list in [
         &mut settings.home_hidden,

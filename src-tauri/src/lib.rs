@@ -36,6 +36,8 @@ mod steam_stats;
 #[cfg(target_os = "windows")]
 mod health;
 mod launch_follow;
+#[cfg(target_os = "windows")]
+mod nvidia;
 mod launcher_close;
 #[cfg(target_os = "windows")]
 mod xbox_launch;
@@ -105,6 +107,11 @@ pub fn run() {
             let settings = storage::load_settings(&handle);
             i18n::set_language(&settings.language);
             optimizer::recover_after_crash(&handle);
+            #[cfg(target_os = "windows")]
+            if let Ok(dir) = tauri::Manager::path(&handle).app_config_dir() {
+                // Loading the driver's profiles takes a moment.
+                std::thread::spawn(move || nvidia::recover(dir.join("nvidia_undo.json")));
+            }
             let _ = capture::sync_global_shortcuts(&handle, &settings.capture);
             gamepad::apply_settings(settings.gamepad_enabled, settings.gamepad_home_shortcut);
             gamepad::start_gamepad_thread(handle.clone());
@@ -226,6 +233,7 @@ pub fn run() {
             health::open_health_page,
             game_perf::get_game_perf,
             game_perf::set_game_adjust,
+            game_perf::set_game_gpu,
             update_boost_settings,
             apply_boost_preset,
             set_game_boost_config,

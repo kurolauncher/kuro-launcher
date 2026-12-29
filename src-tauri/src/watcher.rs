@@ -2362,6 +2362,8 @@ pub fn start_background_watcher(app: AppHandle) {
             active_ms.retain(|id, _| running_ids.contains(id));
             game_started_at.retain(|id, _| running_ids.contains(id));
 
+            #[cfg(target_os = "windows")]
+            crate::nvidia::tick(!running_ids.is_empty());
             crate::launcher_close::tick(
                 settings.close_launcher_after_launch,
                 &settings.launchers_kept_open,
