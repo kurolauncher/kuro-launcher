@@ -540,6 +540,8 @@ pub struct StreakTracker {
     /// Rounds come from the game's log: a streak is the whole round, saved
     /// when it ends (Medal-style), instead of guessing from gaps between kills.
     pub rounds: bool,
+    /// Longest time between two kills of a streak (None: STREAK_GAP).
+    pub gap: Option<Duration>,
 }
 
 /// A whole VALORANT round (100 s fight + plant) when rounds are known.
@@ -547,7 +549,7 @@ const ROUND_GAP: Duration = Duration::from_secs(110);
 
 impl StreakTracker {
     fn gap(&self) -> Duration {
-        if self.rounds { ROUND_GAP } else { STREAK_GAP }
+        if self.rounds { ROUND_GAP } else { self.gap.unwrap_or(STREAK_GAP) }
     }
 
     /// The round is over: the streak is saved on the next `due`, then a new one starts.

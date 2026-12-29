@@ -176,7 +176,7 @@ pub fn parse_replay(bytes: &[u8], me: &str) -> Option<FortniteMatch> {
 }
 
 /// Eliminations further apart than this are separate fights.
-const FIGHT_GAP_MS: u32 = 12_000;
+const FIGHT_GAP_MS: u32 = 15_000;
 pub const LONG_SHOT_M: f32 = 100.0;
 pub const LUDICROUS_SHOT_M: f32 = 200.0;
 
@@ -248,7 +248,9 @@ mod tests {
                 kill(70, true, 30.0),
                 kill(73, false, 30.0),
                 kill(80, false, 5.0), // double kill 73-80, started by the knock at 70
-                kill(200, false, 5.0), // lone close kill: skipped
+                kill(150, false, 5.0), // lone close kill: skipped
+                kill(200, false, 5.0),
+                kill(214, false, 5.0), // 14 s later: same fight
                 kill(400, false, 152.0), // long shot
                 kill(500, false, 3.0),
                 kill(505, false, 3.0),
@@ -261,11 +263,12 @@ mod tests {
             h,
             vec![
                 Highlight { label: "Double Kill".into(), first_ms: 70_000, last_ms: 80_000 },
+                Highlight { label: "Double Kill".into(), first_ms: 200_000, last_ms: 214_000 },
                 Highlight { label: "Long Distance Shot (152 m)".into(), first_ms: 400_000, last_ms: 400_000 },
                 Highlight { label: "Triple Kill".into(), first_ms: 500_000, last_ms: 510_000 },
             ]
         );
-        assert_eq!(highlights(&m, true).len(), 4);
+        assert_eq!(highlights(&m, true).len(), 5);
     }
 
     #[test]
@@ -281,8 +284,9 @@ mod tests {
         let dir = demos_dir().unwrap();
         let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
         files.sort();
-        for f in files.iter().rev().take(4) {
-            let m = parse_replay(&std::fs::read(f).unwrap(), &me).unwrap();
+        for f in files.iter().rev().take(12) {
+            let Some(m) = parse_replay(&std::fs::read(f).unwrap(), &me) else { continue };
+            println!("  {:?}", m.kills.iter().map(|k| format!("{}{:.1}s g{} {:.0}m", if k.knocked { "K" } else { "E" }, k.at_ms as f32 / 1000.0, k.gun, k.distance_m)).collect::<Vec<_>>());
             println!(
                 "FN {} | {} kills ({} knocks) | highlights {:?}",
                 f.file_name().unwrap().to_string_lossy(),

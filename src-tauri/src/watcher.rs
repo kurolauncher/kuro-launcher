@@ -1370,6 +1370,8 @@ struct Seen {
     game: String,
     /// When it was on screen.
     at: SystemTime,
+    /// Overwatch: the players named on the elimination plates.
+    hud_victims: Vec<String>,
     /// VALORANT kill feed: the player's victims (None when not read).
     feed_victims: Option<Vec<String>>,
     hud_texts: Vec<String>,
@@ -1418,7 +1420,7 @@ impl Detector {
     fn process(&mut self, app: &AppHandle, cooldown_guard: &CooldownGuard, seen: Seen) -> (u32, Option<String>) {
         let is_overwatch = ocr::has_elimination_popups(&seen.game);
         let mut trigger: Option<String> = None;
-        let mut hud_victims: Vec<String> = Vec::new();
+        let mut hud_victims: Vec<String> = seen.hud_victims.clone();
         for txt in &seen.hud_texts {
             if is_overwatch {
                 hud_victims.extend(ocr::elimination_victims(txt));
@@ -1491,6 +1493,8 @@ impl Detector {
                 crate::capture::add_event_marker(app, "Elimination", seen.at);
             }
             self.popup_game = seen.game.clone();
+            // Assists count as eliminations there: kills far apart are not one feat.
+            self.ow_streak.gap = seen.game.to_ascii_lowercase().contains("overwatch").then_some(Duration::from_secs(12));
             self.ow_streak.add_kills(new, seen.at, now);
             match trigger.as_deref() {
                 // Play of the Game, a won match: their own clip.
@@ -1524,6 +1528,8 @@ struct ProbeState {
     player: Option<(String, Option<String>, Instant)>,
     prev_feed: Option<crate::screen_probe::Gray>,
     last_hud: Option<Instant>,
+    /// Overwatch: a replay or an end screen shows, nothing on it is the player's.
+    not_playing_until: Option<Instant>,
 }
 
 impl ProbeState {
@@ -1588,6 +1594,40 @@ impl ProbeState {
             }
         }
 
+        // Overwatch: the plates naming the player's eliminations, unless the
+        // screen shows a Play of the Game (often someone else's) or the end of the match.
+        if game.to_ascii_lowercase().contains("overwatch") {
+            if self.last_hud.is_some_and(|t| t.elapsed() < Duration::from_millis(700)) {
+                return None;
+            }
+            self.last_hud = Some(Instant::now());
+            let roi = |(x, y, w, h): (f32, f32, f32, f32)| crate::screen_probe::Roi { x, y, w, h };
+            let mut plates = Vec::new();
+            if let Ok(Some(top)) = probe.read(roi(ocr::OVERWATCH_TOP)) {
+                self.last_frame = Some(Instant::now());
+                let text = ocr::ocr_gray_text(&contrast_gray(&top, true)).unwrap_or_default();
+                if ocr::overwatch_not_playing(&text) {
+                    // Held a little: one unreadable picture must not let a kill in.
+                    self.not_playing_until = Some(Instant::now() + Duration::from_secs(4));
+                }
+            }
+            if self.not_playing_until.is_none_or(|t| Instant::now() >= t) {
+                if let Ok(Some(img)) = probe.read(roi(ocr::OVERWATCH_PLATES)) {
+                    plates = ocr::overwatch_plates(&img);
+                }
+            }
+            PROBE_HEALTHY.store(self.last_frame.is_some_and(|t| t.elapsed() < Duration::from_secs(5)), Ordering::SeqCst);
+            return (!plates.is_empty()).then(|| Seen {
+                game: game.to_string(),
+                at: now_sys,
+                feed_victims,
+                hud_texts: Vec::new(),
+                hud_victims: plates,
+                cooldown_secs,
+                feed_text,
+            });
+        }
+
         // Banners and pop-ups: often enough to catch a 2-3 s banner, at half size.
         let hud_every = if ocr::has_elimination_popups(game) { 700 } else { 1500 };
         let mut hud_texts = Vec::new();
@@ -1604,7 +1644,7 @@ impl ProbeState {
         if feed_victims.is_none() && hud_texts.is_empty() {
             return None;
         }
-        Some(Seen { game: game.to_string(), at: now_sys, feed_victims, hud_texts, cooldown_secs, feed_text })
+        Some(Seen { game: game.to_string(), at: now_sys, feed_victims, hud_texts, hud_victims: Vec::new(), cooldown_secs, feed_text })
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -1693,6 +1733,7 @@ fn spawn_ocr_worker(app: AppHandle, cooldown_guard: CooldownGuard) -> SyncSender
                 at: job.segment_time,
                 feed_victims,
                 hud_texts,
+                hud_victims: Vec::new(),
                 cooldown_secs: job.cooldown_secs,
                 feed_text: String::new(),
             };
@@ -1773,7 +1814,15 @@ impl FortniteWatcher {
             if m.live {
                 continue;
             }
-            let match_start = modified - Duration::from_millis(m.length_ms as u64);
+            // The file is created when the match starts, but closed up to 40 s
+            // after the last recorded moment: counting back from its end put
+            // the clips that much too late.
+            let match_start = e
+                .metadata()
+                .and_then(|m| m.created())
+                .ok()
+                .filter(|t| *t < modified)
+                .unwrap_or(modified - Duration::from_millis(m.length_ms as u64));
             for k in &m.kills {
                 let label = if k.knocked { "Knock" } else { "Elimination" };
                 crate::capture::add_event_marker(app, label, match_start + Duration::from_millis(k.at_ms as u64));

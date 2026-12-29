@@ -338,16 +338,17 @@ export function CapturesView({
   }, [previewItem]);
 
   const gameNames = useMemo(() => {
-    const set = new Set<string>();
+    // "Valorant" and "VALORANT" are the same game.
+    const names = new Map<string, string>();
     for (const c of captures) {
-      if (c.game_name) set.add(c.game_name);
+      if (c.game_name && !names.has(c.game_name.toLowerCase())) names.set(c.game_name.toLowerCase(), c.game_name);
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
+    return Array.from(names.values()).sort((a, b) => a.localeCompare(b));
   }, [captures]);
 
   const filtered = useMemo(() => {
     return captures.filter((c) => {
-      if (gameFilter !== "ALL" && c.game_name !== gameFilter) return false;
+      if (gameFilter !== "ALL" && c.game_name?.toLowerCase() !== gameFilter.toLowerCase()) return false;
       if (filter === "auto") return c.auto_captured;
       if (filter === "pinned") return c.pinned;
       if (filter === "clip" || filter === "screenshot") return c.kind === filter;
