@@ -25,6 +25,7 @@ import { useAppHistory } from "./lib/appHistory";
 import { ESCAPE_LAYER, useEscape } from "./lib/escape";
 import { installSmoothWheelScroll } from "./lib/smoothScroll";
 import { HeroBackdrop } from "./components/HeroBackdrop";
+import { KuroLoader } from "./components/KuroLoader";
 import { HeroDetails } from "./components/HeroDetails";
 import { HomeShelf } from "./components/HomeShelf";
 import { isHiddenFromHome, sortForHome, type HomeSort } from "./lib/homeVisibility";
@@ -37,7 +38,6 @@ import { ClassicFriendsDock } from "./components/classic/ClassicFriendsDock";
 import { loadUiDesign, saveUiDesign, type UiDesign } from "./lib/uiDesign";
 import { TopBar } from "./components/TopBar";
 import type { SettingsTab } from "./components/SettingsView";
-import { BrandLogo } from "./components/BrandLogo";
 import { Download, X } from "./components/icons";
 import { UNDO_MS } from "./components/Toast";
 import { ToastHost } from "./stores/ToastHost";
@@ -2117,44 +2117,7 @@ export default function App() {
         </AnimatePresence>
 
         {/* Startup Loading Screen */}
-        <AnimatePresence>
-          {initialLoading && (
-            <motion.div
-              data-tauri-drag-region
-              initial={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-              className="fixed inset-0 z-[120] bg-black flex flex-col items-center justify-center gap-6 select-none"
-            >
-              <motion.div
-                initial={{ opacity: 0, scale: 0.92 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                className="flex items-center justify-center text-white pointer-events-none"
-              >
-                <BrandLogo className="w-14 h-14" />
-              </motion.div>
-
-              <div className="flex flex-col items-center gap-3 pointer-events-none">
-                <div className="w-40 h-[2px] rounded-full bg-white/10 overflow-hidden relative">
-                  <motion.div
-                    className="absolute inset-y-0 w-16 rounded-full bg-white"
-                    initial={{ x: -64 }}
-                    animate={{ x: 160 }}
-                    transition={{
-                      repeat: Infinity,
-                      duration: 1.05,
-                      ease: "easeInOut",
-                    }}
-                  />
-                </div>
-                <span className="text-[11px] uppercase tracking-[0.2em] text-white/45 font-medium">
-                  {bootMessage}
-                </span>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        <KuroLoader done={!initialLoading} message={bootMessage} reducedMotion={settings.reduced_motion ?? false} />
 
         {/* Automatic Update Notification */}
         <AnimatePresence>
