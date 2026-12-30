@@ -183,6 +183,31 @@ fn normalize_win_path(p: &str) -> String {
     p.replace('/', "\\").trim().to_ascii_lowercase()
 }
 
+/// Whether a process is the game added by hand at `game` (both normalized):
+/// the program itself, one of the same name, or, on macOS, whatever runs
+/// inside the game's `.app` folder.
+fn is_local_game_process(game: &str, proc_path: &str) -> bool {
+    let name = |p: &str| p.rsplit('\\').next().filter(|n| !n.is_empty()).map(str::to_string);
+    proc_path == game
+        || (name(game).is_some() && name(game) == name(proc_path))
+        || (game.ends_with(".app") && proc_path.strip_prefix(game).is_some_and(|rest| rest.starts_with('\\')))
+}
+
+/// A game started by a script (`.sh`): the process is the shell, which only
+/// names the script in its command line.
+fn script_game_pids(path: &str) -> Vec<u32> {
+    if cfg!(target_os = "windows") || !path.to_ascii_lowercase().ends_with(".sh") {
+        return Vec::new();
+    }
+    let script = crate::proc_scan::norm_path(path);
+    ProcSnapshot::capture()
+        .entries
+        .iter()
+        .filter(|e| e.haystacks.iter().any(|h| *h == script))
+        .map(|e| e.pid)
+        .collect()
+}
+
 fn debug_log_path(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_local_data_dir().ok()?;
     fs::create_dir_all(&dir).ok()?;
@@ -774,6 +799,22 @@ fn launch_game_inner(
         .unwrap_or_else(|| id.clone());
     trigger_launch_boost_if_enabled(&settings, &id, custom_name, Some(path_str.clone()));
 
+    // macOS: a game is a folder ("Game.app"), opened by the system.
+    #[cfg(target_os = "macos")]
+    if path.is_dir() {
+        let mut cmd = Command::new("open");
+        cmd.arg(path);
+        if let Some(ref extra) = custom_args {
+            cmd.arg("--args").args(extra.split_whitespace());
+        }
+        let opened = cmd.status().is_ok_and(|s| s.success());
+        if !opened {
+            return Err(crate::tr!("Impossible de lancer {path_str}", "Couldn't start {path_str}"));
+        }
+        record_launch(&app, &id);
+        return Ok(());
+    }
+
     // Linux: Windows executables go through the runner picked for this game
     // (or the default one): umu-run, wine or a specific Proton.
     #[cfg(target_os = "linux")]
@@ -914,17 +955,15 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
         })
         .collect();
 
-    let local_exes: Vec<(String, String, Option<String>)> = settings
-        .custom_games
-        .iter()
-        .map(|cg| {
-            let norm = normalize_win_path(&cg.exe_path);
-            let fname = Path::new(&cg.exe_path)
-                .file_name()
-                .map(|n| n.to_string_lossy().to_ascii_lowercase());
-            (cg.id.clone(), norm, fname)
-        })
-        .collect();
+    let local_exes: Vec<(String, String)> =
+        settings.custom_games.iter().map(|cg| (cg.id.clone(), normalize_win_path(&cg.exe_path))).collect();
+    for cg in &settings.custom_games {
+        let pids = script_game_pids(&cg.exe_path);
+        if !pids.is_empty() {
+            running_ids.insert(cg.id.clone());
+            matched_pids.extend(pids);
+        }
+    }
 
     let steam_ids: HashSet<&str> = steam_games.iter().map(|g| g.id.as_str()).collect();
     let mut proc_entries: Vec<(u32, PathBuf)> = Vec::new();
@@ -1018,8 +1057,8 @@ pub fn collect_running_games_and_pids(app: &AppHandle) -> (Vec<String>, Vec<u32>
             }
         }
 
-        for (id, norm_exe, fname) in &local_exes {
-            if proc_path == *norm_exe || (fname.is_some() && *fname == proc_name) {
+        for (id, norm_exe) in &local_exes {
+            if is_local_game_process(norm_exe, &proc_path) {
                 running_ids.insert(id.clone());
                 matched_pids.insert(pid_u32);
             }
@@ -1310,19 +1349,13 @@ fn game_pids(app: &AppHandle, sys: &System, id: &str, source: &str) -> Result<Ve
             .map(|g| g.exe_path);
         let path_str = resolved_exe.ok_or_else(|| crate::tr!("Chemin .exe introuvable", ".exe path not found"))?;
         let norm_exe = normalize_win_path(&path_str);
-        let fname = Path::new(&path_str)
-            .file_name()
-            .map(|n| n.to_string_lossy().to_ascii_lowercase());
+        target_pids = script_game_pids(&path_str);
 
         for (pid, proc_info) in sys.processes() {
             let Some(exe) = proc_info.exe() else {
                 continue;
             };
-            let proc_path = normalize_win_path(&exe.to_string_lossy());
-            let proc_name = exe
-                .file_name()
-                .map(|n| n.to_string_lossy().to_ascii_lowercase());
-            if proc_path == norm_exe || (fname.is_some() && fname == proc_name) {
+            if is_local_game_process(&norm_exe, &normalize_win_path(&exe.to_string_lossy())) {
                 target_pids.push(pid.as_u32());
             }
         }
@@ -3248,4 +3281,20 @@ pub fn install_steam_game(appid: String) -> Result<(), String> {
     let uri = format!("steam://install/{clean}");
     crate::platform::open_uri(&uri)
         .map_err(|e| crate::tr!("Impossible d'ouvrir l'installation Steam ({uri}): {e}", "Couldn't open the Steam install ({uri}): {e}"))
+}
+
+#[cfg(test)]
+mod local_game_tests {
+    use super::{is_local_game_process, normalize_win_path};
+
+    #[test]
+    fn a_game_added_by_hand_is_recognized_on_every_system() {
+        let is = |game: &str, process: &str| is_local_game_process(&normalize_win_path(game), &normalize_win_path(process));
+        assert!(is("D:/Games/Doom.exe", r"D:\Games\Doom.exe"));
+        assert!(is("/games/doom.x86_64", "/games/doom.x86_64"));
+        assert!(is(r"D:\Games\Doom.exe", r"E:\Moved\doom.exe"), "same program elsewhere");
+        assert!(is("/Applications/Chess.app", "/Applications/Chess.app/Contents/MacOS/Chess"));
+        assert!(!is("/Applications/Chess.app", "/Applications/Chess.appendix/Contents/MacOS/Other"));
+        assert!(!is("/games/doom", "/games/doom/tool"), "only a macOS bundle is a folder");
+    }
 }

@@ -535,19 +535,25 @@ export function SettingsView({
   const handleBrowseExe = async () => {
     const selected = await open({
       multiple: false,
-      title: pick("Sélectionner l'exécutable (.exe)", "Select the executable (.exe)", "Seleccionar el ejecutable (.exe)", "Ausführbare Datei (.exe) wählen", "Wybierz plik wykonywalny (.exe)"),
-      filters: [
-        {
-          name: pick("Exécutable Windows", "Windows executable", "Ejecutable de Windows", "Windows-Programm", "Plik wykonywalny Windows"),
-          extensions: ["exe"],
-        },
-      ],
+      title: pick("Sélectionner le jeu", "Select the game", "Seleccionar el juego", "Spiel wählen", "Wybierz grę"),
+      // Linux: a game can be any file (.exe for Wine, .sh, .x86_64, or no extension).
+      filters:
+        platform?.os === "linux"
+          ? undefined
+          : platform?.os === "macos"
+            ? [{ name: "Application", extensions: ["app"] }]
+            : [
+                {
+                  name: pick("Exécutable Windows", "Windows executable", "Ejecutable de Windows", "Windows-Programm", "Plik wykonywalny Windows"),
+                  extensions: ["exe"],
+                },
+              ],
     });
     if (typeof selected === "string" && selected) {
       setExePath(selected);
       if (!gameName.trim()) {
         const base = selected.split(/[/\\]/).pop() ?? "";
-        setGameName(base.replace(/\.exe$/i, ""));
+        setGameName(base.replace(/\.(exe|app|sh|x86_64)$/i, ""));
       }
     }
   };
@@ -2566,10 +2572,11 @@ export function SettingsView({
                 >
                   <div className="text-xs font-semibold text-white/70">
                     {pick(
-                      "Ajouter un exécutable (.exe)",
-                      "Add an executable (.exe)",
-                      "Añadir un ejecutable (.exe)",
-                      "Ausführbare Datei (.exe) hinzufügen"
+                      "Ajouter un jeu à la main",
+                      "Add a game by hand",
+                      "Añadir un juego a mano",
+                      "Spiel von Hand hinzufügen",
+                      "Dodaj grę ręcznie"
                     )}
                   </div>
 
@@ -2588,10 +2595,11 @@ export function SettingsView({
                         value={exePath}
                         onChange={(e) => setExePath(e.target.value)}
                         placeholder={pick(
-                          "Chemin vers le .exe",
-                          "Path to .exe",
-                          "Ruta al .exe",
-                          "Pfad zur .exe"
+                          "Chemin du jeu",
+                          "Path to the game",
+                          "Ruta del juego",
+                          "Pfad zum Spiel",
+                          "Ścieżka do gry"
                         )}
                         className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white/[0.06] text-xs text-white placeholder:text-white/35 focus:outline-none focus:bg-white/[0.1]"
                       />
