@@ -1,6 +1,6 @@
 //! The launch screen: from PLAY until the game shows up, Kuro stays in front,
 //! full screen, so that the stores load behind it. It steps aside as soon as
-//! the game has a window, when a store needs the player (sign-in, question,
+//! the game has a window that answers, when a store needs the player (sign-in, question,
 //! update), or when the player goes elsewhere.
 //!
 //! Only windows are looked at, and only their size and process: nothing is
@@ -20,8 +20,13 @@ const EVERY: Duration = Duration::from_millis(250);
 const CLIENT_AFTER: Duration = Duration::from_secs(20);
 /// The same when the store itself had to start first.
 const CLIENT_AFTER_COLD: Duration = Duration::from_secs(40);
-/// A smaller window (Minecraft, a game's own launcher) counts once it stays.
-const SMALL_STAYS: Duration = Duration::from_secs(4);
+/// Many games open their window at once, then load for ten seconds or more
+/// with nothing in it: Windows gets no answer from it meanwhile. The game is
+/// there once the same window has answered for that long without a break.
+const READY_STAYS: Duration = Duration::from_secs(2);
+/// A smaller window (Minecraft, a game's own launcher) counts once it stays:
+/// it can also be the picture shown while the game loads.
+const SMALL_STAYS: Duration = Duration::from_secs(8);
 const AWAY_STAYS: Duration = Duration::from_secs(1);
 const NO_GAME: Duration = Duration::from_secs(90);
 const NO_WINDOW: Duration = Duration::from_secs(180);
@@ -51,8 +56,9 @@ struct Win {
 struct Seen {
     elapsed: Duration,
     game_running: bool,
-    big_window: bool,
-    /// How long a smaller window of the game has been there.
+    /// How long the game's window has been there and answering.
+    big_window: Duration,
+    /// The same for a smaller window of the game.
     small_window: Duration,
     /// A window the store opened since PLAY.
     client_window: bool,
@@ -75,7 +81,7 @@ struct Rules {
 }
 
 fn step(s: &Seen, rules: &Rules, client_shown: bool) -> Step {
-    if s.big_window || s.small_window >= SMALL_STAYS {
+    if s.big_window >= READY_STAYS || s.small_window >= SMALL_STAYS {
         return Step::Game;
     }
     if s.away >= AWAY_STAYS || s.elapsed >= NO_WINDOW || (s.elapsed >= NO_GAME && !s.game_running) {
@@ -132,6 +138,35 @@ fn windows() -> Vec<Win> {
     Vec::new()
 }
 
+/// Windows' own "is this window responding?" question: an empty message.
+#[cfg(target_os = "windows")]
+fn answers(handle: isize) -> bool {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_NULL};
+    unsafe { SendMessageTimeoutW(HWND(handle as *mut _), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 150, None) }.0 != 0
+}
+
+#[cfg(not(target_os = "windows"))]
+fn answers(_handle: isize) -> bool {
+    true
+}
+
+/// Since when the same window has been there, answering every time.
+#[derive(Default)]
+struct Steady(Option<(isize, Instant)>);
+
+impl Steady {
+    fn see(&mut self, window: Option<isize>) -> Duration {
+        match (window, self.0) {
+            (Some(w), Some((known, since))) if w == known => since.elapsed(),
+            (w, _) => {
+                self.0 = w.map(|w| (w, Instant::now()));
+                Duration::ZERO
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn front() -> Option<u32> {
     crate::focus_log::front_pid()
@@ -140,6 +175,30 @@ fn front() -> Option<u32> {
 #[cfg(not(target_os = "windows"))]
 fn front() -> Option<u32> {
     None
+}
+
+/// How long ago the player last touched the keyboard or the mouse.
+#[cfg(target_os = "windows")]
+fn hands_off() -> Duration {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut last = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    if !unsafe { GetLastInputInfo(&mut last) }.as_bool() {
+        return Duration::ZERO;
+    }
+    Duration::from_millis(u64::from(unsafe { GetTickCount() }.wrapping_sub(last.dwTime)))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn hands_off() -> Duration {
+    Duration::ZERO
+}
+
+/// Another program in front only counts when the player went there: windows
+/// also come up by themselves. And over a game that loads without answering,
+/// Windows puts a copy of its window, which belongs to dwm.exe.
+fn went_elsewhere(front: &str, already_open: bool, hands_off: Duration) -> bool {
+    already_open && front != "dwm.exe" && hands_off < Duration::from_secs(2)
 }
 
 /// The launcher is about to be shown by something else (see launch_follow.rs).
@@ -190,7 +249,8 @@ pub fn begin(app: &AppHandle, id: &str, source: &str) {
         let started = Instant::now();
         let me = std::process::id();
         let mut client_shown = false;
-        let (mut small_since, mut away_since, mut process_since) = (None::<Instant>, None::<Instant>, None::<Instant>);
+        let (mut away_since, mut process_since) = (None::<Instant>, None::<Instant>);
+        let (mut big, mut small) = (Steady::default(), Steady::default());
         let mut had_front = false;
         let mut game: HashSet<u32> = HashSet::new();
         let mut looked: Option<Instant> = None;
@@ -223,17 +283,29 @@ pub fn begin(app: &AppHandle, id: &str, source: &str) {
             }
             let clients: HashSet<u32> = procs.iter().filter(|p| is_client(&source, p)).map(|p| p.pid).collect();
             let open = windows();
-            let of_game = |w: &&Win| game.contains(&w.pid) && !clients.contains(&w.pid);
-            if open.iter().filter(of_game).any(|w| w.width >= 600 && w.height >= 400) {
-                small_since.get_or_insert_with(Instant::now);
-            } else {
-                small_since = None;
-            }
+            // The largest window of the game, as long as it answers.
+            let shown = open
+                .iter()
+                .filter(|w| game.contains(&w.pid) && !clients.contains(&w.pid) && w.width >= 600 && w.height >= 400)
+                .max_by_key(|w| i64::from(w.width) * i64::from(w.height))
+                .filter(|w| answers(w.handle));
+            let small_window = small.see(shown.map(|w| w.handle));
+            let big_window = big.see(shown.filter(|w| w.width >= 960 && w.height >= 540).map(|w| w.handle));
             let front = front();
             had_front |= front == Some(me);
             let elsewhere = had_front
                 && front.is_some_and(|f| {
-                    f != me && !clients.contains(&f) && procs.iter().any(|p| p.pid == f && p.start_time + 2 < since)
+                    f != me
+                        && !clients.contains(&f)
+                        && !game.contains(&f)
+                        && procs
+                            .iter()
+                            .find(|p| p.pid == f)
+                            // Once there, the player may well sit still.
+                            .is_some_and(|p| {
+                                let hands_off = if away_since.is_some() { Duration::ZERO } else { hands_off() };
+                                went_elsewhere(&p.name, p.start_time + 2 < since, hands_off)
+                            })
                 });
             if elsewhere {
                 away_since.get_or_insert_with(Instant::now);
@@ -244,10 +316,9 @@ pub fn begin(app: &AppHandle, id: &str, source: &str) {
             let seen = Seen {
                 elapsed: started.elapsed(),
                 game_running: !game.is_empty(),
-                big_window: open.iter().filter(of_game).any(|w| w.width >= 960 && w.height >= 540)
-                    // Elsewhere than on Windows, windows aren't listed: the process says it.
-                    || (cfg!(not(target_os = "windows")) && lasting(process_since) >= Duration::from_secs(2)),
-                small_window: lasting(small_since),
+                // Elsewhere than on Windows, windows aren't listed: the process says it.
+                big_window: if cfg!(target_os = "windows") { big_window } else { lasting(process_since) },
+                small_window,
                 client_window: open.iter().any(|w| {
                     clients.contains(&w.pid)
                         && w.width >= 380
@@ -303,12 +374,36 @@ mod tests {
         let rules = Rules { client_first: false, client_after: CLIENT_AFTER };
         let mut s = Seen { elapsed: S(5), game_running: true, ..Default::default() };
         assert_eq!(step(&s, &rules, false), Step::Wait, "no window yet");
-        s.small_window = S(2);
-        assert_eq!(step(&s, &rules, false), Step::Wait, "a splash screen");
         s.small_window = S(4);
+        assert_eq!(step(&s, &rules, false), Step::Wait, "a splash screen");
+        s.small_window = S(8);
         assert_eq!(step(&s, &rules, false), Step::Game);
-        s = Seen { big_window: true, ..Default::default() };
+        s = Seen { big_window: S(1), ..Default::default() };
+        assert_eq!(step(&s, &rules, false), Step::Wait, "it may still be loading");
+        s.big_window = S(2);
         assert_eq!(step(&s, &rules, false), Step::Game);
+    }
+
+    #[test]
+    fn only_the_player_goes_elsewhere() {
+        assert!(went_elsewhere("chrome.exe", true, Duration::ZERO));
+        assert!(!went_elsewhere("chrome.exe", true, S(30)), "it came up by itself");
+        assert!(!went_elsewhere("chrome.exe", false, Duration::ZERO), "opened by the launch");
+        assert!(!went_elsewhere("dwm.exe", true, Duration::ZERO), "the game is loading");
+    }
+
+    #[test]
+    fn a_window_that_stops_answering_starts_over() {
+        let mut steady = Steady::default();
+        let pause = || std::thread::sleep(Duration::from_millis(20));
+        steady.see(Some(1));
+        pause();
+        assert!(steady.see(Some(1)) >= Duration::from_millis(20));
+        assert_eq!(steady.see(None), Duration::ZERO, "loading");
+        pause();
+        assert_eq!(steady.see(Some(1)), Duration::ZERO);
+        pause();
+        assert_eq!(steady.see(Some(2)), Duration::ZERO, "another window");
     }
 
     #[test]
