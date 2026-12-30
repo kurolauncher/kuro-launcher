@@ -2254,7 +2254,7 @@ export function SettingsView({
                 onRefreshBoostStatus={onRefreshBoostStatus}
                 showAdvanced={jump?.advanced ?? false}
               />
-              <FpsTestCard />
+              {platform?.os === "windows" && <FpsTestCard />}
               <Dlss5Card />
               </>
             )}
