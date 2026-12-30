@@ -18,14 +18,24 @@ interface KuroLoaderProps {
   reducedMotion?: boolean;
 }
 
-/** Startup screen: the Kuro logo fills up like a liquid. */
-export function KuroLoader({ done, progress, message, reducedMotion = false }: KuroLoaderProps) {
+interface LiquidLogoProps {
+  done: boolean;
+  progress?: number;
+  reducedMotion?: boolean;
+  /** Without `progress`: the level is at 57 % after this many milliseconds. */
+  pace?: number;
+  /** Called once, when the logo is full. */
+  onFull?: () => void;
+  className?: string;
+}
+
+/** The Kuro logo filling up like a liquid. */
+export function LiquidLogo({ done, progress, reducedMotion = false, pace = 1800, onFull, className = "" }: LiquidLogoProps) {
   const clipId = useId();
   const wave = useRef<SVGPathElement>(null);
   // Read at each frame: a setting that arrives while loading must not restart the filling.
-  const latest = useRef({ done, progress, reducedMotion });
-  latest.current = { done, progress, reducedMotion };
-  const [phase, setPhase] = useState<"loading" | "leaving" | "gone">("loading");
+  const latest = useRef({ done, progress, reducedMotion, pace, onFull });
+  latest.current = { done, progress, reducedMotion, pace, onFull };
 
   useEffect(() => {
     const systemStill = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -37,8 +47,8 @@ export function KuroLoader({ done, progress, message, reducedMotion = false }: K
     const tick = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      const { done, progress, reducedMotion } = latest.current;
-      const estimate = 0.9 * (1 - Math.exp(-(now - start) / 1800));
+      const { done, progress, reducedMotion, pace } = latest.current;
+      const estimate = 0.9 * (1 - Math.exp(-(now - start) / pace));
       const target = done ? 1 : Math.min(1, Math.max(0, progress ?? estimate));
       // Never goes back down, and catches up quickly at the end.
       level = Math.max(level, level + (target - level) * (1 - Math.exp(-dt * (done ? 12 : 6))));
@@ -47,12 +57,41 @@ export function KuroLoader({ done, progress, message, reducedMotion = false }: K
       const y = EMPTY_Y + (FULL_Y - EMPTY_Y) * level;
       wave.current?.setAttribute("transform", `translate(${x} ${y})`);
 
-      if (done && level > 0.995) setPhase("leaving");
+      if (done && level > 0.995) latest.current.onFull?.();
       else frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, []);
+
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className={`overflow-visible pointer-events-none ${className}`}
+    >
+      <clipPath id={clipId}>
+        <path ref={wave} d={WAVE} transform={`translate(0 ${EMPTY_Y})`} />
+      </clipPath>
+      {/* Empty logo */}
+      <g opacity="0.28">
+        <path d={HEX} fill="none" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />
+        <path d={ARROW} fill="currentColor" />
+        <circle cx="12" cy="17.2" r="1.15" fill="currentColor" />
+      </g>
+      {/* Full logo, seen only below the wave */}
+      <g clipPath={`url(#${clipId})`}>
+        <path d={HEX} fill="currentColor" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />
+        <path d={ARROW} className="fill-zinc-950" />
+        <circle cx="12" cy="17.2" r="1.15" className="fill-zinc-950" />
+      </g>
+    </svg>
+  );
+}
+
+/** Startup screen: the Kuro logo fills up, then the screen goes away. */
+export function KuroLoader({ done, progress, message, reducedMotion = false }: KuroLoaderProps) {
+  const [phase, setPhase] = useState<"loading" | "leaving" | "gone">("loading");
 
   useEffect(() => {
     if (phase !== "leaving") return;
@@ -72,29 +111,13 @@ export function KuroLoader({ done, progress, message, reducedMotion = false }: K
         leaving ? "opacity-0 pointer-events-none" : "opacity-100"
       }`}
     >
-      <svg
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-        className={`w-40 h-40 overflow-visible pointer-events-none transition-transform duration-[400ms] ease-in ${
-          leaving && !reducedMotion ? "scale-[1.8]" : ""
-        }`}
-      >
-        <clipPath id={clipId}>
-          <path ref={wave} d={WAVE} transform={`translate(0 ${EMPTY_Y})`} />
-        </clipPath>
-        {/* Empty logo */}
-        <g opacity="0.28">
-          <path d={HEX} fill="none" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />
-          <path d={ARROW} fill="currentColor" />
-          <circle cx="12" cy="17.2" r="1.15" fill="currentColor" />
-        </g>
-        {/* Full logo, seen only below the wave */}
-        <g clipPath={`url(#${clipId})`}>
-          <path d={HEX} fill="currentColor" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />
-          <path d={ARROW} className="fill-zinc-950" />
-          <circle cx="12" cy="17.2" r="1.15" className="fill-zinc-950" />
-        </g>
-      </svg>
+      <LiquidLogo
+        done={done}
+        progress={progress}
+        reducedMotion={reducedMotion}
+        onFull={() => setPhase("leaving")}
+        className={`w-40 h-40 transition-transform duration-[400ms] ease-in ${leaving && !reducedMotion ? "scale-[1.8]" : ""}`}
+      />
       {message && (
         <span className="absolute inset-x-0 bottom-[9vh] text-center text-sm font-medium text-white/60 pointer-events-none">
           {message}

@@ -595,12 +595,28 @@ pub fn launch_game(app: AppHandle, id: String, source: String, exe_path: Option<
     crate::launcher_close::note_launch();
     #[cfg(target_os = "windows")]
     crate::game_perf::apply_gpu(&app, &id);
+    if load_settings(&app).launch_screen {
+        crate::launch_stage::begin(&app, &id, &source);
+    }
     let result = launch_game_inner(app.clone(), id.clone(), source.clone(), exe_path);
+    if result.is_err() {
+        crate::launch_stage::cancel();
+    }
     if result.is_ok() {
         let name = get_games_cached(&app).into_iter().find(|g| g.id == id).map(|g| g.name).unwrap_or_default();
         crate::telemetry::game_launched(&app, &source, &name);
     }
     result
+}
+
+/// The launch screen's buttons: see the store's window, or leave the screen.
+#[tauri::command]
+pub fn leave_launch_screen(show_launcher: bool) {
+    if show_launcher {
+        crate::launch_stage::give_way();
+    } else {
+        crate::launch_stage::cancel();
+    }
 }
 
 /// Notes that a game was started: last played, and today's activity.
@@ -1440,6 +1456,7 @@ pub fn update_preferences(
     settings.hide_unplayed_quick = preferences.hide_unplayed_quick;
     settings.hover_select = preferences.hover_select;
     settings.minimize_on_launch = preferences.minimize_on_launch;
+    settings.launch_screen = preferences.launch_screen;
     settings.close_to_tray = preferences.close_to_tray;
     settings.close_launcher_after_launch = preferences.close_launcher_after_launch;
     settings.launchers_kept_open = preferences.launchers_kept_open;

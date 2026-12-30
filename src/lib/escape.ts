@@ -17,6 +17,8 @@ export const ESCAPE_LAYER = {
   dialog: 3,
   /** Menus and popovers. */
   popover: 4,
+  /** The launch screen, over everything. */
+  launch: 5,
 } as const;
 
 type Layer = (typeof ESCAPE_LAYER)[keyof typeof ESCAPE_LAYER];

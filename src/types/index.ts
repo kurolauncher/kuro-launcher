@@ -89,6 +89,13 @@ export interface Game {
   tag: string;
 }
 
+/** `launch-stage` events, see launch_stage.rs. */
+export interface LaunchStage {
+  id: string;
+  phase: "waiting" | "client" | "starting" | "done";
+  launcher: string | null;
+}
+
 export interface CustomGame {
   id: string;
   name: string;
@@ -184,6 +191,8 @@ export interface LauncherPreferences {
   hide_unplayed_quick: boolean;
   hover_select?: boolean;
   minimize_on_launch: boolean;
+  /** Kuro stays in front until the game is there. */
+  launch_screen?: boolean;
   close_to_tray?: boolean;
   close_launcher_after_launch?: boolean;
   /** Stores left open all the same. */
@@ -221,6 +230,8 @@ export interface AppSettings {
   hide_unplayed_quick: boolean;
   hover_select?: boolean;
   minimize_on_launch: boolean;
+  /** Kuro stays in front until the game is there. */
+  launch_screen?: boolean;
   close_to_tray?: boolean;
   close_launcher_after_launch?: boolean;
   /** Stores left open all the same. */

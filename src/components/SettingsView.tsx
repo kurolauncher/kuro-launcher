@@ -2334,6 +2334,34 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {pick(
+                          "Écran de lancement",
+                          "Launch screen",
+                          "Pantalla de inicio del juego",
+                          "Startbildschirm für Spiele",
+                          "Ekran uruchamiania"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5">
+                        {pick(
+                          "Kuro reste devant, en plein écran, jusqu'à ce que le jeu s'ouvre. Steam et les autres se chargent derrière.",
+                          "Kuro stays in front, full screen, until the game opens. Steam and the others load behind it.",
+                          "Kuro se queda delante, a pantalla completa, hasta que se abre el juego. Steam y los demás se cargan detrás.",
+                          "Kuro bleibt im Vollbild vorne, bis das Spiel da ist. Steam und die anderen laden dahinter.",
+                          "Kuro pozostaje na wierzchu, na pełnym ekranie, aż gra się otworzy. Steam i inne ładują się w tle."
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.launch_screen ?? true}
+                      label={pick("Écran de lancement", "Launch screen", "Pantalla de inicio del juego", "Startbildschirm für Spiele", "Ekran uruchamiania")}
+                      onChange={(next) => void onUpdatePreferences({ launch_screen: next })}
+                    />
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
                           "Réduire le launcher au lancement d'un jeu",
                           "Minimize launcher on game launch",
                           "Minimizar el launcher al iniciar un juego",

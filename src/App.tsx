@@ -13,6 +13,7 @@ import type {
   LauncherPreferences,
   PlaytimeAnalytics,
   ProfileCustomization,
+  LaunchStage,
   ReplayStatus,
   SteamSocialData,
   ViewMode,
@@ -26,6 +27,7 @@ import { ESCAPE_LAYER, useEscape } from "./lib/escape";
 import { installSmoothWheelScroll } from "./lib/smoothScroll";
 import { HeroBackdrop } from "./components/HeroBackdrop";
 import { KuroLoader } from "./components/KuroLoader";
+import { LaunchScreen } from "./components/LaunchScreen";
 import { HeroDetails } from "./components/HeroDetails";
 import { HomeShelf } from "./components/HomeShelf";
 import { isHiddenFromHome, sortForHome, type HomeSort } from "./lib/homeVisibility";
@@ -249,6 +251,7 @@ export default function App() {
   const [launching, setLaunching] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [justLaunched, setJustLaunched] = useState(false);
+  const [launchStage, setLaunchStage] = useState<LaunchStage | null>(null);
   const [themeLaunch, setThemeLaunch] = useState<ThemeLaunch | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [bootMessage, setBootMessage] = useState("");
@@ -517,6 +520,9 @@ export default function App() {
     });
 
     // A game that Kuro asked a launcher to start never showed up.
+    const unlistenLaunchStage = listen<LaunchStage>("launch-stage", (event) =>
+      setLaunchStage(event.payload.phase === "done" ? null : event.payload)
+    );
     const unlistenLaunchProblem = listen<string>("launch-problem", (event) => showToast(event.payload));
 
     // Clipping toggled from the tray menu.
@@ -563,6 +569,7 @@ export default function App() {
       void unlistenReplay.then((fn) => fn());
       void unlistenCaptureSettings.then((fn) => fn());
       void unlistenThumbs.then((fn) => fn());
+      void unlistenLaunchStage.then((fn) => fn());
       void unlistenLaunchProblem.then((fn) => fn());
     };
   }, [showToast, loadLibrary]);
@@ -828,7 +835,8 @@ export default function App() {
       setTimeout(() => void loadRunningGames(), 1500);
       const updatedSettings = await api.getSettings();
       setSettings(updatedSettings);
-      if (updatedSettings.minimize_on_launch) {
+      // With the launch screen, Kuro minimizes itself once the game is there.
+      if (updatedSettings.minimize_on_launch && updatedSettings.launch_screen === false) {
         void getCurrentWindow().minimize();
       }
     } catch (err) {
@@ -943,6 +951,7 @@ export default function App() {
       hover_select: patch.hover_select ?? now.hover_select ?? false,
       minimize_on_launch:
         patch.minimize_on_launch ?? now.minimize_on_launch ?? false,
+      launch_screen: patch.launch_screen ?? now.launch_screen ?? true,
       close_to_tray: patch.close_to_tray ?? now.close_to_tray ?? true,
       close_launcher_after_launch: patch.close_launcher_after_launch ?? now.close_launcher_after_launch ?? false,
       launchers_kept_open: patch.launchers_kept_open ?? now.launchers_kept_open ?? [],
@@ -1585,6 +1594,7 @@ export default function App() {
   const ThemeNav = devTheme.theme?.components?.NavBar ?? NavBar;
   const ThemeHome = devTheme.theme?.components?.Home;
   const ThemeLibrary = devTheme.theme?.components?.Library;
+  const launchedGame = launchStage ? games.find((g) => g.id === launchStage.id) : undefined;
   const ThemeLaunchOverlay = devTheme.theme?.components?.LaunchOverlay;
   const ThemeOverlay = devTheme.theme?.components?.Overlay;
   const pluginTabs = usePluginRegistry().tabs;
@@ -2116,6 +2126,17 @@ export default function App() {
           )}
         </AnimatePresence>
 
+        <AnimatePresence>
+          {launchStage && launchedGame && (
+            <LaunchScreen
+              key={launchStage.id}
+              game={launchedGame}
+              stage={launchStage}
+              reducedMotion={settings.reduced_motion ?? false}
+            />
+          )}
+        </AnimatePresence>
+
         {/* Startup Loading Screen */}
         <KuroLoader done={!initialLoading} message={bootMessage} reducedMotion={settings.reduced_motion ?? false} />
 
@@ -2231,7 +2252,7 @@ export default function App() {
         </Suspense>
 
         <ConfirmHost />
-        {ThemeLaunchOverlay && <ThemeLaunchOverlay launch={themeLaunch} />}
+        {ThemeLaunchOverlay && !launchStage && <ThemeLaunchOverlay launch={themeLaunch} />}
         {/* Team build (KURO_INTERNAL=1): never in a published Stable or Dev build. */}
         {INTERNAL && (
           <div className="fixed bottom-3 left-3 z-[200] pointer-events-none px-2.5 py-1 rounded-md bg-red-500 text-white text-[10px] font-black tracking-widest">

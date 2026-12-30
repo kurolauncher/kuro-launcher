@@ -39,6 +39,7 @@ mod steam_stats;
 #[cfg(target_os = "windows")]
 mod health;
 mod launch_follow;
+mod launch_stage;
 #[cfg(target_os = "windows")]
 mod nvidia;
 mod launcher_close;
@@ -208,6 +209,7 @@ pub fn run() {
             get_running_games,
             stop_game,
             commands::focus_game,
+            commands::leave_launch_screen,
             get_settings,
             save_settings,
             get_plugins,

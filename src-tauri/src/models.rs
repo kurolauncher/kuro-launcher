@@ -355,6 +355,9 @@ pub struct AppSettings {
     pub hover_select: bool,
     #[serde(default)]
     pub minimize_on_launch: bool,
+    /// Kuro stays in front until the game is there, see launch_stage.rs.
+    #[serde(default = "default_true")]
+    pub launch_screen: bool,
     /// Closing the window keeps Kuro running in the system tray.
     #[serde(default = "default_true")]
     pub close_to_tray: bool,
@@ -477,6 +480,7 @@ impl Default for AppSettings {
             hide_unplayed_quick: false,
             hover_select: false,
             minimize_on_launch: false,
+            launch_screen: true,
             close_to_tray: true,
             close_launcher_after_launch: false,
             launchers_kept_open: Default::default(),
@@ -527,6 +531,9 @@ pub struct PreferencesPayload {
     #[serde(default)]
     pub hover_select: bool,
     pub minimize_on_launch: bool,
+    /// Kuro stays in front until the game is there, see launch_stage.rs.
+    #[serde(default = "default_true")]
+    pub launch_screen: bool,
     #[serde(default = "default_true")]
     pub close_to_tray: bool,
     /// Close the launchers Kuro opened, see launcher_close.rs.

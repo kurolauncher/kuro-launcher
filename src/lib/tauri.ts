@@ -252,6 +252,8 @@ export const api = {
   stopGame: (id: string, source: GameSource, force: boolean) =>
     invoke<boolean>("stop_game", { id, source, force }),
   focusGame: (id: string, source: GameSource) => invoke<void>("focus_game", { id, source }),
+  /** Closes the launch screen, or brings the store's window in front of it. */
+  leaveLaunchScreen: (showLauncher: boolean) => invoke<void>("leave_launch_screen", { showLauncher }),
   getSettings: () => invoke<AppSettings>("get_settings"),
   getPlugins: () => invoke<PluginInfo[]>("get_plugins"),
   getGamepadStatus: () => invoke<boolean>("get_gamepad_status"),

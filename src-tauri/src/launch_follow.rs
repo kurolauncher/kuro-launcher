@@ -56,7 +56,11 @@ fn show_client_window(source: &str) -> bool {
         .filter(|p| is_client(source, &p.name))
         .map(|p| p.pid)
         .collect();
-    !pids.is_empty() && crate::window_focus::focus(&pids, None)
+    if pids.is_empty() {
+        return false;
+    }
+    crate::launch_stage::give_way();
+    crate::window_focus::focus(&pids, None)
 }
 
 pub fn follow(app: AppHandle, id: String, name: String, source: String, exe: Option<String>) {

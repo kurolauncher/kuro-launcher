@@ -63,6 +63,14 @@ fn store_of(p: &ProcLite) -> Option<&'static Store> {
     STORES.iter().find(|s| s.clients.iter().any(|(name, dir)| *name == p.name && path.contains(dir)))
 }
 
+pub fn store_key(p: &ProcLite) -> Option<&'static str> {
+    store_of(p).map(|s| s.key)
+}
+
+pub fn store_label(source: &str) -> Option<&'static str> {
+    STORES.iter().find(|s| s.key == source).map(|s| s.label)
+}
+
 /// Before PLAY: a launcher that appears from now on was opened by Kuro.
 pub fn note_launch() {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
