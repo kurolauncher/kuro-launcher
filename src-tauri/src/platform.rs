@@ -318,6 +318,13 @@ mod tests {
     }
 
     #[test]
+    fn a_black_picture_is_not_a_recording() {
+        assert!(is_black(&[]));
+        assert!(is_black(&[0, 16, 3]));
+        assert!(!is_black(&[0, 0, 90]));
+    }
+
+    #[test]
     fn iso8601_parsing() {
         assert_eq!(parse_iso8601_secs("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_iso8601_secs("2024-03-01T12:00:00.500Z"), Some(1_709_294_400));
@@ -378,6 +385,41 @@ pub fn has_tool(bin: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Linux: whether the screen can be filmed. Most Wayland desktops give programs
+/// that film through X11 a black picture: one frame is looked at, once.
+#[cfg(target_os = "linux")]
+fn screen_readable() -> bool {
+    static READABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return true;
+    }
+    let Some(display) = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty()) else { return false };
+    *READABLE.get_or_init(|| {
+        let mut cmd = Command::new("ffmpeg");
+        // Without the pointer, which is drawn over the black picture.
+        cmd.args(["-hide_banner", "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "0", "-i", &display])
+            .args(["-frames:v", "1", "-vf", "scale=160:-2,format=gray", "-f", "rawvideo", "-"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.output().is_ok_and(|o| !is_black(&o.stdout))
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_black(gray: &[u8]) -> bool {
+    gray.iter().all(|p| *p < 24)
+}
+
+/// Whether clips can be recorded here (macOS: screenshots only).
+pub fn can_record() -> bool {
+    #[cfg(target_os = "windows")]
+    return true;
+    #[cfg(target_os = "linux")]
+    return screen_readable();
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    false
+}
+
 /// What this OS/machine can actually do, so the UI only offers working features.
 #[derive(serde::Serialize)]
 pub struct PlatformInfo {
@@ -427,7 +469,6 @@ pub fn platform_info() -> PlatformInfo {
 
     #[cfg(target_os = "linux")]
     {
-        let wayland_only = std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("DISPLAY").is_none();
         return PlatformInfo {
             os: "linux",
             launchers: vec!["steam", "epic", "gog", "recomp", "roblox", "hoyo", "kurogames", "cartridges", "local"],
@@ -440,7 +481,7 @@ pub fn platform_info() -> PlatformInfo {
             ram_trim: unsafe { libc::geteuid() } == 0,
             eco_qos: true,
             cpu_sets: true,
-            replay_capture: ffmpeg && !wayland_only,
+            replay_capture: ffmpeg && can_record(),
             ffmpeg,
             ocr: has_tool("tesseract"),
             screenshot: ffmpeg || has_tool("grim") || has_tool("spectacle") || has_tool("gnome-screenshot"),

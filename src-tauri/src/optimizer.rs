@@ -53,6 +53,7 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 mod journal;
 #[cfg(target_os = "windows")]
 pub(crate) use journal::on_battery;
+#[cfg(target_os = "windows")]
 use journal::RegVal;
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -96,6 +97,11 @@ struct OptimizerRuntime {
     contained_names: BTreeSet<String>,
     ram_freed_mb: u64,
     ram_trimmed: bool,
+    /// Linux: the power profile to go back to (Windows writes it to a journal).
+    #[cfg(target_os = "linux")]
+    saved_power_guid: Option<String>,
+    #[cfg(target_os = "linux")]
+    last_ram_trim_at: Option<Instant>,
     realtime_loop_active: bool,
     realtime_ticks: u64,
     realtime_baseline_applied: bool,

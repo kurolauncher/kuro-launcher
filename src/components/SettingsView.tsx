@@ -2397,6 +2397,8 @@ export function SettingsView({
                     />
                   </div>
 
+                  {/* The stores Kuro knows how to close are Windows programs. */}
+                  {platform?.os === "windows" && (
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-white">
@@ -2449,6 +2451,7 @@ export function SettingsView({
                       </div>
                     )}
                   </div>
+                  )}
 
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>

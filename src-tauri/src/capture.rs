@@ -1323,6 +1323,15 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         g.last_error = Some(crate::tr!("FFmpeg introuvable dans le PATH système", "FFmpeg was not found in the system PATH"));
         return Err(crate::tr!("FFmpeg introuvable dans le PATH système", "FFmpeg was not found in the system PATH"));
     }
+    if !crate::platform::can_record() {
+        let why = if cfg!(target_os = "macos") {
+            crate::tr!("Les clips ne sont pas encore disponibles sur Mac", "Clips aren't available on Mac yet")
+        } else {
+            crate::tr!("Les clips demandent une session X11 : sous Wayland, l'image est noire", "Clips need an X11 session: on Wayland, the picture is black")
+        };
+        state_mutex().lock().unwrap_or_else(|e| e.into_inner()).last_error = Some(why.clone());
+        return Err(why);
+    }
 
     let _starting = START_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let current = get_replay_status(app);

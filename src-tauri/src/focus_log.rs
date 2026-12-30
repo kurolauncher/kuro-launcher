@@ -48,6 +48,11 @@ pub fn front_pid() -> Option<u32> {
     foreground_pid()
 }
 
+#[cfg(not(target_os = "windows"))]
+pub fn front_pid() -> Option<u32> {
+    None
+}
+
 /// The game's window, when it is the one in front: (handle, width, height).
 /// Not a splash screen or a small launcher.
 #[cfg(target_os = "windows")]

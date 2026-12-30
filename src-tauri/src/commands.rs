@@ -842,9 +842,13 @@ fn launch_game_inner(
     if let Some(ref extra) = custom_args {
         cmd.args(extra.split_whitespace());
     }
-    crate::platform::host_env(&mut cmd)
+    let mut game = crate::platform::host_env(&mut cmd)
         .spawn()
         .map_err(|e| crate::tr!("Impossible de lancer {path_str}: {e}", "Couldn't start {path_str}: {e}"))?;
+    // Linux, macOS: a closed game stays in the process list until it is waited for.
+    if cfg!(unix) {
+        std::thread::spawn(move || game.wait());
+    }
 
     record_launch(&app, &id);
     Ok(())
@@ -1360,6 +1364,7 @@ fn game_pids(app: &AppHandle, sys: &System, id: &str, source: &str) -> Result<Ve
             }
         }
     }
+    target_pids.retain(|pid| sys.process(sysinfo::Pid::from_u32(*pid)).is_none_or(|p| !crate::proc_scan::is_over(p)));
     Ok(target_pids)
 }
 

@@ -441,7 +441,7 @@ export function CapturesView({
           </div>
 
           {/* Recording needs ffmpeg: offer to install it */}
-          {platform && !platform.ffmpeg && (
+          {platform && !platform.ffmpeg && platform.os !== "macos" && (
             <div className="mb-6 rounded-2xl bg-zinc-900 px-6 py-5 flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-white">
@@ -467,6 +467,31 @@ export function CapturesView({
               >
                 {repairLabel}
               </button>
+            </div>
+          )}
+
+          {platform && (platform.ffmpeg || platform.os === "macos") && !platform.replay_capture && (
+            <div className="rounded-2xl bg-zinc-900 px-6 py-5">
+              <h2 className="text-[17px] font-semibold text-white">
+                {pick("Pas de clips ici", "No clips here", "Aquí no hay clips", "Keine Clips hier", "Brak klipów tutaj")}
+              </h2>
+              <p className="mt-1 text-sm text-white/50 max-w-2xl">
+                {platform.os === "macos"
+                  ? pick(
+                      "Sur Mac, Kuro fait des captures d'écran. Les clips ne sont pas encore disponibles.",
+                      "On Mac, Kuro takes screenshots. Clips aren't available yet.",
+                      "En Mac, Kuro hace capturas de pantalla. Los clips aún no están disponibles.",
+                      "Auf dem Mac macht Kuro Screenshots. Clips sind noch nicht verfügbar.",
+                      "Na Macu Kuro robi zrzuty ekranu. Klipy nie są jeszcze dostępne.",
+                    )
+                  : pick(
+                      "Votre session Wayland ne laisse pas Kuro filmer l'écran. Choisissez une session X11 à la connexion pour enregistrer des clips.",
+                      "Your Wayland session doesn't let Kuro film the screen. Pick an X11 session at login to record clips.",
+                      "Tu sesión Wayland no deja que Kuro grabe la pantalla. Elige una sesión X11 al iniciar sesión para grabar clips.",
+                      "Deine Wayland-Sitzung lässt Kuro den Bildschirm nicht aufnehmen. Wähle bei der Anmeldung eine X11-Sitzung für Clips.",
+                      "Twoja sesja Wayland nie pozwala Kuro nagrywać ekranu. Wybierz sesję X11 przy logowaniu, aby nagrywać klipy.",
+                    )}
+              </p>
             </div>
           )}
 

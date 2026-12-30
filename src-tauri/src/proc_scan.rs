@@ -57,6 +57,12 @@ fn refreshed(need_cmd: bool) -> std::sync::MutexGuard<'static, Option<Table>> {
     guard
 }
 
+/// Closed, but still listed until the program that started it takes note
+/// (Linux, macOS): not a running game any more.
+pub fn is_over(p: &sysinfo::Process) -> bool {
+    matches!(p.status(), sysinfo::ProcessStatus::Zombie | sysinfo::ProcessStatus::Dead)
+}
+
 /// Every running process (name, exe), at most 1.5 s old.
 pub fn processes() -> Arc<Vec<ProcLite>> {
     let mut guard = refreshed(false);
@@ -68,6 +74,7 @@ pub fn processes() -> Arc<Vec<ProcLite>> {
         t.sys
             .processes()
             .iter()
+            .filter(|(_, p)| !is_over(p))
             .map(|(pid, p)| ProcLite {
                 pid: pid.as_u32(),
                 name: p.name().to_string_lossy().to_ascii_lowercase(),
@@ -150,7 +157,7 @@ impl ProcSnapshot {
         let mut entries = Vec::new();
         for (pid, p) in sys.processes() {
             let pid = pid.as_u32();
-            if pid == own_pid {
+            if pid == own_pid || is_over(p) {
                 continue;
             }
             let mut haystacks = Vec::new();
