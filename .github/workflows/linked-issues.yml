@@ -1,0 +1,52 @@
+name: Linked issues
+
+# "Closes #12" in the text of a pull request:
+#   - pull request open: the issue gets the label "in progress"
+#   - merged: the issue closes (GitHub does that by itself only for master)
+#   - closed without a merge: the label goes away
+# The Discord bot reads the issue and updates the post of the person who reported it.
+on:
+  pull_request_target:
+    types: [opened, reopened, edited, closed]
+    branches: [dev, master]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: linked-issues-${{ github.event.pull_request.number }}
+
+jobs:
+  update:
+    # Anybody can write "Closes #1" in a pull request from a fork, so those count only once merged.
+    if: github.event.pull_request.merged || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update the issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          STATE: ${{ github.event.pull_request.merged && 'merged' || github.event.pull_request.state }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          numbers=$(grep -oiP '\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?\s+#\K\d+' <<< "$BODY" | sort -un || true)
+          for n in $numbers; do
+            issue="repos/$REPO/issues/$n"
+            found=$(gh api "$issue" --jq 'if .pull_request then "a pull request" else .state end' 2> /dev/null) || found=missing
+            if [ "$found" != open ]; then
+              echo "#$n is $found: skipped"
+              continue
+            fi
+            case "$STATE" in
+              merged)
+                gh api "$issue/comments" -f body="Merged into \`$BASE\` with #$PR." --silent
+                gh api -X PATCH "$issue" -f state=closed -f state_reason=completed --silent
+                gh api -X DELETE "$issue/labels/in%20progress" --silent 2> /dev/null || true ;;
+              open) gh api "$issue/labels" -f "labels[]=in progress" --silent ;;
+              closed) gh api -X DELETE "$issue/labels/in%20progress" --silent 2> /dev/null || true ;;
+            esac
+            echo "#$n: pull request $STATE"
+          done

@@ -1,0 +1,30 @@
+# Which files give a pull request which "area" label.
+"area: clips":
+  - changed-files:
+      - any-glob-to-any-file:
+          - src-tauri/src/{capture,fortnite,ocr,screen_probe,valorant,voice}.rs
+          - src/components/{CapturesView,CustomVideoPlayer}.tsx
+"area: library":
+  - changed-files:
+      - any-glob-to-any-file:
+          - src-tauri/src/{catalog,epic_local,extra_launchers,game_scan,heroic_local,launchers_local,minecraft,roblox_games}.rs
+          - src-tauri/src/steam_*.rs
+          - src/components/{CatalogView,CollectionMenu,GameCover,GameDetailsView,LibraryGrid}.tsx
+"area: boost":
+  - changed-files:
+      - any-glob-to-any-file:
+          - src-tauri/src/{bench,optimizer}.rs
+          - src-tauri/src/optimizer/**
+          - src/components/{BoostPanel,FpsTestCard}.tsx
+"area: discord":
+  - changed-files:
+      - any-glob-to-any-file: [src-tauri/src/discord_rpc.rs, "discord-assets/**"]
+"area: plugins":
+  - changed-files:
+      - any-glob-to-any-file: ["src/plugins/**", "docs/plugins/**", "src-tauri/src/*plugins*.rs"]
+"area: website":
+  - changed-files:
+      - any-glob-to-any-file: "website/**"
+"area: ci":
+  - changed-files:
+      - any-glob-to-any-file: ".github/**"
