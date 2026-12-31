@@ -244,7 +244,7 @@ export function HeroSection({
             type="button"
             onClick={() =>
               onOpenLightbox({
-                src: `${import.meta.env.BASE_URL}screenshots/kuro-hero.webp`,
+                src: `${import.meta.env.BASE_URL}screenshots/v2/kuro-hero.webp`,
                 alt: t.hero.imageAlt,
                 caption: t.hero.imageCaption,
               })
@@ -253,8 +253,8 @@ export function HeroSection({
             style={{ background: palette.studioMesh }}
           >
             <img
-              src={`${import.meta.env.BASE_URL}screenshots/kuro-hero.webp`}
-              srcSet={screenshotSrcSet(`${import.meta.env.BASE_URL}screenshots/kuro-hero.webp`)}
+              src={`${import.meta.env.BASE_URL}screenshots/v2/kuro-hero.webp`}
+              srcSet={screenshotSrcSet(`${import.meta.env.BASE_URL}screenshots/v2/kuro-hero.webp`)}
               sizes="(min-width: 1180px) 1056px, 92vw"
               alt={t.hero.imageAlt}
               width={1360}
