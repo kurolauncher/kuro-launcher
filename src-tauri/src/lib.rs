@@ -88,6 +88,38 @@ use commands::{
 };
 use tauri_plugin_global_shortcut::ShortcutState;
 
+/// Kuro opens smaller on a screen its usual size doesn't fit (a laptop with
+/// large text, for example): its edges, and its close button, would be outside.
+fn fit_screen(app: &tauri::AppHandle) {
+    let Some(window) = tauri::Manager::get_webview_window(app, "main") else { return };
+    let Ok(Some(monitor)) = window.current_monitor() else { return };
+    let Ok(size) = window.outer_size() else { return };
+    let area = monitor.work_area().size;
+    let Some((width, height)) = fitted((size.width, size.height), (area.width, area.height)) else { return };
+    let scale = monitor.scale_factor();
+    let least = |full: f64, now: u32| full.min(f64::from(now) / scale);
+    let _ = window.set_min_size(Some(tauri::LogicalSize::new(least(1080.0, width), least(680.0, height))));
+    let _ = window.set_size(tauri::PhysicalSize::new(width, height));
+    let _ = window.center();
+}
+
+/// The size to take when `size` is larger than `area`.
+fn fitted(size: (u32, u32), area: (u32, u32)) -> Option<(u32, u32)> {
+    let known = area.0 > 0 && area.1 > 0;
+    (known && (size.0 > area.0 || size.1 > area.1)).then(|| (size.0.min(area.0), size.1.min(area.1)))
+}
+
+#[cfg(test)]
+mod fit_tests {
+    #[test]
+    fn only_a_window_too_large_changes() {
+        assert_eq!(super::fitted((1360, 820), (1920, 1040)), None);
+        assert_eq!(super::fitted((1360, 820), (1280, 680)), Some((1280, 680)));
+        assert_eq!(super::fitted((1360, 820), (1440, 790)), Some((1360, 790)));
+        assert_eq!(super::fitted((1360, 820), (0, 0)), None);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -108,6 +140,7 @@ pub fn run() {
         )
         .setup(|app| {
             let handle = app.handle().clone();
+            fit_screen(&handle);
             let settings = storage::load_settings(&handle);
             i18n::set_language(&settings.language);
             optimizer::recover_after_crash(&handle);

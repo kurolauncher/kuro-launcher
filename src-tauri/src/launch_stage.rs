@@ -201,6 +201,15 @@ fn went_elsewhere(front: &str, already_open: bool, hands_off: Duration) -> bool 
     already_open && front != "dwm.exe" && hands_off < Duration::from_secs(2)
 }
 
+/// Out of the game's way. macOS can't minimize a full screen window: Kuro is
+/// hidden there, its Dock icon brings it back.
+pub fn step_aside(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    let _ = window.app_handle().hide();
+    #[cfg(not(target_os = "macos"))]
+    let _ = window.minimize();
+}
+
 /// The launcher is about to be shown by something else (see launch_follow.rs).
 pub fn give_way() {
     GIVE_WAY.store(true, Ordering::Relaxed);
@@ -239,7 +248,9 @@ pub fn begin(app: &AppHandle, id: &str, source: &str) {
         tell("waiting");
         crate::tray::show_main(&app);
         if !was_full {
-            let _ = window.set_fullscreen(true);
+            // macOS: its own full screen is a space apart, and leaving it puts
+            // Kuro back over the game. Elsewhere this is the usual full screen.
+            let _ = window.set_simple_fullscreen(true);
         }
         #[cfg(target_os = "windows")]
         if !rules.client_first {
@@ -352,12 +363,12 @@ pub fn begin(app: &AppHandle, id: &str, source: &str) {
             }
         }
         if !was_full {
-            let _ = window.set_fullscreen(false);
+            let _ = window.set_simple_fullscreen(false);
         }
         if started_well {
             tell("done");
             if crate::storage::load_settings(&app).minimize_on_launch {
-                let _ = window.minimize();
+                step_aside(&window);
             }
         }
     });

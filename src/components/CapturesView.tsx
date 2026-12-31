@@ -743,12 +743,19 @@ export function CapturesView({
                 {pick("Aucune capture ici pour l'instant", "Nothing here yet", "Aún no hay nada aquí", "Noch nichts hier", "Jeszcze nic tu nie ma")}
               </p>
               <p className="text-xs text-white/45 max-w-md leading-relaxed">
-                <Kbd>{replayStatus.clip_hotkey || "F9"}</Kbd>{" "}
-                {pick("clip", "clip", "clip", "Clip", "klip")} ·{" "}
+                {platform?.replay_capture !== false && (
+                  <>
+                    <Kbd>{replayStatus.clip_hotkey || "F9"}</Kbd> {pick("clip", "clip", "clip", "Clip", "klip")} ·{" "}
+                  </>
+                )}
                 <Kbd>{replayStatus.screenshot_hotkey || "F8"}</Kbd>{" "}
-                {pick("screenshot", "screenshot", "captura", "Screenshot", "zrzut")} ·{" "}
-                <Kbd>{replayStatus.bookmark_hotkey || "F10"}</Kbd>{" "}
-                {pick("marqueur", "bookmark", "marcador", "Markierung", "znacznik")}
+                {pick("screenshot", "screenshot", "captura", "Screenshot", "zrzut")}
+                {platform?.replay_capture !== false && (
+                  <>
+                    {" "}· <Kbd>{replayStatus.bookmark_hotkey || "F10"}</Kbd>{" "}
+                    {pick("marqueur", "bookmark", "marcador", "Markierung", "znacznik")}
+                  </>
+                )}
               </p>
             </div>
           ) : (

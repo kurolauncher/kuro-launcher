@@ -1400,7 +1400,7 @@ pub async fn focus_game(app: AppHandle, id: String, source: String) -> Result<()
         }
         if !crate::window_focus::focus(&pids, steam_appid) {
             if let Some(w) = app.get_webview_window("main") {
-                let _ = w.minimize();
+                crate::launch_stage::step_aside(&w);
             }
         }
         Ok(())
