@@ -786,16 +786,9 @@ pub fn native_linux_dir() -> Option<PathBuf> {
     dir.join("installations.jsonl").is_file().then_some(dir)
 }
 
-/// Games installed by the new Epic launcher. `installations.jsonl` is an
-/// append-only log: the last record per installation wins.
+/// Last record of each installation in `installations.jsonl`.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-fn scan_native_linux_games() -> Vec<Game> {
-    let Some(dir) = native_linux_dir() else {
-        return Vec::new();
-    };
-    let Ok(raw) = fs::read_to_string(dir.join("installations.jsonl")) else {
-        return Vec::new();
-    };
+fn latest_installs(raw: &str) -> Vec<(String, serde_json::Value)> {
     let mut latest: Vec<(String, serde_json::Value)> = Vec::new();
     for line in raw.lines() {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
@@ -809,6 +802,57 @@ fn scan_native_linux_games() -> Vec<Game> {
             None => latest.push((id.to_string(), v)),
         }
     }
+    latest
+}
+
+/// A part of another installation with nothing to start: Fortnite's LEGO and
+/// Save the World packs, Unreal Engine's plugins. Returns the installation it
+/// belongs to.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn content_pack_of(v: &serde_json::Value) -> Option<&str> {
+    let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim();
+    let parent = text("parentInstallationId");
+    (!parent.is_empty() && text("launchExecutable").is_empty()).then_some(parent)
+}
+
+/// (content pack, its game) as Kuro game ids.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn content_pack_ids(raw: &str) -> Vec<(String, String)> {
+    let latest = latest_installs(raw);
+    let game_id = |v: &serde_json::Value| {
+        let app = v.get("artifactId").and_then(|x| x.as_str()).unwrap_or("").trim();
+        (!app.is_empty()).then(|| format!("epic_{app}"))
+    };
+    latest
+        .iter()
+        .filter_map(|(_, v)| {
+            let parent = content_pack_of(v)?;
+            let (_, game) = latest.iter().find(|(id, _)| id == parent)?;
+            Some((game_id(v)?, game_id(game)?))
+        })
+        .collect()
+}
+
+/// Content packs that earlier versions listed as games, with the game each belongs to.
+pub fn content_packs() -> Vec<(String, String)> {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    if let Some(raw) = native_linux_dir().and_then(|d| fs::read_to_string(d.join("installations.jsonl")).ok()) {
+        return content_pack_ids(&raw);
+    }
+    Vec::new()
+}
+
+/// Games installed by the new Epic launcher. `installations.jsonl` is an
+/// append-only log: the last record per installation wins.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn scan_native_linux_games() -> Vec<Game> {
+    let Some(dir) = native_linux_dir() else {
+        return Vec::new();
+    };
+    let Ok(raw) = fs::read_to_string(dir.join("installations.jsonl")) else {
+        return Vec::new();
+    };
+    let latest = latest_installs(&raw);
 
     let cache = dir.join("cache/prod");
     let catalog = fs::read(cache.join("catalog-cache.json"))
@@ -864,6 +908,10 @@ fn scan_native_linux_games() -> Vec<Game> {
         if app.is_empty() || install.is_empty() || !(complete || has_version) {
             continue;
         }
+        // Unreal Engine is left out like in the classic launcher's manifests.
+        if content_pack_of(v).is_some() || namespace.eq_ignore_ascii_case("ue") {
+            continue;
+        }
         if !Path::new(&install).exists() {
             continue;
         }
@@ -879,7 +927,14 @@ fn scan_native_linux_games() -> Vec<Game> {
         let cat = catalog
             .get(&item_id)
             .or_else(|| catalog.get(&item_id.to_ascii_lowercase()));
-        let name = titles.get(&app).cloned().unwrap_or_else(|| app.clone());
+        // Never the raw id when there is anything better to show.
+        let name = titles
+            .get(&app)
+            .cloned()
+            .or_else(|| cat.map(|c| c.title.clone()))
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| Path::new(&install).file_name().map(|n| n.to_string_lossy().to_string()))
+            .unwrap_or_else(|| app.clone());
         let art = product_art.as_ref().and_then(|e| {
             let slug: String = name
                 .chars()
@@ -1400,7 +1455,8 @@ pub fn launch_legendary_game(game_id: &str, extra_args: Option<&str>) -> Option<
             if let Some(extra) = extra_args {
                 cmd.args(extra.split_whitespace());
             }
-            cmd.spawn()
+            crate::platform::host_env(&mut cmd)
+                .spawn()
                 .map(|_| ())
                 .map_err(|e| format!("legendary launch {app} failed: {e}"))
         }
@@ -1450,6 +1506,22 @@ mod tests {
         assert_eq!(games[0].appid.as_deref(), Some("fn:item_Fortnite:Fortnite"));
         assert_eq!(games[0].size_on_disk, 90);
         assert!(games[0].exe_path.as_deref().unwrap().ends_with("FortniteLauncher.exe"));
+    }
+
+    #[test]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    fn content_packs_belong_to_their_game() {
+        let log = r#"{"version":1,"entries":4}
+{"installationId":"P1","artifactId":"94bc5ec1","parentInstallationId":"G","launchExecutable":""}
+{"installationId":"G","artifactId":"Fortnite","launchExecutable":"Fortnite.exe"}
+{"installationId":"S","artifactId":"Standalone","parentInstallationId":"G","launchExecutable":"Own.exe"}
+{"installationId":"O","artifactId":"orphan","parentInstallationId":"gone","launchExecutable":""}
+{"installationId":"P1","artifactId":"94bc5ec1","parentInstallationId":"G","launchExecutable":"","complete":true}"#;
+        let latest = latest_installs(log);
+        assert_eq!(latest.len(), 4);
+        let packs: Vec<bool> = latest.iter().map(|(_, v)| content_pack_of(v).is_some()).collect();
+        assert_eq!(packs, vec![true, false, false, true]);
+        assert_eq!(content_pack_ids(log), vec![("epic_94bc5ec1".to_string(), "epic_Fortnite".to_string())]);
     }
 
     /// Prints this machine's Epic library: `cargo test epic_local_scan -- --ignored --nocapture`.

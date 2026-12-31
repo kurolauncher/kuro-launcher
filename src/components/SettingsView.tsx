@@ -4,11 +4,21 @@ import { DesignPicker } from "./DesignPicker";
 import { AnimatePresence, motion } from "framer-motion";
 import { open } from "@tauri-apps/plugin-dialog";
 import { LauncherDiagnosticsPanel } from "./LauncherDiagnosticsPanel";
+import { Fold } from "./Fold";
 import {
   Activity,
+  Clapperboard,
+  FolderPlus,
+  Gamepad2,
+  Hammer,
+  LayoutGrid,
+  Mic,
+  Send,
+  SlidersHorizontal,
+  Sparkles,
+  Store,
   Check,
   Gauge,
-  HardDrive,
   Palette,
   Puzzle,
   Settings2,
@@ -22,7 +32,8 @@ import {
   Search,
   Trash2,
   X,
-} from "lucide-react";
+  type Icon,
+} from "./icons";
 import type {
   AccentPalette,
   AppSettings,
@@ -41,6 +52,7 @@ import type {
   SteamProfile,
   VideoCodec,
 } from "../types";
+import { CorbelSwitch } from "./CorbelSwitch";
 import { api } from "../lib/tauri";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
@@ -53,6 +65,8 @@ import { usePluginRegistry } from "../plugins/host";
 import { ActivityHeatmap } from "./ActivityHeatmap";
 import { PluginsPanel } from "./PluginsPanel";
 import { GamepadSettingsCard } from "./GamepadSettingsCard";
+import { WeekRecapCard } from "./WeekRecapCard";
+import { SettingsBackupRow } from "./SettingsBackupRow";
 import { UpdaterSettingsCard } from "./UpdaterSettingsCard";
 import { BoostPanel } from "./BoostPanel";
 import { AchievementsPanel } from "./AchievementsPanel";
@@ -75,37 +89,21 @@ import {
   StorageBreakdownDonut,
 } from "./StatsCharts";
 
-export type SettingsTab =
-  | "activity"
-  | "achievements"
-  | "captures"
-  | "boost"
-  | "local"
-  | "plugins"
-  | "appearance"
-  | "system";
+/** The five sections, and the two pages of the profile menu (stats). */
+export type SettingsTab = "activity" | "achievements" | "general" | "captures" | "boost" | "appearance" | "advanced";
 
-const TAB_ICONS: Record<SettingsTab, typeof Activity> = {
+const TAB_ICONS: Record<SettingsTab, Icon> = {
   activity: Activity,
   achievements: Trophy,
-  captures: Video,
+  general: Settings2,
+  captures: Clapperboard,
   boost: Gauge,
-  local: HardDrive,
-  plugins: Puzzle,
   appearance: Palette,
-  system: Settings2,
+  advanced: SlidersHorizontal,
 };
 
-const TABS: { id: SettingsTab; label: string }[] = [
-  { id: "activity", label: "Activité" },
-  { id: "achievements", label: "Succès" },
-  { id: "captures", label: "Captures" },
-  { id: "boost", label: "Performance" },
-  { id: "local", label: "Jeux locaux" },
-  { id: "plugins", label: "Plugins" },
-  { id: "appearance", label: "Apparence" },
-  { id: "system", label: "Système" },
-];
+const SECTIONS: SettingsTab[] = ["general", "captures", "boost", "appearance", "advanced"];
+const PROFILE_PAGES: SettingsTab[] = ["activity", "achievements"];
 
 const DEFAULT_BOOST_SETTINGS: BoostSettings = {
   profile: "competitive",
@@ -116,7 +114,6 @@ const DEFAULT_BOOST_SETTINGS: BoostSettings = {
   cpu_sets_optimization: true,
   eco_qos_background: true,
   pro_balance_dynamic: true,
-  high_res_timer: true,
   directx_gpu_optimizations: true,
   trim_ram_on_launch: true,
   throttle_background_apps: true,
@@ -162,38 +159,19 @@ const PALETTES: { id: AccentPalette; label: string; sw: string[] }[] = [
 ];
 
 
-export function CorbelSwitch({
-  on,
-  onChange,
-  label,
-}: {
-  on: boolean;
-  onChange: (next: boolean) => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-      className={`relative inline-flex h-7 w-12 flex-none items-center rounded-full p-[3px] transition-colors duration-300 ${
-        on ? "bg-white" : "bg-white/20"
-      }`}
-    >
-      <motion.span
-        aria-hidden="true"
-        className={`block h-[22px] w-[22px] rounded-full shadow-sm ${
-          on ? "bg-zinc-950" : "bg-white"
-        }`}
-        initial={false}
-        animate={{ x: on ? 20 : 0 }}
-        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-      />
-    </button>
-  );
-}
+/** Stores the backend can close (launcher_close.rs). */
+const CLOSABLE_STORES: [string, string][] = [
+  ["steam", "Steam"],
+  ["epic", "Epic Games"],
+  ["riot", "Riot"],
+  ["battlenet", "Battle.net"],
+  ["ubisoft", "Ubisoft"],
+  ["ea", "EA App"],
+  ["rockstar", "Rockstar"],
+  ["gog", "GOG Galaxy"],
+  ["xbox", "Xbox"],
+  ["hoyo", "HoYoPlay"],
+];
 
 function formatKeyEventToShortcut(e: KeyboardEvent): string | null {
   const ignored = new Set(["Control", "Shift", "Alt", "Meta", "OS"]);
@@ -225,6 +203,10 @@ function HotkeyRecorder({
 }) {
   const { pick } = useI18n();
   const [listening, setListening] = useState(false);
+  const mouse = usePlatformInfo()?.os === "windows";
+  const label3 = pick("Molette", "Middle click", "Rueda", "Mausrad", "Rolka");
+  const button = pick("Souris", "Mouse", "Ratón", "Maus", "Mysz");
+  const shown = value.replace("Mouse3", label3).replace(/Mouse([45])/, `${button} $1`);
 
   useEffect(() => {
     if (!listening) return;
@@ -241,9 +223,22 @@ function HotkeyRecorder({
         onChange(shortcut);
       }
     };
+    // Middle and side buttons (Windows): they work while a game runs.
+    const onMouseDown = (e: MouseEvent) => {
+      if (!mouse || ![1, 3, 4].includes(e.button)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+      setListening(false);
+      onChange([...mods, `Mouse${e.button === 1 ? 3 : e.button + 1}`].join("+"));
+    };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [listening, onChange]);
+    window.addEventListener("mousedown", onMouseDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("mousedown", onMouseDown, true);
+    };
+  }, [listening, onChange, mouse]);
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-4">
@@ -263,7 +258,13 @@ function HotkeyRecorder({
           }`}
         >
           <Keyboard className="w-3.5 h-3.5" strokeWidth={1.75} />
-          <span>{listening ? "..." : value || "—"}</span>
+          <span>
+            {listening
+              ? mouse
+                ? pick("Touche ou bouton de souris…", "Key or mouse button…", "Tecla o botón del ratón…", "Taste oder Maustaste…", "Klawisz lub przycisk myszy…")
+                : "..."
+              : shown || "—"}
+          </span>
         </button>
 
         {value && !listening && (
@@ -309,6 +310,8 @@ interface SettingsViewProps {
   settings: AppSettings;
   analytics: PlaytimeAnalytics;
   initialTab?: SettingsTab;
+  /** Part of the section to unfold and scroll to. */
+  initialFold?: string | null;
   games: Game[];
   /** Installed games plus played-but-uninstalled Steam games, for playtime stats. */
   activityGames: Game[];
@@ -346,7 +349,8 @@ interface SettingsViewProps {
 export function SettingsView({
   settings,
   analytics,
-  initialTab = "activity",
+  initialTab = "general",
+  initialFold = null,
   games,
   activityGames,
   steamPath,
@@ -381,19 +385,33 @@ export function SettingsView({
       case "achievements":
         return pick("Succès", "Achievements", "Logros", "Erfolge", "Osiągnięcia");
       case "captures":
-        return pick("Captures", "Captures", "Capturas", "Aufnahmen");
+        return pick("Clips", "Clips", "Clips", "Clips", "Klipy");
       case "boost":
-        return pick("Performance", "Performance", "Rendimiento", "Leistung");
-      case "local":
-        return pick("Jeux locaux", "Local games", "Juegos locales", "Lokale Spiele");
-      case "plugins":
-        return pick("Plugins", "Plugins", "Plugins", "Plugins", "Pluginy");
+        return pick("Performance", "Performance", "Rendimiento", "Leistung", "Wydajność");
       case "appearance":
-        return pick("Apparence", "Appearance", "Apariencia", "Darstellung");
+        return pick("Apparence", "Appearance", "Apariencia", "Darstellung", "Wygląd");
+      case "advanced":
+        return pick("Avancé", "Advanced", "Avanzado", "Erweitert", "Zaawansowane");
       default:
-        return pick("Système", "System", "Sistema", "System");
+        return pick("Général", "General", "General", "Allgemein", "Ogólne");
     }
   };
+  const [unfolded, setUnfolded] = useState<Set<string>>(() => new Set(initialFold ? [initialFold] : []));
+  const fold = (id: string) => ({
+    id,
+    open: unfolded.has(id),
+    onToggle: () =>
+      setUnfolded((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(id)) next.add(id);
+        return next;
+      }),
+  });
+  useEffect(() => {
+    if (!initialFold) return;
+    const t = window.setTimeout(() => document.getElementById(`fold-${initialFold}`)?.scrollIntoView({ block: "start", behavior: "smooth" }), 350);
+    return () => window.clearTimeout(t);
+  }, [initialFold]);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [audioDevices, setAudioDevices] = useState<string[]>([]);
   const [webhookUrl, setWebhookUrl] = useState<string>(
@@ -465,7 +483,7 @@ export function SettingsView({
   };
 
   useEffect(() => {
-    if (tab !== "system") return;
+    if (tab !== "general") return;
     void api
       .getDiscordRpcStatus()
       .then(setRpcStatus)
@@ -495,6 +513,17 @@ export function SettingsView({
       await applyCapturePatch({ custom_captures_dir: selected });
     }
   };
+  const handleBrowseReelMusic = async () => {
+    const title = pick("Musique du Reel", "Reel music", "Música del Reel", "Reel-Musik", "Muzyka Reela");
+    const selected = await open({
+      multiple: false,
+      title,
+      filters: [{ name: title, extensions: ["mp3", "wav", "m4a", "aac", "ogg", "opus", "flac"] }],
+    });
+    if (typeof selected === "string" && selected) {
+      await applyCapturePatch({ reel_music: selected });
+    }
+  };
   const [gameName, setGameName] = useState("");
   const [exePath, setExePath] = useState("");
   const [heroUrl, setHeroUrl] = useState("");
@@ -506,19 +535,25 @@ export function SettingsView({
   const handleBrowseExe = async () => {
     const selected = await open({
       multiple: false,
-      title: pick("Sélectionner l'exécutable (.exe)", "Select the executable (.exe)", "Seleccionar el ejecutable (.exe)", "Ausführbare Datei (.exe) wählen", "Wybierz plik wykonywalny (.exe)"),
-      filters: [
-        {
-          name: pick("Exécutable Windows", "Windows executable", "Ejecutable de Windows", "Windows-Programm", "Plik wykonywalny Windows"),
-          extensions: ["exe"],
-        },
-      ],
+      title: pick("Sélectionner le jeu", "Select the game", "Seleccionar el juego", "Spiel wählen", "Wybierz grę"),
+      // Linux: a game can be any file (.exe for Wine, .sh, .x86_64, or no extension).
+      filters:
+        platform?.os === "linux"
+          ? undefined
+          : platform?.os === "macos"
+            ? [{ name: "Application", extensions: ["app"] }]
+            : [
+                {
+                  name: pick("Exécutable Windows", "Windows executable", "Ejecutable de Windows", "Windows-Programm", "Plik wykonywalny Windows"),
+                  extensions: ["exe"],
+                },
+              ],
     });
     if (typeof selected === "string" && selected) {
       setExePath(selected);
       if (!gameName.trim()) {
         const base = selected.split(/[/\\]/).pop() ?? "";
-        setGameName(base.replace(/\.exe$/i, ""));
+        setGameName(base.replace(/\.(exe|app|sh|x86_64)$/i, ""));
       }
     }
   };
@@ -576,19 +611,22 @@ export function SettingsView({
   useEffect(() => {
     dlog("settings", `tab = ${tab}`, { platformLoaded: !!platform, os: platform?.os });
   }, [tab, platform]);
-  const tabs = TABS.filter((t) => {
-    // Also shown without ffmpeg: the tab holds the "Install & repair" button
-    if (t.id === "captures") return !!platform;
-    if (t.id === "boost") return !!platform?.hyperboost;
+  const inProfile = PROFILE_PAGES.includes(tab);
+  const tabs = (inProfile ? PROFILE_PAGES : SECTIONS).filter((id) => {
+    // Also shown without ffmpeg: it holds the "Install & repair" button
+    if (id === "captures") return !!platform;
+    if (id === "boost") return !!platform?.hyperboost;
     return true;
   });
   const [query, setQuery] = useState("");
   const [jump, setJump] = useState<{ title: string; advanced: boolean } | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const results = searchSettings(query, pick, platform, tabLabel).filter((r) => tabs.some((t) => t.id === r.entry.tab));
+  const results = searchSettings(query, pick, platform, tabLabel).filter((r) => tabs.includes(r.entry.tab));
   const openResult = (entry: SettingEntry, title: string) => {
     setQuery("");
     setTab(entry.tab);
+    const inside = entry.fold;
+    if (inside) setUnfolded((prev) => new Set(prev).add(inside));
     setJump({ title, advanced: entry.advanced ?? false });
   };
   // The tab fades in and some cards load their data: look for the title for a while.
@@ -625,16 +663,21 @@ export function SettingsView({
       initial="hidden"
       animate="shown"
       exit="leave"
-      className="fixed inset-0 z-20 flex flex-col bg-zinc-950 pt-[84px] overflow-hidden"
+      className={`fixed inset-0 z-20 flex flex-col bg-zinc-950 pt-[84px] overflow-hidden ${
+        // Room for the docks on both sides
+        uiDesign === "classic" ? "px-14" : ""
+      }`}
     >
       <div className="relative flex flex-col flex-1 min-h-0 w-full max-w-6xl mx-auto px-8">
       {/* Title + sections as chips, like the home screen's shelves */}
       <div className="pt-[4vh] pb-2">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <h2 className="text-[2.6rem] font-extrabold leading-none tracking-tight text-white">
-            {pick("Paramètres", "Settings", "Ajustes", "Einstellungen", "Ustawienia")}
+            {inProfile
+              ? pick("Mes jeux en chiffres", "My games in numbers", "Mis juegos en cifras", "Meine Spiele in Zahlen", "Moje gry w liczbach")
+              : pick("Paramètres", "Settings", "Ajustes", "Einstellungen", "Ustawienia")}
           </h2>
-          <div className="relative w-72">
+          <div className={inProfile ? "hidden" : "relative w-72"}>
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/45 pointer-events-none" />
             <input
               type="text"
@@ -667,22 +710,22 @@ export function SettingsView({
           aria-label={pick("Sections des paramètres", "Settings sections", "Secciones de ajustes", "Einstellungsbereiche", "Sekcje ustawień")}
           className="mt-6 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
         >
-          {tabs.map((t) => {
-            const active = t.id === tab;
-            const Icon = TAB_ICONS[t.id];
+          {tabs.map((id) => {
+            const active = id === tab;
+            const Icon = TAB_ICONS[id];
             return (
               <button
-                key={t.id}
+                key={id}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setTab(t.id)}
-                className={`h-9 px-4 rounded-full inline-flex items-center gap-2 text-sm font-semibold whitespace-nowrap shrink-0 transition ${
-                  active ? "bg-accent text-zinc-950" : "bg-zinc-900 text-white/65 hover:text-white hover:bg-zinc-800"
+                onClick={() => setTab(id)}
+                className={`h-9 px-4 rounded-xl inline-flex items-center gap-2 text-sm font-semibold whitespace-nowrap shrink-0 transition ${
+                  active ? "bg-white/[0.16] text-white" : "bg-zinc-900 text-white/65 hover:text-white hover:bg-zinc-800"
                 }`}
               >
                 <Icon className="w-4 h-4" strokeWidth={1.85} />
-                {tabLabel(t.id)}
+                {tabLabel(id)}
               </button>
             );
           })}
@@ -690,7 +733,7 @@ export function SettingsView({
       </div>
 
       {/* Tab body */}
-      <div ref={bodyRef} className="flex-1 overflow-y-auto no-scrollbar pt-6 pr-1">
+      <div ref={bodyRef} className="flex-1 overflow-y-auto pt-6 pr-1">
         {query.trim() && (
           <div className="flex flex-col gap-1.5 pb-6">
             {results.map(({ entry, title }) => {
@@ -747,6 +790,12 @@ export function SettingsView({
                   />
                 </div>
 
+                <WeekRecapCard
+                  games={activityGames}
+                  analytics={analytics}
+                  palette={settings.accent_palette ?? "mono"}
+                />
+
                 {/* Monthly Wrapped Recap Card */}
                 <MonthlyWrappedCard
                   games={activityGames}
@@ -799,7 +848,7 @@ export function SettingsView({
             )}
 
             {tab === "captures" && (
-              <div className="flex flex-col gap-5 pb-6">
+              <div className="flex flex-col gap-3 pb-6">
                 {captureError && (
                   <div className="rounded-xl bg-white/10 px-4 py-2.5 text-xs text-amber-300">
                     {captureError}
@@ -827,33 +876,6 @@ export function SettingsView({
                   />
                 </div>
 
-                {platform?.os === "windows" && (
-                  <div className="rounded-2xl bg-white/[0.05] p-5 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-semibold text-white">
-                        {pick("Clipper uniquement le jeu", "Clip the game only", "Clipear solo el juego", "Nur das Spiel clippen", "Klipuj tylko grę")}
-                      </div>
-                      <div className="text-xs text-white/50 mt-0.5 max-w-xl">
-                        {pick(
-                          "Les moments où une autre fenêtre était au premier plan (Alt+Tab vers le navigateur, Discord…) sont retirés du clip, qui remonte plus loin pour garder sa durée de jeu.",
-                          "Moments when another window was in front (alt-tab to the browser, Discord…) are cut from the clip, which reaches further back to keep its length of gameplay.",
-                          "Los momentos en que otra ventana estaba delante (Alt+Tab al navegador, Discord…) se quitan del clip.",
-                          "Momente, in denen ein anderes Fenster vorne war (Alt+Tab zum Browser, Discord…), werden aus dem Clip entfernt.",
-                          "Chwile, gdy na wierzchu było inne okno (Alt+Tab do przeglądarki, Discorda…), są wycinane z klipu."
-                        )}
-                      </div>
-                    </div>
-                    <CorbelSwitch
-                      on={settings.capture.clip_game_only ?? false}
-                      label={pick("Uniquement le jeu", "Game only", "Solo el juego", "Nur Spiel", "Tylko gra")}
-                      onChange={(v) => void applyCapturePatch({ clip_game_only: v })}
-                    />
-                  </div>
-                )}
-
-                <CaptureRepairCard />
-
-                {/* Global Hotkeys */}
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
                   <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
                     {pick(
@@ -924,114 +946,58 @@ export function SettingsView({
                   </div>
                 </div>
 
-                <StreamableCard email={settings.streamable_email ?? ""} onSave={onUpdateStreamable} />
-
-                {/* On-Screen In-Game Overlay */}
-                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
-                  <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
-                    {pick(
-                      "Overlay à l'écran en jeu",
-                      "In-game screen overlay",
-                      "Overlay en pantalla en juego",
-                      "In-Game-Bildschirm-Overlay"
-                    )}
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      {pick("Enregistrer aussi sans jeu", "Record without a game too", "Grabar también sin juego", "Auch ohne Spiel aufnehmen", "Nagrywaj też bez gry")}
+                    </div>
+                    <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                      {pick(
+                        "Désactivé, Kuro n'enregistre que pendant tes jeux, et ton PC reste au repos le reste du temps.",
+                        "When off, Kuro only records while you play, and your PC rests the remaining time.",
+                        "Desactivado, Kuro solo graba mientras juegas y el PC descansa el resto del tiempo.",
+                        "Wenn aus, nimmt Kuro nur beim Spielen auf, und dein PC hat sonst Ruhe.",
+                        "Gdy wyłączone, Kuro nagrywa tylko podczas gry, a przez resztę czasu komputer odpoczywa."
+                      )}
+                    </div>
                   </div>
+                  <CorbelSwitch
+                    on={settings.capture.record_without_game ?? false}
+                    label={pick("Enregistrer aussi sans jeu", "Record without a game too", "Grabar también sin juego", "Auch ohne Spiel aufnehmen", "Nagrywaj też bez gry")}
+                    onChange={(v) => void applyCapturePatch({ record_without_game: v })}
+                  />
+                </div>
 
-                  <div className="flex items-center justify-between gap-4">
+                {platform?.os === "windows" && (
+                  <div className="rounded-2xl bg-white/[0.05] p-5 flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-white">
-                        {pick(
-                          "Afficher l'overlay lors d'un clip / auto-clip",
-                          "Show overlay on clip / auto-clip",
-                          "Mostrar overlay en clip / auto-clip",
-                          "Overlay bei Clip / Auto-Clip anzeigen"
-                        )}
+                        {pick("Clipper uniquement le jeu", "Clip the game only", "Clipear solo el juego", "Nur das Spiel clippen", "Klipuj tylko grę")}
                       </div>
-                      <div className="text-xs text-white/50 mt-0.5">
+                      <div className="text-xs text-white/50 mt-0.5 max-w-xl">
                         {pick(
-                          "Affiche une notification transparente non-cliquable par-dessus vos jeux",
-                          "Shows a click-through transparent notification over your games",
-                          "Muestra una notificación transparente no clicable sobre tus juegos",
-                          "Zeigt eine transparente, nicht anklickbare Benachrichtigung über Spielen"
+                          "Les moments où une autre fenêtre était au premier plan (Alt+Tab vers le navigateur, Discord…) sont retirés du clip, qui remonte plus loin pour garder sa durée de jeu.",
+                          "Moments when another window was in front (alt-tab to the browser, Discord…) are cut from the clip, which reaches further back to keep its length of gameplay.",
+                          "Los momentos en que otra ventana estaba delante (Alt+Tab al navegador, Discord…) se quitan del clip.",
+                          "Momente, in denen ein anderes Fenster vorne war (Alt+Tab zum Browser, Discord…), werden aus dem Clip entfernt.",
+                          "Chwile, gdy na wierzchu było inne okno (Alt+Tab do przeglądarki, Discorda…), są wycinane z klipu."
                         )}
                       </div>
                     </div>
                     <CorbelSwitch
-                      on={settings.capture.overlay_enabled ?? true}
-                      label={pick(
-                        "Afficher l'overlay",
-                        "Show overlay",
-                        "Mostrar overlay",
-                        "Overlay anzeigen"
-                      )}
-                      onChange={(v) =>
-                        void applyCapturePatch({ overlay_enabled: v })
-                      }
+                      on={settings.capture.clip_game_only ?? false}
+                      label={pick("Uniquement le jeu", "Game only", "Solo el juego", "Nur Spiel", "Tylko gra")}
+                      onChange={(v) => void applyCapturePatch({ clip_game_only: v })}
                     />
                   </div>
+                )}
 
-                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-semibold text-white">
-                        {pick(
-                          "Position de l'overlay",
-                          "Overlay position",
-                          "Posición del overlay",
-                          "Overlay-Position"
-                        )}
-                      </div>
-                      <div className="text-xs text-white/50 mt-0.5">
-                        {pick(
-                          "Coin de l'écran où apparaît la notification",
-                          "Screen corner where the notification appears",
-                          "Esquina de la pantalla donde aparece la notificación",
-                          "Bildschirmecke, in der die Benachrichtigung erscheint"
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="inline-flex rounded-full bg-white/[0.06] p-1 gap-1">
-                        {(
-                          [
-                            ["top-right", pick("Haut-Droite", "Top-Right", "Arr.-Der.", "Oben-Rechts")],
-                            ["top-left", pick("Haut-Gauche", "Top-Left", "Arr.-Izq.", "Oben-Links")],
-                            ["bottom-right", pick("Bas-Droite", "Bottom-Right", "Abj.-Der.", "Unten-Rechts")],
-                            ["bottom-left", pick("Bas-Gauche", "Bottom-Left", "Abj.-Izq.", "Unten-Links")],
-                          ] as [OverlayPosition, string][]
-                        ).map(([pos, label]) => {
-                          const on =
-                            (settings.capture.overlay_position ?? "top-right") === pos;
-                          return (
-                            <button
-                              key={pos}
-                              type="button"
-                              onClick={() =>
-                                void applyCapturePatch({ overlay_position: pos })
-                              }
-                              className={`px-3 h-7 rounded-full text-xs font-semibold transition ${
-                                on
-                                  ? "bg-accent text-zinc-950"
-                                  : "text-white/65 hover:text-white"
-                              }`}
-                            >
-                              {label}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => void api.testOverlayNotification()}
-                        className="px-3.5 h-7 rounded-full bg-white/[0.1] hover:bg-white/[0.18] text-xs font-semibold text-white transition"
-                      >
-                        {pick("Tester", "Test", "Probar", "Testen")}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Video Quality & Buffer Parameters */}
+                <Fold
+                  {...fold("quality")}
+                  icon={Video}
+                  title={pick("Qualité et durée", "Quality and length", "Calidad y duración", "Qualität und Länge", "Jakość i długość")}
+                  summary={`${settings.capture.replay_duration} s · ${settings.capture.fps} FPS · ${settings.capture.resolution === "native" ? pick("Native", "Native", "Nativa", "Nativ", "Natywna") : settings.capture.resolution}`}
+                >
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
                   <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
                     {pick(
@@ -1270,8 +1236,14 @@ export function SettingsView({
                     </div>
                   </div>
                 </div>
+                </Fold>
 
-                {/* Folder & Behavior Switches */}
+                <Fold
+                  {...fold("files")}
+                  icon={Mic}
+                  title={pick("Dossier, son et micro", "Folder, sound and microphone", "Carpeta, sonido y micrófono", "Ordner, Ton und Mikrofon", "Folder, dźwięk i mikrofon")}
+                  summary={settings.capture.custom_captures_dir || pick("Dossier par défaut", "Default folder", "Carpeta predeterminada", "Standardordner", "Domyślny folder")}
+                >
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="min-w-0 flex-1">
@@ -1466,6 +1438,30 @@ export function SettingsView({
                     </div>
                   </div>
 
+                  {platform?.os === "windows" && settings.capture.audio_device !== "none" && (
+                    <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-semibold text-white">
+                          {pick("Son du jeu seul", "Game sound only", "Solo el sonido del juego", "Nur Spielton", "Tylko dźwięk gry")}
+                        </div>
+                        <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                          {pick(
+                            "Discord, la musique et les notifications ne sont plus dans vos clips. Si le jeu ne le permet pas, tout le PC est enregistré comme avant.",
+                            "Discord, music and notifications stay out of your clips. If the game doesn't allow it, the whole PC is recorded as before.",
+                            "Discord, la música y las notificaciones quedan fuera de tus clips. Si el juego no lo permite, se graba todo el PC como antes.",
+                            "Discord, Musik und Benachrichtigungen bleiben aus deinen Clips. Lässt das Spiel es nicht zu, wird wie bisher der ganze PC aufgenommen.",
+                            "Discord, muzyka i powiadomienia nie trafią do klipów. Jeśli gra na to nie pozwala, nagrywany jest cały komputer jak dotąd."
+                          )}
+                        </div>
+                      </div>
+                      <CorbelSwitch
+                        on={settings.capture.game_sound_only ?? false}
+                        label={pick("Son du jeu seul", "Game sound only", "Solo el sonido del juego", "Nur Spielton", "Tylko dźwięk gry")}
+                        onChange={(v) => void applyCapturePatch({ game_sound_only: v })}
+                      />
+                    </div>
+                  )}
+
                   {(settings.capture.mic_device ?? "none") !== "none" && (
                     <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
                       <div>
@@ -1497,6 +1493,30 @@ export function SettingsView({
                         onChange={(v) =>
                           void applyCapturePatch({ mic_noise_suppression: v })
                         }
+                      />
+                    </div>
+                  )}
+
+                  {(settings.capture.mic_device ?? "none") !== "none" && settings.capture.audio_device !== "none" && (
+                    <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-semibold text-white">
+                          {pick("Jeu et micro sur des pistes séparées", "Game and mic on separate tracks", "Juego y micro en pistas separadas", "Spiel und Mikro auf eigenen Spuren", "Gra i mikrofon na osobnych ścieżkach")}
+                        </div>
+                        <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                          {pick(
+                            "Pour régler leur volume à part dans un logiciel de montage. Le clip se lit et se partage comme avant, et pèse un peu plus lourd.",
+                            "To set their volumes apart in editing software. The clip plays and shares as before, and is a little larger.",
+                            "Para ajustar su volumen por separado al editar. El clip se ve y comparte como antes y pesa un poco más.",
+                            "Um ihre Lautstärke beim Schneiden getrennt einzustellen. Der Clip läuft und teilt sich wie bisher und ist etwas größer.",
+                            "Aby osobno ustawić głośność podczas montażu. Klip działa jak dotąd i jest nieco większy."
+                          )}
+                        </div>
+                      </div>
+                      <CorbelSwitch
+                        on={settings.capture.separate_audio ?? false}
+                        label={pick("Pistes séparées", "Separate tracks", "Pistas separadas", "Eigene Spuren", "Osobne ścieżki")}
+                        onChange={(v) => void applyCapturePatch({ separate_audio: v })}
                       />
                     </div>
                   )}
@@ -1605,8 +1625,14 @@ export function SettingsView({
                     />
                   </div>
                 </div>
+                </Fold>
 
-                {/* Medal-inspired Auto-Clip Engine */}
+                <Fold
+                  {...fold("autoclip")}
+                  icon={Sparkles}
+                  title={pick("Clips automatiques", "Automatic clips", "Clips automáticos", "Automatische Clips", "Automatyczne klipy")}
+                  summary={pick("Kills, succès : le jeu est clippé tout seul", "Kills, achievements: clipped by themselves", "Bajas, logros: se graban solos", "Kills, Erfolge: werden von selbst geclippt", "Zabójstwa, osiągnięcia: klipy tworzą się same")}
+                >
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
                   <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
                     {pick(
@@ -1616,18 +1642,6 @@ export function SettingsView({
                       "Intelligente Auto-Aufnahme (Medal-Stil)"
                     )}
                   </div>
-                  {(settings.update_channel ?? "stable") !== "dev" && (
-                    <div className="rounded-xl bg-amber-400/10 px-4 py-3 text-xs text-amber-200/90">
-                      {pick(
-                        "Les auto-clips sont en test : ils ne fonctionnent que sur le canal Dev (Paramètres → Mises à jour). Le replay et les clips manuels marchent partout.",
-                        "Auto-clips are being tested: they only run on the Dev channel (Settings → Updates). Replay and manual clips work everywhere.",
-                        "Los auto-clips están en pruebas: solo funcionan en el canal Dev (Ajustes → Actualizaciones). La repetición y los clips manuales funcionan siempre.",
-                        "Auto-Clips sind in der Testphase: nur im Dev-Kanal aktiv (Einstellungen → Updates). Replay und manuelle Clips funktionieren immer.",
-                        "Auto-klipy są w fazie testów: działają tylko na kanale Dev (Ustawienia → Aktualizacje). Replay i ręczne klipy działają zawsze."
-                      )}
-                    </div>
-                  )}
-
 
                   <div className="flex items-center justify-between gap-4">
                     <div>
@@ -1877,6 +1891,75 @@ export function SettingsView({
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-white">
+                        {pick("Kuro Reel après chaque session", "Kuro Reel after each session", "Kuro Reel tras cada sesión", "Kuro Reel nach jeder Session", "Kuro Reel po każdej sesji")}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                        {pick(
+                          "Quand tu fermes ton jeu, Kuro monte tes meilleurs moments en une vidéo verticale, prête à poster. Tout se fait sur ton PC.",
+                          "When you close your game, Kuro cuts your best moments into a vertical video, ready to post. It all happens on your PC.",
+                          "Al cerrar el juego, Kuro monta tus mejores momentos en un vídeo vertical, listo para publicar. Todo en tu PC.",
+                          "Wenn du dein Spiel schließt, schneidet Kuro deine besten Momente zu einem Hochkant-Video, bereit zum Posten. Alles auf deinem PC.",
+                          "Gdy zamkniesz grę, Kuro zmontuje najlepsze momenty w pionowy film gotowy do publikacji. Wszystko na twoim komputerze."
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.capture.reel_auto ?? true}
+                      label="Kuro Reel"
+                      onChange={(v) => void applyCapturePatch({ reel_auto: v })}
+                    />
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-white">
+                        {pick("Musique du Reel", "Reel music", "Música del Reel", "Reel-Musik", "Muzyka Reela")}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5 max-w-xl truncate">
+                        {settings.capture.reel_music?.split(/[/\\]/).pop() ||
+                          pick(
+                            "Aucune. Choisis un fichier : les coupes suivront le rythme.",
+                            "None. Pick a file: the cuts will follow the beat.",
+                            "Ninguna. Elige un archivo: los cortes seguirán el ritmo.",
+                            "Keine. Wähle eine Datei: Die Schnitte folgen dem Takt.",
+                            "Brak. Wybierz plik: cięcia będą w rytmie."
+                          )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {settings.capture.reel_music && (
+                        <button
+                          type="button"
+                          onClick={() => void applyCapturePatch({ reel_music: "" })}
+                          className="h-9 px-4 rounded-full text-sm font-medium text-white/70 hover:text-white hover:bg-white/[0.07] transition"
+                        >
+                          {pick("Retirer", "Remove", "Quitar", "Entfernen", "Usuń")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleBrowseReelMusic()}
+                        className="h-9 px-4 rounded-full text-sm font-semibold text-white bg-white/[0.08] hover:bg-white/[0.14] transition"
+                      >
+                        {pick("Choisir", "Choose", "Elegir", "Wählen", "Wybierz")}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="text-sm font-semibold text-white">
+                      {pick("Logo Kuro sur le Reel", "Kuro logo on the Reel", "Logo de Kuro en el Reel", "Kuro-Logo im Reel", "Logo Kuro na Reelu")}
+                    </div>
+                    <CorbelSwitch
+                      on={settings.capture.reel_logo ?? true}
+                      label={pick("Logo Kuro sur le Reel", "Kuro logo on the Reel", "Logo de Kuro en el Reel", "Kuro-Logo im Reel", "Logo Kuro na Reelu")}
+                      onChange={(v) => void applyCapturePatch({ reel_logo: v })}
+                    />
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
                         {pick("Kills minimum pour un clip (Valorant, CS2)", "Kills needed for a clip (Valorant, CS2)", "Kills mínimos por clip (Valorant, CS2)", "Kills für einen Clip (Valorant, CS2)", "Zabójstwa potrzebne do klipu (Valorant, CS2)")}
                       </div>
                       <div className="text-xs text-white/50 mt-0.5 max-w-xl">
@@ -1970,6 +2053,180 @@ export function SettingsView({
                     </div>
                   </div>
                 </div>
+                </Fold>
+
+                <Fold
+                  {...fold("overlay")}
+                  icon={LayoutGrid}
+                  title={pick("Notification en jeu", "In-game notification", "Notificación en el juego", "Benachrichtigung im Spiel", "Powiadomienie w grze")}
+                  summary={(settings.capture.overlay_enabled ?? true) ? pick("Affichée", "Shown", "Visible", "Sichtbar", "Widoczne") : pick("Masquée", "Hidden", "Oculta", "Ausgeblendet", "Ukryte")}
+                >
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
+                  <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
+                    {pick(
+                      "Overlay à l'écran en jeu",
+                      "In-game screen overlay",
+                      "Overlay en pantalla en juego",
+                      "In-Game-Bildschirm-Overlay"
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
+                          "Afficher l'overlay lors d'un clip / auto-clip",
+                          "Show overlay on clip / auto-clip",
+                          "Mostrar overlay en clip / auto-clip",
+                          "Overlay bei Clip / Auto-Clip anzeigen"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5">
+                        {pick(
+                          "Affiche une notification transparente non-cliquable par-dessus vos jeux",
+                          "Shows a click-through transparent notification over your games",
+                          "Muestra una notificación transparente no clicable sobre tus juegos",
+                          "Zeigt eine transparente, nicht anklickbare Benachrichtigung über Spielen"
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.capture.overlay_enabled ?? true}
+                      label={pick(
+                        "Afficher l'overlay",
+                        "Show overlay",
+                        "Mostrar overlay",
+                        "Overlay anzeigen"
+                      )}
+                      onChange={(v) =>
+                        void applyCapturePatch({ overlay_enabled: v })
+                      }
+                    />
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
+                          "Position de l'overlay",
+                          "Overlay position",
+                          "Posición del overlay",
+                          "Overlay-Position"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5">
+                        {pick(
+                          "Coin de l'écran où apparaît la notification",
+                          "Screen corner where the notification appears",
+                          "Esquina de la pantalla donde aparece la notificación",
+                          "Bildschirmecke, in der die Benachrichtigung erscheint"
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="inline-flex rounded-full bg-white/[0.06] p-1 gap-1">
+                        {(
+                          [
+                            ["top-right", pick("Haut-Droite", "Top-Right", "Arr.-Der.", "Oben-Rechts")],
+                            ["top-left", pick("Haut-Gauche", "Top-Left", "Arr.-Izq.", "Oben-Links")],
+                            ["bottom-right", pick("Bas-Droite", "Bottom-Right", "Abj.-Der.", "Unten-Rechts")],
+                            ["bottom-left", pick("Bas-Gauche", "Bottom-Left", "Abj.-Izq.", "Unten-Links")],
+                          ] as [OverlayPosition, string][]
+                        ).map(([pos, label]) => {
+                          const on =
+                            (settings.capture.overlay_position ?? "top-right") === pos;
+                          return (
+                            <button
+                              key={pos}
+                              type="button"
+                              onClick={() =>
+                                void applyCapturePatch({ overlay_position: pos })
+                              }
+                              className={`px-3 h-7 rounded-full text-xs font-semibold transition ${
+                                on
+                                  ? "bg-accent text-zinc-950"
+                                  : "text-white/65 hover:text-white"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => void api.testOverlayNotification()}
+                        className="px-3.5 h-7 rounded-full bg-white/[0.1] hover:bg-white/[0.18] text-xs font-semibold text-white transition"
+                      >
+                        {pick("Tester", "Test", "Probar", "Testen")}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                </Fold>
+
+                <Fold
+                  {...fold("share")}
+                  icon={Send}
+                  title={pick("Partage", "Sharing", "Compartir", "Teilen", "Udostępnianie")}
+                  summary={"Streamable · Discord"}
+                >
+                <StreamableCard email={settings.streamable_email ?? ""} onSave={onUpdateStreamable} />
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-medium text-white/75">
+                      {pick(
+                        "URL Webhook Discord (envoi clips 1 clic)",
+                        "Discord Webhook URL (1-click clip sharing)",
+                        "URL Webhook de Discord (envío de clips en 1 clic)",
+                        "Discord-Webhook-URL (1-Klick-Clip-Versand)"
+                      )}
+                    </label>
+                    <input
+                      type="url"
+                      value={webhookUrl}
+                      onChange={(e) => setWebhookUrl(e.target.value)}
+                      placeholder="https://discord.com/api/webhooks/..."
+                      className="h-9 px-3.5 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/30 transition"
+                    />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={savingDiscord}
+                      onClick={() => void saveDiscord(settings.discord_rpc_enabled ?? true, webhookUrl)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-zinc-950 font-semibold text-xs hover:bg-zinc-100 transition disabled:opacity-50"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>
+                        {savingDiscord
+                          ? pick(
+                              "Enregistrement...",
+                              "Saving...",
+                              "Guardando...",
+                              "Speichern..."
+                            )
+                          : pick(
+                              "Enregistrer Webhook",
+                              "Save Webhook",
+                              "Guardar Webhook",
+                              "Webhook speichern"
+                            )}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+                </Fold>
+
+                <Fold
+                  {...fold("repair")}
+                  icon={Hammer}
+                  title={pick("La capture ne marche pas ?", "Recording doesn't work?", "¿No funciona la grabación?", "Aufnahme funktioniert nicht?", "Nagrywanie nie działa?")}
+                >
+                <CaptureRepairCard />
+                </Fold>
               </div>
             )}
 
@@ -1985,13 +2242,319 @@ export function SettingsView({
                 onRefreshBoostStatus={onRefreshBoostStatus}
                 showAdvanced={jump?.advanced ?? false}
               />
-              <FpsTestCard />
+              {platform?.os === "windows" && <FpsTestCard />}
               <Dlss5Card />
               </>
             )}
 
-            {tab === "local" && (
-              <div className="flex flex-col gap-6">
+            {tab === "general" && (
+              <div className="flex flex-col gap-3 pb-6">
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
+                      {pick("Langue", "Language", "Idioma", "Sprache")}
+                    </div>
+                    <div className="text-xs text-white/50 mt-1">
+                      {pick(
+                        "Langue de l'interface de Kuro",
+                        "Kuro interface language",
+                        "Idioma de la interfaz de Kuro",
+                        "Sprache der Kuro-Oberfläche"
+                      )}
+                    </div>
+                  </div>
+                  <div className="inline-flex rounded-full bg-white/[0.06] p-1 gap-1">
+                    {LANGUAGE_OPTIONS.map((opt) => {
+                      const on = lang === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => void onUpdatePreferences({ language: opt.id })}
+                          className={`px-3.5 h-7 rounded-full text-xs font-semibold transition ${
+                            on
+                              ? "bg-accent text-zinc-950"
+                              : "text-white/65 hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick("Tri par défaut des jeux", "Default game sorting", "Orden predeterminado de juegos", "Standardsortierung der Spiele")}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5">
+                        {pick("Ordre d'affichage utilisé sur l'accueil et la grille", "Display order used on home and the grid", "Orden usado en inicio y en la cuadrícula", "Reihenfolge auf Startseite und Raster")}
+                      </div>
+                    </div>
+                    <div className="inline-flex rounded-full bg-white/[0.06] p-1 gap-1">
+                      {(
+                        [
+                          ["recent", pick("Récents", "Recent", "Recientes", "Zuletzt")],
+                          ["playtime", pick("Temps", "Time", "Tiempo", "Spielzeit")],
+                          ["name", "A–Z"],
+                          ["size", pick("Taille", "Size", "Tamaño", "Größe")],
+                        ] as [LibrarySortMode, string][]
+                      ).map(([id, label]) => {
+                        const on = (settings.default_sort ?? "recent") === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() =>
+                              void onUpdatePreferences({ default_sort: id })
+                            }
+                            className={`px-3.5 h-7 rounded-full text-xs font-semibold transition ${
+                              on
+                                ? "bg-accent text-zinc-950"
+                                : "text-white/65 hover:text-white"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
+                          "Écran de lancement",
+                          "Launch screen",
+                          "Pantalla de inicio del juego",
+                          "Startbildschirm für Spiele",
+                          "Ekran uruchamiania"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5">
+                        {pick(
+                          "Kuro reste devant, en plein écran, jusqu'à ce que le jeu s'ouvre. Steam et les autres se chargent derrière.",
+                          "Kuro stays in front, full screen, until the game opens. Steam and the others load behind it.",
+                          "Kuro se queda delante, a pantalla completa, hasta que se abre el juego. Steam y los demás se cargan detrás.",
+                          "Kuro bleibt im Vollbild vorne, bis das Spiel da ist. Steam und die anderen laden dahinter.",
+                          "Kuro pozostaje na wierzchu, na pełnym ekranie, aż gra się otworzy. Steam i inne ładują się w tle."
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.launch_screen ?? true}
+                      label={pick("Écran de lancement", "Launch screen", "Pantalla de inicio del juego", "Startbildschirm für Spiele", "Ekran uruchamiania")}
+                      onChange={(next) => void onUpdatePreferences({ launch_screen: next })}
+                    />
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
+                          "Réduire le launcher au lancement d'un jeu",
+                          "Minimize launcher on game launch",
+                          "Minimizar el launcher al iniciar un juego",
+                          "Launcher beim Spielstart minimieren"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5">
+                        {pick(
+                          "Minimise automatiquement la fenêtre quand vous cliquez sur JOUER",
+                          "Automatically minimizes the window when you click PLAY",
+                          "Minimiza automáticamente la ventana al pulsar JUGAR",
+                          "Minimiert das Fenster automatisch beim Klick auf SPIELEN"
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.minimize_on_launch ?? false}
+                      label={pick(
+                        "Réduire au lancement",
+                        "Minimize on launch",
+                        "Minimizar al iniciar",
+                        "Beim Start minimieren"
+                      )}
+                      onChange={(next) =>
+                        void onUpdatePreferences({ minimize_on_launch: next })
+                      }
+                    />
+                  </div>
+
+                  {/* The stores Kuro knows how to close are Windows programs. */}
+                  {platform?.os === "windows" && (
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
+                          "Fermer les launchers ouverts par Kuro",
+                          "Close launchers opened by Kuro",
+                          "Cerrar los launchers abiertos por Kuro",
+                          "Von Kuro geöffnete Launcher schließen",
+                          "Zamykaj launchery otwarte przez Kuro"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                        {pick(
+                          "Seulement s'il s'est ouvert avec le jeu, et sans jamais le forcer. Battle.net, HoYoPlay et Xbox se ferment pendant la partie, les autres 1 min après, une fois la sauvegarde cloud envoyée.",
+                          "Only if it opened with the game, and never by force. Battle.net, HoYoPlay and Xbox close while you play, the others 1 min after, once cloud saves are sent.",
+                          "Solo si se abrió con el juego y sin forzarlo nunca. Battle.net, HoYoPlay y Xbox se cierran durante la partida; los demás 1 min después, con la partida ya guardada en la nube.",
+                          "Nur wenn er mit dem Spiel geöffnet wurde, nie mit Gewalt. Battle.net, HoYoPlay und Xbox schließen während des Spiels, die anderen 1 Min. danach, wenn Cloud-Speicherstände übertragen sind.",
+                          "Tylko jeśli otworzył się razem z grą i nigdy na siłę. Battle.net, HoYoPlay i Xbox zamykają się podczas gry, pozostałe 1 min po niej, gdy zapisy trafią do chmury."
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.close_launcher_after_launch ?? false}
+                      label={pick("Fermer le launcher", "Close launcher", "Cerrar launcher", "Launcher schließen", "Zamknij launcher")}
+                      onChange={(next) => void onUpdatePreferences({ close_launcher_after_launch: next })}
+                    />
+                    {settings.close_launcher_after_launch && (
+                      <div className="w-full flex flex-wrap gap-1.5">
+                        {CLOSABLE_STORES.map(([key, label]) => {
+                          const kept = settings.launchers_kept_open ?? [];
+                          const closes = !kept.includes(key);
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              aria-pressed={closes}
+                              onClick={() =>
+                                void onUpdatePreferences({
+                                  launchers_kept_open: closes ? [...kept, key] : kept.filter((k) => k !== key),
+                                })
+                              }
+                              className={`h-8 px-3 rounded-full text-xs font-semibold transition ${
+                                closes ? "bg-white text-zinc-950" : "bg-white/[0.06] text-white/50 hover:text-white"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                  )}
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
+                          "Continuer en arrière-plan à la fermeture",
+                          "Keep running in the background when closed",
+                          "Seguir en segundo plano al cerrar",
+                          "Beim Schließen im Hintergrund weiterlaufen",
+                          "Działaj w tle po zamknięciu"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5">
+                        {pick(
+                          "La croix range Kuro près de l'horloge : clips, boost et téléchargements continuent. Clic droit sur l'icône pour quitter.",
+                          "The close button tucks Kuro next to the clock: clips, boost and downloads keep going. Right-click the icon to quit.",
+                          "La X deja Kuro junto al reloj: clips, boost y descargas siguen. Clic derecho en el icono para salir.",
+                          "Das X legt Kuro neben die Uhr: Clips, Boost und Downloads laufen weiter. Rechtsklick auf das Symbol zum Beenden.",
+                          "X chowa Kuro obok zegara: klipy, boost i pobieranie działają dalej. Prawy klik na ikonie, aby wyjść."
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.close_to_tray ?? true}
+                      label={pick(
+                        "Arrière-plan",
+                        "Background",
+                        "Segundo plano",
+                        "Hintergrund",
+                        "W tle"
+                      )}
+                      onChange={(next) =>
+                        void onUpdatePreferences({ close_to_tray: next })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
+                      {pick(
+                        "Intégrations Discord",
+                        "Discord Integrations",
+                        "Integraciones de Discord",
+                        "Discord-Integrationen"
+                      )}
+                    </div>
+                    {rpcStatus && (
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
+                          rpcStatus.connected
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : "bg-white/[0.08] text-white/60"
+                        }`}
+                      >
+                        {rpcStatus.status}
+                      </span>
+                    )}
+                  </div>
+
+
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
+                          "Discord Rich Presence intégré",
+                          "Built-in Discord Rich Presence",
+                          "Discord Rich Presence integrado",
+                          "Integrierte Discord Rich Presence"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5">
+                        {pick(
+                          "Affiche Kuro et le jeu en cours sur votre profil Discord",
+                          "Shows Kuro and the current game on your Discord profile",
+                          "Muestra Kuro y el juego actual en tu perfil de Discord",
+                          "Zeigt Kuro und das aktuelle Spiel in deinem Discord-Profil"
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.discord_rpc_enabled ?? true}
+                      onChange={(next) =>
+                        // The saved webhook, not the text still being typed below.
+                        void saveDiscord(next, settings.discord_webhook_url ?? "")
+                      }
+                      label={pick(
+                        "Discord Rich Presence intégré",
+                        "Built-in Discord Rich Presence",
+                        "Discord Rich Presence integrado",
+                        "Integrierte Discord Rich Presence"
+                      )}
+                    />
+                  </div>
+
+                  {(settings.discord_rpc_enabled ?? true) && (
+                    <DiscordHiddenGames games={games} settings={settings} onSettingsChanged={onSettingsChanged} />
+                  )}
+                </div>
+
+                <UpdaterSettingsCard
+                  autoUpdate={settings.auto_update ?? true}
+                  onChange={(next) => onUpdatePreferences({ auto_update: next })}
+                  channel={settings.update_channel ?? "stable"}
+                  onChannelChange={(next) => onUpdatePreferences({ update_channel: next })}
+                />
+
+                <Fold
+                  {...fold("games")}
+                  icon={FolderPlus}
+                  title={pick("Ajouter des jeux", "Add games", "Añadir juegos", "Spiele hinzufügen", "Dodaj gry")}
+                  summary={pick("Fichier .exe, Roblox, jeux trouvés sur ce PC", ".exe file, Roblox, games found on this PC", "Archivo .exe, Roblox, juegos de este PC", ".exe-Datei, Roblox, Spiele auf diesem PC", "Plik .exe, Roblox, gry na tym PC")}
+                >
+                  <div className="flex flex-col gap-3 px-4 pb-4">
                 <PcGamesCard onAdd={(name, exe) => onAddCustomGame(name, exe)} />
                 <RobloxGamesCard initial={settings.roblox_experiences ?? []} />
                 <form
@@ -2000,10 +2563,11 @@ export function SettingsView({
                 >
                   <div className="text-xs font-semibold text-white/70">
                     {pick(
-                      "Ajouter un exécutable (.exe)",
-                      "Add an executable (.exe)",
-                      "Añadir un ejecutable (.exe)",
-                      "Ausführbare Datei (.exe) hinzufügen"
+                      "Ajouter un jeu à la main",
+                      "Add a game by hand",
+                      "Añadir un juego a mano",
+                      "Spiel von Hand hinzufügen",
+                      "Dodaj grę ręcznie"
                     )}
                   </div>
 
@@ -2022,10 +2586,11 @@ export function SettingsView({
                         value={exePath}
                         onChange={(e) => setExePath(e.target.value)}
                         placeholder={pick(
-                          "Chemin vers le .exe",
-                          "Path to .exe",
-                          "Ruta al .exe",
-                          "Pfad zur .exe"
+                          "Chemin du jeu",
+                          "Path to the game",
+                          "Ruta del juego",
+                          "Pfad zum Spiel",
+                          "Ścieżka do gry"
                         )}
                         className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white/[0.06] text-xs text-white placeholder:text-white/35 focus:outline-none focus:bg-white/[0.1]"
                       />
@@ -2177,13 +2742,26 @@ export function SettingsView({
                     ))}
                   </div>
                 )}
+                  </div>
+                </Fold>
+
+                <Fold
+                  {...fold("pad")}
+                  icon={Gamepad2}
+                  title={pick("Manette", "Controller", "Mando", "Controller", "Kontroler")}
+                  summary={(settings.gamepad_enabled ?? true) ? pick("Activée", "On", "Activado", "An", "Włączony") : pick("Désactivée", "Off", "Desactivado", "Aus", "Wyłączony")}
+                >
+                <GamepadSettingsCard
+                  enabled={settings.gamepad_enabled ?? true}
+                  homeShortcut={settings.gamepad_home_shortcut ?? true}
+                  onChange={onUpdateGamepadSettings}
+                />
+                </Fold>
               </div>
             )}
 
-            {tab === "plugins" && <PluginsPanel onPluginsChanged={onRescanSteam} />}
-
             {tab === "appearance" && (
-              <div className="flex flex-col gap-5 pb-6">
+              <div className="flex flex-col gap-3 pb-6">
                 {onChangeUiDesign && <DesignPicker value={uiDesign} onChange={onChangeUiDesign} />}
                 {/* Palette & Visual Atmosphere */}
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
@@ -2448,87 +3026,35 @@ export function SettingsView({
               </div>
             )}
 
-            {tab === "system" && (
-              <div className="flex flex-col gap-5 pb-6">
-                {/* Language Selector */}
-                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
-                      {pick("Langue", "Language", "Idioma", "Sprache")}
-                    </div>
-                    <div className="text-xs text-white/50 mt-1">
-                      {pick(
-                        "Langue de l'interface de Kuro",
-                        "Kuro interface language",
-                        "Idioma de la interfaz de Kuro",
-                        "Sprache der Kuro-Oberfläche"
-                      )}
-                    </div>
-                  </div>
-                  <div className="inline-flex rounded-full bg-white/[0.06] p-1 gap-1">
-                    {LANGUAGE_OPTIONS.map((opt) => {
-                      const on = lang === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => void onUpdatePreferences({ language: opt.id })}
-                          className={`px-3.5 h-7 rounded-full text-xs font-semibold transition ${
-                            on
-                              ? "bg-accent text-zinc-950"
-                              : "text-white/65 hover:text-white"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Library & Launch Behavior */}
+            {tab === "advanced" && (
+              <div className="flex flex-col gap-3 pb-6">
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
-                  <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
-                    {pick("Bibliothèque & Lancement", "Library & Launch", "Biblioteca y Lanzamiento", "Bibliothek & Start")}
-                  </div>
-
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-white">
-                        {pick("Tri par défaut des jeux", "Default game sorting", "Orden predeterminado de juegos", "Standardsortierung der Spiele")}
+                        {pick(
+                          "Partager des statistiques anonymes",
+                          "Share anonymous usage stats",
+                          "Compartir estadísticas anónimas",
+                          "Anonyme Nutzungsstatistiken teilen",
+                          "Udostępniaj anonimowe statystyki"
+                        )}
                       </div>
-                      <div className="text-xs text-white/50 mt-0.5">
-                        {pick("Ordre d'affichage utilisé sur l'accueil et la grille", "Display order used on home and the grid", "Orden usado en inicio y en la cuadrícula", "Reihenfolge auf Startseite und Raster")}
+                      <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                        {pick(
+                          "Aide l'équipe à savoir combien de personnes utilisent Kuro et ce qui marche : version, système, jeux lancés, temps de jeu, clips. Aucun compte, nom, fichier ni adresse IP n'est envoyé ; juste un identifiant aléatoire.",
+                          "Helps the team know how many people use Kuro and what works: version, OS, games launched, play time, clips. No account, name, file or IP address is sent; just a random id.",
+                          "Ayuda al equipo a saber cuántas personas usan Kuro: versión, sistema, juegos iniciados, tiempo de juego, clips. Sin cuenta, nombre ni IP; solo un id aleatorio.",
+                          "Hilft dem Team zu wissen, wie viele Kuro nutzen: Version, System, gestartete Spiele, Spielzeit, Clips. Kein Konto, Name oder IP; nur eine zufällige ID.",
+                          "Pomaga zespołowi wiedzieć, ile osób używa Kuro: wersja, system, uruchomione gry, czas gry, klipy. Bez konta, nazwy ani IP; tylko losowy identyfikator."
+                        )}
                       </div>
                     </div>
-                    <div className="inline-flex rounded-full bg-white/[0.06] p-1 gap-1">
-                      {(
-                        [
-                          ["recent", pick("Récents", "Recent", "Recientes", "Zuletzt")],
-                          ["playtime", pick("Temps", "Time", "Tiempo", "Spielzeit")],
-                          ["name", "A–Z"],
-                          ["size", pick("Taille", "Size", "Tamaño", "Größe")],
-                        ] as [LibrarySortMode, string][]
-                      ).map(([id, label]) => {
-                        const on = (settings.default_sort ?? "recent") === id;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() =>
-                              void onUpdatePreferences({ default_sort: id })
-                            }
-                            className={`px-3.5 h-7 rounded-full text-xs font-semibold transition ${
-                              on
-                                ? "bg-accent text-zinc-950"
-                                : "text-white/65 hover:text-white"
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <CorbelSwitch
+                      on={settings.usage_stats ?? true}
+                      label={pick("Statistiques anonymes", "Anonymous stats", "Estadísticas anónimas", "Anonyme Statistiken", "Anonimowe statystyki")}
+                      onChange={(next) => void onUpdatePreferences({ usage_stats: next })}
+                    />
                   </div>
 
                   <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
@@ -2544,11 +3070,11 @@ export function SettingsView({
                       </div>
                       <div className="text-xs text-white/50 mt-0.5">
                         {pick(
-                          "Survoler un jeu le sélectionne dans la bibliothèque et le mode plein écran",
-                          "Hovering a game selects it in the library and fullscreen mode",
-                          "Pasar el ratón sobre un juego lo selecciona en la biblioteca y el modo pantalla completa",
-                          "Überfahren wählt ein Spiel in der Bibliothek und im Vollbildmodus aus",
-                          "Najechanie na grę zaznacza ją w bibliotece i trybie pełnoekranowym"
+                          "Survoler un jeu le sélectionne dans le mode plein écran",
+                          "Hovering a game selects it in fullscreen mode",
+                          "Pasar el ratón sobre un juego lo selecciona en el modo pantalla completa",
+                          "Überfahren wählt ein Spiel im Vollbildmodus aus",
+                          "Najechanie na grę zaznacza ją w trybie pełnoekranowym"
                         )}
                       </div>
                     </div>
@@ -2588,131 +3114,6 @@ export function SettingsView({
                       )}
                       onChange={(next) =>
                         void onUpdatePreferences({ hide_unplayed_quick: next })
-                      }
-                    />
-                  </div>
-
-                  <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-semibold text-white">
-                        {pick(
-                          "Réduire le launcher au lancement d'un jeu",
-                          "Minimize launcher on game launch",
-                          "Minimizar el launcher al iniciar un juego",
-                          "Launcher beim Spielstart minimieren"
-                        )}
-                      </div>
-                      <div className="text-xs text-white/50 mt-0.5">
-                        {pick(
-                          "Minimise automatiquement la fenêtre quand vous cliquez sur JOUER",
-                          "Automatically minimizes the window when you click PLAY",
-                          "Minimiza automáticamente la ventana al pulsar JUGAR",
-                          "Minimiert das Fenster automatisch beim Klick auf SPIELEN"
-                        )}
-                      </div>
-                    </div>
-                    <CorbelSwitch
-                      on={settings.minimize_on_launch ?? false}
-                      label={pick(
-                        "Réduire au lancement",
-                        "Minimize on launch",
-                        "Minimizar al iniciar",
-                        "Beim Start minimieren"
-                      )}
-                      onChange={(next) =>
-                        void onUpdatePreferences({ minimize_on_launch: next })
-                      }
-                    />
-                  </div>
-
-                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-semibold text-white">
-                        {pick(
-                          "Fermer le launcher une fois le jeu lancé",
-                          "Close the launcher once the game is running",
-                          "Cerrar el launcher cuando el juego esté abierto",
-                          "Launcher schließen, sobald das Spiel läuft",
-                          "Zamknij launcher po uruchomieniu gry"
-                        )}
-                      </div>
-                      <div className="text-xs text-white/50 mt-0.5 max-w-xl">
-                        {pick(
-                          "Libère de la mémoire pendant la partie : Battle.net, GOG Galaxy, HoYoPlay et l'appli Xbox sont fermés 45 s après le lancement. Steam, Epic, EA, Ubisoft, Rockstar et Riot restent ouverts : leurs jeux en ont besoin (DRM, anti-triche, succès, sauvegardes cloud).",
-                          "Frees memory while you play: Battle.net, GOG Galaxy, HoYoPlay and the Xbox app close 45 s after the game starts. Steam, Epic, EA, Ubisoft, Rockstar and Riot stay open: their games need them (DRM, anti-cheat, achievements, cloud saves).",
-                          "Libera memoria: Battle.net, GOG Galaxy, HoYoPlay y la app de Xbox se cierran 45 s después. Steam, Epic, EA, Ubisoft, Rockstar y Riot siguen abiertos.",
-                          "Gibt Speicher frei: Battle.net, GOG Galaxy, HoYoPlay und die Xbox-App schließen 45 s nach dem Start. Steam, Epic, EA, Ubisoft, Rockstar und Riot bleiben offen.",
-                          "Zwalnia pamięć: Battle.net, GOG Galaxy, HoYoPlay i aplikacja Xbox zamykają się 45 s po starcie. Steam, Epic, EA, Ubisoft, Rockstar i Riot zostają otwarte."
-                        )}
-                      </div>
-                    </div>
-                    <CorbelSwitch
-                      on={settings.close_launcher_after_launch ?? false}
-                      label={pick("Fermer le launcher", "Close launcher", "Cerrar launcher", "Launcher schließen", "Zamknij launcher")}
-                      onChange={(next) => void onUpdatePreferences({ close_launcher_after_launch: next })}
-                    />
-                  </div>
-
-                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-semibold text-white">
-                        {pick(
-                          "Partager des statistiques anonymes",
-                          "Share anonymous usage stats",
-                          "Compartir estadísticas anónimas",
-                          "Anonyme Nutzungsstatistiken teilen",
-                          "Udostępniaj anonimowe statystyki"
-                        )}
-                      </div>
-                      <div className="text-xs text-white/50 mt-0.5 max-w-xl">
-                        {pick(
-                          "Aide l'équipe à savoir combien de personnes utilisent Kuro et ce qui marche : version, système, jeux lancés, temps de jeu, clips. Aucun compte, nom, fichier ni adresse IP n'est envoyé ; juste un identifiant aléatoire.",
-                          "Helps the team know how many people use Kuro and what works: version, OS, games launched, play time, clips. No account, name, file or IP address is sent; just a random id.",
-                          "Ayuda al equipo a saber cuántas personas usan Kuro: versión, sistema, juegos iniciados, tiempo de juego, clips. Sin cuenta, nombre ni IP; solo un id aleatorio.",
-                          "Hilft dem Team zu wissen, wie viele Kuro nutzen: Version, System, gestartete Spiele, Spielzeit, Clips. Kein Konto, Name oder IP; nur eine zufällige ID.",
-                          "Pomaga zespołowi wiedzieć, ile osób używa Kuro: wersja, system, uruchomione gry, czas gry, klipy. Bez konta, nazwy ani IP; tylko losowy identyfikator."
-                        )}
-                      </div>
-                    </div>
-                    <CorbelSwitch
-                      on={settings.usage_stats ?? true}
-                      label={pick("Statistiques anonymes", "Anonymous stats", "Estadísticas anónimas", "Anonyme Statistiken", "Anonimowe statystyki")}
-                      onChange={(next) => void onUpdatePreferences({ usage_stats: next })}
-                    />
-                  </div>
-
-                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-semibold text-white">
-                        {pick(
-                          "Continuer en arrière-plan à la fermeture",
-                          "Keep running in the background when closed",
-                          "Seguir en segundo plano al cerrar",
-                          "Beim Schließen im Hintergrund weiterlaufen",
-                          "Działaj w tle po zamknięciu"
-                        )}
-                      </div>
-                      <div className="text-xs text-white/50 mt-0.5">
-                        {pick(
-                          "La croix range Kuro près de l'horloge : clips, boost et téléchargements continuent. Clic droit sur l'icône pour quitter.",
-                          "The close button tucks Kuro next to the clock: clips, boost and downloads keep going. Right-click the icon to quit.",
-                          "La X deja Kuro junto al reloj: clips, boost y descargas siguen. Clic derecho en el icono para salir.",
-                          "Das X legt Kuro neben die Uhr: Clips, Boost und Downloads laufen weiter. Rechtsklick auf das Symbol zum Beenden.",
-                          "X chowa Kuro obok zegara: klipy, boost i pobieranie działają dalej. Prawy klik na ikonie, aby wyjść."
-                        )}
-                      </div>
-                    </div>
-                    <CorbelSwitch
-                      on={settings.close_to_tray ?? true}
-                      label={pick(
-                        "Arrière-plan",
-                        "Background",
-                        "Segundo plano",
-                        "Hintergrund",
-                        "W tle"
-                      )}
-                      onChange={(next) =>
-                        void onUpdatePreferences({ close_to_tray: next })
                       }
                     />
                   </div>
@@ -2760,137 +3161,24 @@ export function SettingsView({
                   </div>
                 </div>
 
-                <GamepadSettingsCard
-                  enabled={settings.gamepad_enabled ?? true}
-                  homeShortcut={settings.gamepad_home_shortcut ?? true}
-                  onChange={onUpdateGamepadSettings}
-                />
+                <Fold
+                  {...fold("plugins")}
+                  icon={Puzzle}
+                  title={pick("Plugins", "Plugins", "Plugins", "Plugins", "Pluginy")}
+                  summary={pick("Minecraft, SteamGridDB et plugins de la communauté", "Minecraft, SteamGridDB and community plugins", "Minecraft, SteamGridDB y plugins de la comunidad", "Minecraft, SteamGridDB und Community-Plugins", "Minecraft, SteamGridDB i pluginy społeczności")}
+                >
+                  <div className="px-5 pb-4">
+                    <PluginsPanel onPluginsChanged={onRescanSteam} />
+                  </div>
+                </Fold>
 
-                <UpdaterSettingsCard
-                  autoUpdate={settings.auto_update ?? true}
-                  onChange={(next) => onUpdatePreferences({ auto_update: next })}
-                  channel={settings.update_channel ?? "stable"}
-                  onChannelChange={(next) => onUpdatePreferences({ update_channel: next })}
-                />
-
-                {/* Intégrations Discord */}
+                <Fold
+                  {...fold("stores")}
+                  icon={Store}
+                  title={pick("Launchers détectés", "Detected launchers", "Launchers detectados", "Erkannte Launcher", "Wykryte launchery")}
+                  summary={`${games.length} ${pick("jeux", "games", "juegos", "Spiele", "gier")}`}
+                >
                 <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
-                      {pick(
-                        "Intégrations Discord",
-                        "Discord Integrations",
-                        "Integraciones de Discord",
-                        "Discord-Integrationen"
-                      )}
-                    </div>
-                    {rpcStatus && (
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
-                          rpcStatus.connected
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : "bg-white/[0.08] text-white/60"
-                        }`}
-                      >
-                        {rpcStatus.status}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-semibold text-white">
-                        {pick(
-                          "Discord Rich Presence intégré",
-                          "Built-in Discord Rich Presence",
-                          "Discord Rich Presence integrado",
-                          "Integrierte Discord Rich Presence"
-                        )}
-                      </div>
-                      <div className="text-xs text-white/50 mt-0.5">
-                        {pick(
-                          "Affiche Kuro et le jeu en cours sur votre profil Discord",
-                          "Shows Kuro and the current game on your Discord profile",
-                          "Muestra Kuro y el juego actual en tu perfil de Discord",
-                          "Zeigt Kuro und das aktuelle Spiel in deinem Discord-Profil"
-                        )}
-                      </div>
-                    </div>
-                    <CorbelSwitch
-                      on={settings.discord_rpc_enabled ?? true}
-                      onChange={(next) =>
-                        // The saved webhook, not the text still being typed below.
-                        void saveDiscord(next, settings.discord_webhook_url ?? "")
-                      }
-                      label={pick(
-                        "Discord Rich Presence intégré",
-                        "Built-in Discord Rich Presence",
-                        "Discord Rich Presence integrado",
-                        "Integrierte Discord Rich Presence"
-                      )}
-                    />
-                  </div>
-
-                  {(settings.discord_rpc_enabled ?? true) && (
-                    <DiscordHiddenGames games={games} settings={settings} onSettingsChanged={onSettingsChanged} />
-                  )}
-
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-medium text-white/75">
-                      {pick(
-                        "URL Webhook Discord (envoi clips 1 clic)",
-                        "Discord Webhook URL (1-click clip sharing)",
-                        "URL Webhook de Discord (envío de clips en 1 clic)",
-                        "Discord-Webhook-URL (1-Klick-Clip-Versand)"
-                      )}
-                    </label>
-                    <input
-                      type="url"
-                      value={webhookUrl}
-                      onChange={(e) => setWebhookUrl(e.target.value)}
-                      placeholder="https://discord.com/api/webhooks/..."
-                      className="h-9 px-3.5 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/30 transition"
-                    />
-                  </div>
-
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      disabled={savingDiscord}
-                      onClick={() => void saveDiscord(settings.discord_rpc_enabled ?? true, webhookUrl)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-zinc-950 font-semibold text-xs hover:bg-zinc-100 transition disabled:opacity-50"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>
-                        {savingDiscord
-                          ? pick(
-                              "Enregistrement...",
-                              "Saving...",
-                              "Guardando...",
-                              "Speichern..."
-                            )
-                          : pick(
-                              "Enregistrer Webhook",
-                              "Save Webhook",
-                              "Guardar Webhook",
-                              "Webhook speichern"
-                            )}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Plateformes & Maintenance */}
-                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
-                  <div className="text-xs font-medium text-white/45 uppercase tracking-wider">
-                    {pick(
-                      "Plateformes & Maintenance",
-                      "Platforms & Maintenance",
-                      "Plataformas y Mantenimiento",
-                      "Plattformen & Wartung"
-                    )}
-                  </div>
-
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-white">
@@ -2967,8 +3255,11 @@ export function SettingsView({
                   </div>
 
                   <LauncherDiagnosticsPanel />
+                </div>
+                </Fold>
 
-                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex flex-col gap-5">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {pick(
@@ -3005,6 +3296,8 @@ export function SettingsView({
                       <span>{pick("Réinitialiser", "Reset", "Restablecer", "Zurücksetzen")}</span>
                     </button>
                   </div>
+
+                  <SettingsBackupRow />
 
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>

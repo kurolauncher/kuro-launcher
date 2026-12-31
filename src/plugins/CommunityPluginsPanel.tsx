@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { FolderOpen, Hammer, Puzzle, RefreshCw, TriangleAlert } from "lucide-react";
+import { FolderOpen, Hammer, Puzzle, RefreshCw, TriangleAlert } from "../components/icons";
 import type { UserPluginInfo } from "../types";
 import { api } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
-import { CorbelSwitch } from "../components/SettingsView";
+import { CorbelSwitch } from "../components/CorbelSwitch";
 import { syncPlugins, usePluginRegistry } from "./host";
 
 /** Settings → Plugins: JavaScript plugins from the user's plugins folder. */

@@ -1,0 +1,101 @@
+import { useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "framer-motion";
+import { useI18n } from "../lib/i18n";
+import { ESCAPE_LAYER, useEscape } from "../lib/escape";
+
+interface ConfirmRequest {
+  title: string;
+  text: string;
+  /** Label of the button that goes ahead: say what it does, not "OK". */
+  action: string;
+  /** Red button: something is lost. */
+  danger?: boolean;
+}
+
+interface Pending extends ConfirmRequest {
+  resolve: (ok: boolean) => void;
+}
+
+let pending: Pending | null = null;
+const listeners = new Set<() => void>();
+const set = (next: Pending | null) => {
+  pending = next;
+  listeners.forEach((l) => l());
+};
+
+/** Asks before doing something that can't be undone. False when cancelled. */
+export function askConfirm(request: ConfirmRequest): Promise<boolean> {
+  pending?.resolve(false);
+  return new Promise((resolve) => set({ ...request, resolve }));
+}
+
+const answer = (ok: boolean) => {
+  pending?.resolve(ok);
+  set(null);
+};
+
+/** Mounted once, in App. */
+export function ConfirmHost() {
+  const { pick } = useI18n();
+  const request = useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => pending
+  );
+  useEscape(ESCAPE_LAYER.dialog, request !== null, () => answer(false));
+
+  return createPortal(
+    <AnimatePresence>
+      {request && (
+        <motion.div
+          data-pad-scope
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.15 }}
+          onClick={() => answer(false)}
+          className="fixed inset-0 z-[110] bg-black/70 flex items-center justify-center p-8 text-white select-none"
+        >
+          <motion.div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label={request.title}
+            initial={{ scale: 0.96, y: 8 }}
+            animate={{ scale: 1, y: 0 }}
+            exit={{ scale: 0.98 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-zinc-900 p-6 shadow-[0_32px_80px_rgba(0,0,0,0.8)]"
+          >
+            <h2 className="text-lg font-bold">{request.title}</h2>
+            <p className="mt-2 text-sm text-white/65 leading-relaxed">{request.text}</p>
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => answer(false)}
+                className="h-10 px-5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-sm font-semibold transition"
+              >
+                {pick("Annuler", "Cancel", "Cancelar", "Abbrechen", "Anuluj")}
+              </button>
+              <button
+                type="button"
+                autoFocus
+                data-pad-default
+                onClick={() => answer(true)}
+                className={`h-10 px-5 rounded-xl text-sm font-bold transition ${
+                  request.danger ? "bg-red-500 hover:bg-red-400 text-white" : "bg-white hover:bg-zinc-200 text-zinc-950"
+                }`}
+              >
+                {request.action}
+              </button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>,
+    document.body
+  );
+}

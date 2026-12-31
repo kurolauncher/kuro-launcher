@@ -108,14 +108,9 @@ pub fn status(id: &str, plugin_dir: &Path, n: &NativeManifest) -> NativeStatus {
 /// the plugin binary (they link against the system libraries).
 fn host_env(cmd: &mut Command) -> &mut Command {
     if std::env::var_os("APPIMAGE").is_some() {
-        for k in [
-            "LD_LIBRARY_PATH", "LD_PRELOAD", "GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_SYSTEM_PATH_1_0",
-            "GST_PLUGIN_SCANNER", "GIO_MODULE_DIR", "GDK_PIXBUF_MODULE_FILE", "GTK_PATH", "GTK_EXE_PREFIX",
-            "GTK_DATA_PREFIX", "PYTHONHOME", "PYTHONPATH", "PERLLIB", "QT_PLUGIN_PATH",
-        ] {
-            cmd.env_remove(k);
-        }
+        cmd.env_remove("LD_PRELOAD");
     }
+    crate::platform::host_env(cmd);
     crate::platform::no_window(cmd)
 }
 

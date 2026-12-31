@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import type { AppLanguage } from "../types";
 import { PL_DICTIONARY } from "./i18n.pl";
 
@@ -18,7 +18,14 @@ export const LOCALE_BY_LANG: Record<AppLanguage, string> = {
   pl: "pl-PL",
 };
 
+let systemLang: AppLanguage | null = null;
+
+/** Asked on every render of the app: looked up once. */
 export function detectSystemLanguage(): AppLanguage {
+  return (systemLang ??= readSystemLanguage());
+}
+
+function readSystemLanguage(): AppLanguage {
   if (typeof navigator === "undefined") return "en";
   const candidates: string[] = [
     ...(Array.isArray(navigator.languages) ? navigator.languages : []),
@@ -112,11 +119,16 @@ export function I18nProvider({
     document.documentElement.lang = lang;
   }, [lang]);
 
-  const value: I18nContextValue = {
-    lang,
-    locale: LOCALE_BY_LANG[lang],
-    pick: (fr, en, es, de, pl) => pickText(lang, fr, en, es, de, pl),
-  };
+  // Same object until the language changes: a new one on every App render
+  // re-rendered every component using useI18n, memoized ones included.
+  const value = useMemo<I18nContextValue>(
+    () => ({
+      lang,
+      locale: LOCALE_BY_LANG[lang],
+      pick: (fr, en, es, de, pl) => pickText(lang, fr, en, es, de, pl),
+    }),
+    [lang]
+  );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

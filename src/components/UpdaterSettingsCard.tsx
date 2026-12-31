@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw } from "./icons";
 import { useI18n } from "../lib/i18n";
 import {
   checkForUpdates,
   installPendingUpdate,
   useUpdaterStatus,
 } from "../lib/updater";
-import { CorbelSwitch } from "./SettingsView";
+import { CorbelSwitch } from "./CorbelSwitch";
 import type { UpdateChannel } from "../types";
 
 /** Settings → System: silent auto-update toggle, current version and manual check. */

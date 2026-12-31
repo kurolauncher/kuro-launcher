@@ -89,6 +89,13 @@ export interface Game {
   tag: string;
 }
 
+/** `launch-stage` events, see launch_stage.rs. */
+export interface LaunchStage {
+  id: string;
+  phase: "waiting" | "client" | "starting" | "done";
+  launcher: string | null;
+}
+
 export interface CustomGame {
   id: string;
   name: string;
@@ -138,8 +145,7 @@ export interface CaptureSettings {
   quality: "low" | "medium" | "high";
   resolution: "native" | "1440p" | "1080p" | "720p";
   include_cursor: boolean;
-  auto_start_replay: boolean;
-  auto_record_on_game: boolean;
+  record_without_game: boolean;
   auto_clip_achievements: boolean;
   auto_clip_cs2_gsi: boolean;
   auto_clip_dota2_gsi: boolean;
@@ -149,6 +155,11 @@ export interface CaptureSettings {
   sound_feedback: boolean;
   voice_commands?: boolean;
   auto_clip_fortnite?: boolean;
+  /** Kuro Reel: made by itself once the game closes. */
+  reel_auto?: boolean;
+  /** Music file of the reels ("" = the game's sound alone). */
+  reel_music?: string;
+  reel_logo?: boolean;
   auto_clip_single_kills?: boolean;
   clip_game_only?: boolean;
   valorant_min_kills?: number;
@@ -156,6 +167,10 @@ export interface CaptureSettings {
   audio_device: string;
   mic_device: string;
   mic_noise_suppression: boolean;
+  /** PC sound and microphone also on their own tracks. */
+  separate_audio?: boolean;
+  /** Windows: the game alone, not Discord or music. */
+  game_sound_only?: boolean;
   max_storage_gb: number;
   overlay_enabled: boolean;
   overlay_position: OverlayPosition;
@@ -176,8 +191,12 @@ export interface LauncherPreferences {
   hide_unplayed_quick: boolean;
   hover_select?: boolean;
   minimize_on_launch: boolean;
+  /** Kuro stays in front until the game is there. */
+  launch_screen?: boolean;
   close_to_tray?: boolean;
   close_launcher_after_launch?: boolean;
+  /** Stores left open all the same. */
+  launchers_kept_open?: string[];
   usage_stats?: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
@@ -211,8 +230,12 @@ export interface AppSettings {
   hide_unplayed_quick: boolean;
   hover_select?: boolean;
   minimize_on_launch: boolean;
+  /** Kuro stays in front until the game is there. */
+  launch_screen?: boolean;
   close_to_tray?: boolean;
   close_launcher_after_launch?: boolean;
+  /** Stores left open all the same. */
+  launchers_kept_open?: string[];
   usage_stats?: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
@@ -292,6 +315,17 @@ export interface CaptureItem {
   pinned: boolean;
   custom_title: string | null;
   markers: ClipMarker[];
+  /** Set when the markers are exact: the clip can go in a Kuro Reel. */
+  footage_start?: number | null;
+}
+
+export interface CaptureTest {
+  encoder: string;
+  video: "ok" | "black";
+  /** The game's sound alone, not the whole PC's. */
+  game_sound: boolean;
+  sound: "ok" | "silent" | "missing" | "off";
+  mic: "ok" | "missing" | "off";
 }
 
 export interface ReplayStatus {
@@ -307,6 +341,11 @@ export interface ReplayStatus {
   audio_active: boolean;
   mic_active: boolean;
   audio_device: string;
+  /** Recording without the sound that was asked for. */
+  audio_missing: boolean;
+  clips_enabled: boolean;
+  /** Started by hand, without a game. */
+  manual: boolean;
   active_game: string | null;
   last_error: string | null;
   last_event: string | null;
@@ -366,7 +405,6 @@ export interface BoostSettings {
   cpu_sets_optimization: boolean;
   eco_qos_background: boolean;
   pro_balance_dynamic: boolean;
-  high_res_timer: boolean;
   directx_gpu_optimizations: boolean;
   trim_ram_on_launch: boolean;
   throttle_background_apps: boolean;
@@ -401,9 +439,6 @@ export interface BoostStatus {
   game_mode_enabled: boolean;
   hags_enabled: boolean;
   last_boost_summary: string;
-  optimization_score: number;
-  timer_resolution_ms: number;
-  timer_boost_active: boolean;
   direct_flip_enabled: boolean;
   mouse_accel_disabled: boolean;
   eco_qos_apps_count: number;
@@ -471,7 +506,6 @@ export interface PlatformInfo {
   os: "windows" | "macos" | "linux";
   launchers: GameSource[];
   hyperboost: boolean;
-  timer_resolution: boolean;
   directx: boolean;
   windows_game_mode: boolean;
   game_dvr: boolean;

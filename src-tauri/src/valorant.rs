@@ -487,6 +487,11 @@ fn edit_distance(a: &str, b: &str) -> usize {
 #[derive(Default)]
 pub struct KillFeedTracker {
     recent: Vec<(String, Instant)>,
+    /// Names on screen at the last read.
+    shown: Vec<String>,
+    shown_at: Option<Instant>,
+    /// Read once, just as another name went away: a kill if it is still there next time.
+    doubtful: Vec<String>,
 }
 
 impl KillFeedTracker {
@@ -498,13 +503,31 @@ impl KillFeedTracker {
     pub fn new_victims(&mut self, victims: &[String], now: Instant) -> Vec<String> {
         const REMEMBER: Duration = Duration::from_secs(25);
         self.recent.retain(|(_, t)| now.duration_since(*t) < REMEMBER);
+        // A line that fades out is misread, and looks like a new name taking
+        // the place of the one that was there.
+        const JUST_BEFORE: Duration = Duration::from_secs(6);
+        if self.shown_at.is_none_or(|t| now.duration_since(t) > JUST_BEFORE) {
+            self.shown.clear();
+        }
+        self.shown_at = Some(now);
+        let gone = self.shown.iter().filter(|s| !victims.iter().any(|v| same_name(s, v))).count();
+        let mut unsure = gone;
+        let mut doubtful = Vec::new();
         let mut found = Vec::new();
         for v in victims {
-            if !self.recent.iter().any(|(seen, _)| same_name(seen, v)) {
-                self.recent.push((v.clone(), now));
-                found.push(v.clone());
+            if self.recent.iter().any(|(seen, _)| same_name(seen, v)) {
+                continue;
             }
+            if unsure > 0 && !self.doubtful.iter().any(|d| same_name(d, v)) {
+                unsure -= 1;
+                doubtful.push(v.clone());
+                continue;
+            }
+            self.recent.push((v.clone(), now));
+            found.push(v.clone());
         }
+        self.shown = victims.iter().filter(|v| !doubtful.contains(v)).cloned().collect();
+        self.doubtful = doubtful;
         found
     }
 }
@@ -540,6 +563,8 @@ pub struct StreakTracker {
     /// Rounds come from the game's log: a streak is the whole round, saved
     /// when it ends (Medal-style), instead of guessing from gaps between kills.
     pub rounds: bool,
+    /// Longest time between two kills of a streak (None: STREAK_GAP).
+    pub gap: Option<Duration>,
 }
 
 /// A whole VALORANT round (100 s fight + plant) when rounds are known.
@@ -547,7 +572,7 @@ const ROUND_GAP: Duration = Duration::from_secs(110);
 
 impl StreakTracker {
     fn gap(&self) -> Duration {
-        if self.rounds { ROUND_GAP } else { STREAK_GAP }
+        if self.rounds { ROUND_GAP } else { self.gap.unwrap_or(STREAK_GAP) }
     }
 
     /// The round is over: the streak is saved on the next `due`, then a new one starts.
@@ -646,6 +671,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_fading_line_is_not_a_second_kill() {
+        let read = |t: &mut KillFeedTracker, names: &[&str], at: Instant| {
+            t.new_kills(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>(), at)
+        };
+        let t0 = Instant::now();
+        let s = |n| t0 + Duration::from_secs(n);
+        let mut t = KillFeedTracker::default();
+        assert_eq!(read(&mut t, &["suicideboyg59"], s(0)), 1);
+        assert_eq!(read(&mut t, &["idcboy"], s(4)), 0, "misread while fading");
+        assert_eq!(read(&mut t, &[], s(5)), 0);
+        // A real kill just as the first line goes: counted at the next read.
+        let mut t = KillFeedTracker::default();
+        assert_eq!(read(&mut t, &["suicideboyg59"], s(0)), 1);
+        assert_eq!(read(&mut t, &["phoenix"], s(5)), 0);
+        assert_eq!(read(&mut t, &["phoenix"], s(6)), 1);
+        // Two lines at once: no doubt.
+        assert_eq!(read(&mut t, &["phoenix", "jett"], s(7)), 1);
+    }
+
+    #[test]
     fn base64_matches_reference() {
         assert_eq!(base64_encode(b"riot:abc"), "cmlvdDphYmM=");
         assert_eq!(base64_encode(b"ab"), "YWI=");
@@ -716,10 +761,10 @@ mod tests {
         let t0 = Instant::now();
         assert_eq!(t.new_kills(&["sova".into()], t0), 1);
         assert_eq!(t.new_kills(&["s0va".into(), "sov".into()], t0 + Duration::from_secs(3)), 0);
-        assert_eq!(t.new_kills(&["jettmain".into()], t0 + Duration::from_secs(4)), 1);
+        assert_eq!(t.new_kills(&["jettmain".into()], t0 + Duration::from_secs(10)), 1);
         assert_eq!(t.new_kills(&["jetmain".into()], t0 + Duration::from_secs(12)), 0);
         // Different players are not merged.
-        assert_eq!(t.new_kills(&["omen".into(), "neon".into()], t0 + Duration::from_secs(13)), 2);
+        assert_eq!(t.new_kills(&["omen".into(), "neon".into()], t0 + Duration::from_secs(19)), 2);
         assert!(!same_name("ash", "ace"));
     }
 

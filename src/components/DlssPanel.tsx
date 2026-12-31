@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { AlertTriangle, Check, Cpu, FileUp, Loader2, ShieldAlert, Sparkles, Undo2 } from "lucide-react";
+import { AlertTriangle, Check, Cpu, FileUp, Loader2, ShieldAlert, Sparkles, Undo2 } from "./icons";
 import type { Game } from "../types";
 import { api, type GameDlssInfo, type GpuDlssStatus } from "../lib/tauri";
 import { usePlatformInfo } from "../lib/platformInfo";

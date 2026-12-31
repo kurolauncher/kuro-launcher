@@ -333,7 +333,7 @@ fn restart_steam() {
     use std::process::Command;
     use std::time::{Duration, Instant};
     if crate::steam_accounts::steam_running() {
-        let _ = Command::new("steam").arg("-shutdown").status();
+        let _ = crate::platform::host_env(&mut Command::new("steam")).arg("-shutdown").status();
         let started = Instant::now();
         while crate::steam_accounts::steam_running() && started.elapsed() < Duration::from_secs(20) {
             std::thread::sleep(Duration::from_millis(400));
@@ -342,7 +342,7 @@ fn restart_steam() {
     #[cfg(target_os = "macos")]
     let _ = Command::new("open").args(["-a", "Steam", "--args", "-silent"]).spawn();
     #[cfg(not(target_os = "macos"))]
-    let _ = Command::new("steam").arg("-silent").spawn();
+    let _ = crate::platform::host_env(&mut Command::new("steam")).arg("-silent").spawn();
 }
 
 #[cfg(test)]

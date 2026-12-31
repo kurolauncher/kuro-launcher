@@ -250,15 +250,16 @@ export function HeroBackdrop({
             key={`${game.id}-${activeSrc}`}
             src={activeSrc}
             alt={game.name}
-            initial={{ opacity: 0, scale: reducedMotion ? 1 : 1.04 }}
-            animate={{ opacity: 1, scale: 1 }}
+            decoding="async"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{
-              duration: reducedMotion ? 0.25 : 1.15,
+              duration: reducedMotion ? 0.25 : 0.6,
               ease: [0.22, 1, 0.36, 1],
             }}
             onError={handleImageError}
-            className="absolute inset-0 w-full h-full object-cover object-center"
+            className={`absolute inset-0 w-full h-full object-cover object-center ${reducedMotion ? "" : "kuro-hero-in"}`}
           />
         ) : (
           <motion.div

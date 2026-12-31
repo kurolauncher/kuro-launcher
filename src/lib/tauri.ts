@@ -1,3 +1,4 @@
+import { formatDate } from "./intl";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import type {
   RobloxExperience,
@@ -22,6 +23,7 @@ import type {
   UserPluginSource,
   WineRunner,
   ProfileCustomization,
+  CaptureTest,
   ReplayStatus,
   ShareLinkResult,
   SteamSocialData,
@@ -128,6 +130,30 @@ export interface GameDlssInfo {
 }
 
 /** Installed version info for the details page. */
+/** One line of "Gaming health" (Windows). */
+export interface HealthItem {
+  id: string;
+  state: "ok" | "warn" | "info";
+  value: string;
+}
+
+/** NVIDIA settings applied while a game runs. */
+export interface GameGpu {
+  fps_limit: number | null;
+  max_power: boolean;
+}
+
+/** Performance settings of one game (Windows). */
+export interface GamePerf {
+  adjust_game: boolean;
+  /** Watches the game: its process is then never touched. */
+  anti_cheat: string | null;
+  /** Null without an NVIDIA card. */
+  gpu: GameGpu | null;
+  screen_hz: number | null;
+  laptop: boolean;
+}
+
 export interface GameInstallInfo {
   build_id: string | null;
   last_updated: number | null;
@@ -215,15 +241,19 @@ export const api = {
     invoke<LauncherDiagnostics>("get_launcher_diagnostics"),
   exportLauncherDiagnostics: (path: string) =>
     invoke<void>("export_launcher_diagnostics", { path }),
-  getGames: () => invoke<Game[]>("get_games"),
+  /** `rescan` false: the last scan (up to 30 s old), with the current settings. */
+  getGames: (rescan = true) => invoke<Game[]>("get_games", { rescan }),
   getPlaytimeAnalytics: () =>
     invoke<PlaytimeAnalytics>("get_playtime_analytics"),
   launchGame: (id: string, source: GameSource, exePath: string | null) =>
     invoke<void>("launch_game", { id, source, exePath }),
   getRunningGames: () => invoke<string[]>("get_running_games"),
-  stopGame: (id: string, source: GameSource, exePath: string | null) =>
-    invoke<void>("stop_game", { id, source, exePath }),
+  /** False: still running (asks the player something, or hung). `force` kills it. */
+  stopGame: (id: string, source: GameSource, force: boolean) =>
+    invoke<boolean>("stop_game", { id, source, force }),
   focusGame: (id: string, source: GameSource) => invoke<void>("focus_game", { id, source }),
+  /** Closes the launch screen, or brings the store's window in front of it. */
+  leaveLaunchScreen: (showLauncher: boolean) => invoke<void>("leave_launch_screen", { showLauncher }),
   getSettings: () => invoke<AppSettings>("get_settings"),
   getPlugins: () => invoke<PluginInfo[]>("get_plugins"),
   getGamepadStatus: () => invoke<boolean>("get_gamepad_status"),
@@ -301,6 +331,11 @@ export const api = {
     invoke<AppSettings>("apply_boost_preset", { preset }),
   setGameBoostConfig: (gameId: string, profile: string, launchArgs: string) =>
     invoke<AppSettings>("set_game_boost_config", { gameId, profile, launchArgs }),
+  getGamingHealth: () => invoke<HealthItem[]>("get_gaming_health"),
+  openHealthPage: (id: string) => invoke<void>("open_health_page", { id }),
+  getGamePerf: (gameId: string) => invoke<GamePerf>("get_game_perf", { gameId }),
+  setGameGpu: (gameId: string, gpu: GameGpu) => invoke<GameGpu>("set_game_gpu", { gameId, gpu }),
+  setGameAdjust: (gameId: string, on: boolean) => invoke<void>("set_game_adjust", { gameId, on }),
   applyWindowsGamingBaseline: () =>
     invoke<BoostStatus>("apply_windows_gaming_baseline"),
   runManualBoost: () => invoke<BoostStatus>("run_manual_boost"),
@@ -310,6 +345,13 @@ export const api = {
   getGameAchievements: (appid: string) =>
     invoke<GameAchievementsSummary | null>("get_game_achievements", { appid }),
   resetCustomHeroes: () => invoke<AppSettings>("reset_custom_heroes"),
+  saveRecapImage: (path: string, png: Uint8Array) =>
+    invoke<void>("save_recap_image", { path, png: Array.from(png) }),
+  exportSettingsBackup: (path: string, kept: Record<string, string>) =>
+    invoke<void>("export_settings_backup", { path, interface: kept }),
+  importSettingsBackup: (path: string) =>
+    invoke<{ interface: Record<string, string> }>("import_settings_backup", { path }),
+  restartApp: () => invoke<void>("restart_app"),
   openAppDataFolder: () => invoke<void>("open_app_data_folder"),
   updateCaptureSettings: (captureSettings: CaptureSettings) =>
     invoke<AppSettings>("update_capture_settings", { captureSettings }),
@@ -347,12 +389,15 @@ export const api = {
   startReplayBuffer: () => invoke<ReplayStatus>("start_replay_buffer"),
   /** Installs ffmpeg if needed, clears cached probes and restarts the replay buffer. */
   repairCapture: () => invoke<ReplayStatus>("repair_capture"),
+  testCapture: () => invoke<CaptureTest>("test_capture"),
   updateDevTheme: (theme: string, unlocked: boolean, options: Record<string, boolean>) =>
     invoke<AppSettings>("update_dev_theme", { theme, unlocked, options }),
   stopReplayBuffer: () => invoke<ReplayStatus>("stop_replay_buffer"),
   saveReplayClip: () => invoke<CaptureItem>("save_replay_clip"),
   trimClip: (path: string, startSec: number, endSec: number) =>
     invoke<CaptureItem>("trim_clip", { path, startSec, endSec }),
+  /** Vertical video of the last session (of `game`, if given); also sent as "capture-created". */
+  createReel: (game?: string) => invoke<CaptureItem>("create_reel", { game }),
   compressForDiscord: (path: string) =>
     invoke<CaptureItem>("compress_for_discord", { path }),
   shareClipLink: (path: string, expireMinutes: number) =>
@@ -472,7 +517,7 @@ export function formatLastPlayed(unixSeconds: number): string {
     );
   }
   const date = new Date(unixSeconds * 1000);
-  return date.toLocaleDateString(LOCALE_BY_LANG[lang], {
+  return formatDate(date, LOCALE_BY_LANG[lang], {
     day: "2-digit",
     month: "short",
     year: "numeric",

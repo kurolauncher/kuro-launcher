@@ -233,7 +233,8 @@ pub fn launch(id: &str, exe_path: Option<&str>) -> Result<(), String> {
     if let Some(dir) = Path::new(exe).parent() {
         cmd.current_dir(dir);
     }
-    cmd.spawn()
+    crate::platform::host_env(&mut cmd)
+        .spawn()
         .map(|_| ())
         .map_err(|e| crate::tr!("Impossible de lancer {exe}: {e}", "Couldn't start {exe}: {e}"))
 }

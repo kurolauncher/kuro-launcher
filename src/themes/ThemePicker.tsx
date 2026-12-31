@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { useI18n } from "../lib/i18n";
+import { ESCAPE_LAYER, useEscape } from "../lib/escape";
 import { useDevTheme } from "./DevThemeContext";
 import { useThemeEntries } from "./registry";
 
@@ -15,7 +16,10 @@ export function useLogoTaps(onSequence: () => void) {
   const [glitch, setGlitch] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  const tap = () => {
+  // Same `tap` on every render (the nav it's given to is memoized).
+  const sequence = useRef(onSequence);
+  sequence.current = onSequence;
+  const tap = useCallback(() => {
     const now = performance.now();
     times.current = [...times.current.filter((t) => now - t < WINDOW_MS), now];
     if (times.current.length < TAPS) return;
@@ -23,8 +27,8 @@ export function useLogoTaps(onSequence: () => void) {
     setGlitch(true);
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setGlitch(false), GLITCH_MS);
-    onSequence();
-  };
+    sequence.current();
+  }, []);
   return { tap, glitch };
 }
 
@@ -78,12 +82,7 @@ export function ThemePicker() {
   const { pick } = useI18n();
   const ctl = useDevTheme();
   const close = () => ctl.setPickerOpen(false);
-  useEffect(() => {
-    if (!ctl.pickerOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  useEscape(ESCAPE_LAYER.popover, ctl.pickerOpen, close);
   return createPortal(
     <AnimatePresence>
       {ctl.pickerOpen && (

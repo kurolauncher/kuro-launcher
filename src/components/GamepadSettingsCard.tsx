@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Gamepad2 } from "lucide-react";
+import { Gamepad2 } from "./icons";
 import { api } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 import { padLabel, usePadKind, type PadButtonId } from "../lib/padGlyphs";
-import { CorbelSwitch } from "./SettingsView";
+import { CorbelSwitch } from "./CorbelSwitch";
 
 /** Settings → System: controller navigation toggles and live connection status. */
 export function GamepadSettingsCard({

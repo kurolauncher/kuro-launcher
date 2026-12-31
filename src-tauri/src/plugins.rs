@@ -708,7 +708,7 @@ fn launch_prism(game: &Game) -> Result<(), String> {
             _ => return Err("Prism Launcher not found (prismlauncher or flatpak)".to_string()),
         };
         cmd.args(["--launch", &instance]);
-        return cmd
+        return crate::platform::host_env(&mut cmd)
             .spawn()
             .map(|_| ())
             .map_err(|e| format!("Prism Launcher: {e}"));
@@ -1124,7 +1124,7 @@ fn launch_norisk() -> Result<(), String> {
             c.args(["run", "gg.norisk.NoRiskClientLauncherV3"]);
             c
         };
-        return cmd.spawn().map(|_| ()).map_err(|e| format!("NoRisk Launcher: {e}"));
+        return crate::platform::host_env(&mut cmd).spawn().map(|_| ()).map_err(|e| format!("NoRisk Launcher: {e}"));
     }
     #[allow(unreachable_code)]
     Err("NoRisk Launcher is not supported on this OS".to_string())

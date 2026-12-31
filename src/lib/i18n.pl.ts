@@ -26,7 +26,7 @@ export const PL_DICTIONARY: Record<string, string> = {
   "Pin removed": "Przypięcie usunięte",
   "Copied — press Ctrl+V on Discord": "Skopiowano — naciśnij Ctrl+V na Discordzie",
   "Copy error": "Błąd kopiowania",
-  "Configure your Discord Webhook in Settings → System": "Skonfiguruj webhook Discorda w Ustawieniach → System",
+  "Add your Discord webhook in Settings → Clips → Sharing": "Dodaj webhook Discorda w Ustawieniach → Klipy → Udostępnianie",
   "Manual bookmark": "Ręczny znacznik",
   "Bookmark placed on replay": "Znacznik dodany do powtórki",
   "Bookmark error": "Błąd znacznika",

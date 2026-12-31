@@ -91,6 +91,56 @@ pub fn tie_to_app_lifetime(child: &std::process::Child) {
     let _ = child;
 }
 
+/// Environment changes that undo an AppImage's own setup for a child process:
+/// `None` unsets the variable, `Some` replaces its value. AppRun points
+/// LD_LIBRARY_PATH, PYTHONHOME, PATH... at its private mount; entries that were
+/// there before it are kept.
+#[cfg(any(target_os = "linux", test))]
+fn appimage_env_changes(
+    vars: impl IntoIterator<Item = (String, String)>,
+    appdir: &str,
+) -> Vec<(String, Option<String>)> {
+    let appdir = appdir.trim_end_matches('/');
+    if appdir.is_empty() {
+        return Vec::new();
+    }
+    let inside = |p: &str| p.strip_prefix(appdir).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    vars.into_iter()
+        .filter_map(|(key, value)| {
+            // Set by the AppImage runtime and its GTK hook, without the mount path.
+            if matches!(
+                key.as_str(),
+                "APPDIR" | "APPIMAGE" | "ARGV0" | "OWD" | "GTK_THEME" | "PYTHONDONTWRITEBYTECODE"
+            ) {
+                return Some((key, None));
+            }
+            if !value.split(':').any(inside) {
+                return None;
+            }
+            let kept: Vec<&str> = value.split(':').filter(|p| !p.is_empty() && !inside(p)).collect();
+            Some((key, (!kept.is_empty()).then(|| kept.join(":"))))
+        })
+        .collect()
+}
+
+/// Gives a program outside Kuro (Steam, a game, the browser...) the system's
+/// environment instead of the AppImage's. Without it, a Steam started by Kuro
+/// keeps PYTHONHOME and LD_LIBRARY_PATH for its whole life and Proton games
+/// close at once. No-op outside an AppImage.
+pub fn host_env(cmd: &mut Command) -> &mut Command {
+    #[cfg(target_os = "linux")]
+    if let (Some(appdir), Some(_)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) {
+        let vars = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+        for (key, value) in appimage_env_changes(vars, &appdir.to_string_lossy()) {
+            match value {
+                Some(value) => cmd.env(key, value),
+                None => cmd.env_remove(key),
+            };
+        }
+    }
+    cmd
+}
+
 /// Opens a folder in the OS native file manager.
 pub fn open_folder(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -114,7 +164,7 @@ pub fn open_folder(path: &Path) -> Result<(), String> {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        Command::new("xdg-open")
+        host_env(&mut Command::new("xdg-open"))
             .arg(path)
             .spawn()
             .map_err(|e| format!("Failed to open folder: {e}"))?;
@@ -147,7 +197,7 @@ pub fn open_uri(uri: &str) -> Result<(), String> {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        Command::new("xdg-open")
+        host_env(&mut Command::new("xdg-open"))
             .arg(uri)
             .spawn()
             .map_err(|e| format!("Failed to open {uri}: {e}"))?;
@@ -241,6 +291,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn appimage_env_is_undone_for_children() {
+        let mount = "/tmp/.mount_Kuro-abc";
+        let vars = [
+            ("PYTHONHOME", "/tmp/.mount_Kuro-abc/usr/"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_Kuro-abc/usr/lib/:/tmp/.mount_Kuro-abc/lib64/:"),
+            ("PATH", "/tmp/.mount_Kuro-abc/usr/bin/:/home/me/.local/bin:/usr/bin"),
+            ("XDG_DATA_DIRS", "/tmp/.mount_Kuro-abc/usr/share:/usr/share"),
+            ("APPIMAGE", "/home/me/Kuro.AppImage"),
+            ("GTK_THEME", "Adwaita:light"),
+            ("HOME", "/home/me"),
+            ("OTHER", "/tmp/.mount_Kuro-abcdef/usr"),
+        ];
+        let vars = vars.map(|(k, v)| (k.to_string(), v.to_string()));
+        let changes = appimage_env_changes(vars.clone(), mount);
+        let get = |k: &str| changes.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_deref());
+        assert_eq!(get("PYTHONHOME"), Some(None));
+        assert_eq!(get("LD_LIBRARY_PATH"), Some(None));
+        assert_eq!(get("PATH"), Some(Some("/home/me/.local/bin:/usr/bin")));
+        assert_eq!(get("XDG_DATA_DIRS"), Some(Some("/usr/share")));
+        assert_eq!(get("APPIMAGE"), Some(None));
+        assert_eq!(get("GTK_THEME"), Some(None));
+        assert_eq!(get("HOME"), None);
+        assert_eq!(get("OTHER"), None);
+        assert!(appimage_env_changes(vars, "").is_empty());
+    }
+
+    #[test]
+    fn a_black_picture_is_not_a_recording() {
+        assert!(is_black(&[]));
+        assert!(is_black(&[0, 16, 3]));
+        assert!(!is_black(&[0, 0, 90]));
+    }
+
+    #[test]
     fn iso8601_parsing() {
         assert_eq!(parse_iso8601_secs("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_iso8601_secs("2024-03-01T12:00:00.500Z"), Some(1_709_294_400));
@@ -301,6 +385,41 @@ pub fn has_tool(bin: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Linux: whether the screen can be filmed. Most Wayland desktops give programs
+/// that film through X11 a black picture: one frame is looked at, once.
+#[cfg(target_os = "linux")]
+fn screen_readable() -> bool {
+    static READABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return true;
+    }
+    let Some(display) = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty()) else { return false };
+    *READABLE.get_or_init(|| {
+        let mut cmd = Command::new("ffmpeg");
+        // Without the pointer, which is drawn over the black picture.
+        cmd.args(["-hide_banner", "-loglevel", "error", "-f", "x11grab", "-draw_mouse", "0", "-i", &display])
+            .args(["-frames:v", "1", "-vf", "scale=160:-2,format=gray", "-f", "rawvideo", "-"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.output().is_ok_and(|o| !is_black(&o.stdout))
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_black(gray: &[u8]) -> bool {
+    gray.iter().all(|p| *p < 24)
+}
+
+/// Whether clips can be recorded here (macOS: screenshots only).
+pub fn can_record() -> bool {
+    #[cfg(target_os = "windows")]
+    return true;
+    #[cfg(target_os = "linux")]
+    return screen_readable();
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    false
+}
+
 /// What this OS/machine can actually do, so the UI only offers working features.
 #[derive(serde::Serialize)]
 pub struct PlatformInfo {
@@ -308,7 +427,6 @@ pub struct PlatformInfo {
     /// Game sources that can be detected here (always includes steam and local).
     pub launchers: Vec<&'static str>,
     pub hyperboost: bool,
-    pub timer_resolution: bool,
     pub directx: bool,
     pub windows_game_mode: bool,
     pub game_dvr: bool,
@@ -333,7 +451,6 @@ pub fn platform_info() -> PlatformInfo {
             os: "windows",
             launchers: vec!["steam", "epic", "riot", "battlenet", "ubisoft", "ea", "rockstar", "recomp", "gog", "xbox", "roblox", "hoyo", "kurogames", "retrac", "amazon", "itch", "humble", "wargaming", "plarium", "legacygames", "battlestate", "local"],
             hyperboost: true,
-            timer_resolution: true,
             directx: true,
             windows_game_mode: true,
             game_dvr: true,
@@ -352,12 +469,10 @@ pub fn platform_info() -> PlatformInfo {
 
     #[cfg(target_os = "linux")]
     {
-        let wayland_only = std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("DISPLAY").is_none();
         return PlatformInfo {
             os: "linux",
             launchers: vec!["steam", "epic", "gog", "recomp", "roblox", "hoyo", "kurogames", "cartridges", "local"],
             hyperboost: true,
-            timer_resolution: false,
             directx: false,
             windows_game_mode: false,
             game_dvr: false,
@@ -366,7 +481,7 @@ pub fn platform_info() -> PlatformInfo {
             ram_trim: unsafe { libc::geteuid() } == 0,
             eco_qos: true,
             cpu_sets: true,
-            replay_capture: ffmpeg && !wayland_only,
+            replay_capture: ffmpeg && can_record(),
             ffmpeg,
             ocr: has_tool("tesseract"),
             screenshot: ffmpeg || has_tool("grim") || has_tool("spectacle") || has_tool("gnome-screenshot"),
@@ -380,7 +495,6 @@ pub fn platform_info() -> PlatformInfo {
             os: "macos",
             launchers: vec!["steam", "epic", "recomp", "roblox", "local"],
             hyperboost: false,
-            timer_resolution: false,
             directx: false,
             windows_game_mode: false,
             game_dvr: false,
@@ -536,5 +650,80 @@ mod uninstall_tests {
         assert_eq!(dpkg_owner("diversion by x from: /usr/bin/Kuro\nkuro: /usr/bin/Kuro\n", path).as_deref(), Some("kuro"));
         assert_eq!(dpkg_owner("other: /usr/bin/Kuro-old\n", path), None);
         assert_eq!(package_removal(std::path::Path::new("/nonexistent/Kuro")), None);
+    }
+}
+
+/// Sends a file to the recycle bin, where the player can still restore it.
+#[cfg(target_os = "windows")]
+pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
+        FO_DELETE, SHFILEOPSTRUCTW,
+    };
+    // The shell doesn't take the \\?\ prefix that canonicalize() adds.
+    let raw = path.to_string_lossy();
+    let clean = match raw.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string(),
+    };
+    // A list of paths, closed by an empty one: two zeros at the end.
+    let from: Vec<u16> = std::ffi::OsStr::new(&clean).encode_wide().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        // WANTNUKEWARNING: Windows asks first when the drive has no recycle bin.
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING).0 as u16,
+        ..Default::default()
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code == 0 && !op.fAnyOperationsAborted.as_bool() && !path.exists() {
+        Ok(())
+    } else {
+        Err(crate::tr!("Suppression impossible (code {code})", "Couldn't delete the file (code {code})"))
+    }
+}
+
+/// Sends a file to the trash, where the player can still restore it.
+#[cfg(not(target_os = "windows"))]
+pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut cmd = Command::new("osascript");
+        cmd.args([
+            "-e",
+            "on run argv",
+            "-e",
+            "tell application \"Finder\" to delete (POSIX file (item 1 of argv) as alias)",
+            "-e",
+            "end run",
+        ]);
+        cmd
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut cmd = {
+        let mut cmd = Command::new("gio");
+        cmd.arg("trash");
+        cmd
+    };
+    match cmd.arg(path).output() {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(crate::tr!("Suppression impossible : {why}", "Couldn't delete the file: {why}"))
+        }
+        Err(e) => Err(crate::tr!("Suppression impossible : {e}", "Couldn't delete the file: {e}")),
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod trash_tests {
+    #[test]
+    fn a_file_goes_to_the_recycle_bin() {
+        let file = std::env::temp_dir().join(format!("kuro-trash-test-{}.txt", std::process::id()));
+        std::fs::write(&file, b"kuro").unwrap();
+        super::move_to_trash(&std::fs::canonicalize(&file).unwrap()).unwrap();
+        assert!(!file.exists());
     }
 }

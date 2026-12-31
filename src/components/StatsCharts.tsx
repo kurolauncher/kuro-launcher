@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { motion, animate, useMotionValue, useTransform } from "framer-motion";
-import { Clock3, Flame, Gamepad2, Sparkles, Trophy } from "lucide-react";
+import { Clock3, Flame, Gamepad2, Sparkles, Trophy } from "./icons";
 import type { AccentPalette, Game, GameSource, PlaySession, PlaytimeAnalytics } from "../types";
 import { paletteHeat, paletteSeries } from "../lib/palette";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
@@ -83,9 +83,9 @@ export function sumDaysRange(
   if (!dailyMap) return 0;
   const now = new Date();
   const todayUtc = Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate()
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
   );
   const startMs = todayUtc - startDaysAgo * 86_400_000;
   const endMs = todayUtc - endDaysAgo * 86_400_000;
@@ -105,9 +105,9 @@ export function getDailySeries(
 ): number[] {
   const now = new Date();
   const todayUtc = Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate()
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
   );
   const out: number[] = [];
   for (let i = daysBack - 1; i >= 0; i -= 1) {
@@ -334,14 +334,14 @@ export function ActivityKpiGrid({
                     }`}
                   >
                     <motion.div
-                      initial={{ height: 0 }}
-                      animate={{ height: `${hPct}%` }}
+                      initial={{ y: "100%" }}
+                      animate={{ y: `${100 - hPct}%` }}
                       transition={{
                         duration: 0.5,
                         ease: EXPO,
                         delay: idx * 0.05,
                       }}
-                      className="w-full rounded-full transition-colors duration-150"
+                      className="w-full h-full rounded-full transition-colors duration-150"
                       style={{
                         background: isHighlighted
                           ? colors[0]
@@ -616,14 +616,14 @@ export function ActivityKpiGrid({
                     }`}
                   >
                     <motion.div
-                      initial={{ height: 0 }}
-                      animate={{ height: `${pct}%` }}
+                      initial={{ y: "100%" }}
+                      animate={{ y: `${100 - pct}%` }}
                       transition={{
                         duration: 0.55,
                         ease: EXPO,
                         delay: idx * 0.03,
                       }}
-                      className="w-full rounded-full transition-colors duration-150"
+                      className="w-full h-full rounded-full transition-colors duration-150"
                       style={{
                         background: isHighlighted
                           ? colors[0]
@@ -1261,12 +1261,12 @@ export function PerGameInteractiveChart({
                     <div className="relative w-full max-w-[42px] h-40 rounded-full bg-white/[0.04] overflow-hidden flex items-end">
                       <motion.div
                         initial={false}
-                        animate={{ height: `${barPct}%` }}
+                        animate={{ y: `${100 - barPct}%` }}
                         transition={{
                           duration: 0.45,
                           ease: EXPO,
                         }}
-                        className="relative w-full rounded-full overflow-hidden"
+                        className="relative w-full h-full rounded-full overflow-hidden"
                         style={{
                           background: isActive
                             ? `linear-gradient(180deg, ${colors[0]} 0%, ${colors[2]} 100%)`
@@ -1343,9 +1343,9 @@ export function PerGameInteractiveChart({
                     <div className="h-[3px] w-full rounded-full bg-white/[0.06] overflow-hidden">
                       <motion.div
                         initial={false}
-                        animate={{ width: `${barPct}%` }}
+                        animate={{ x: `${barPct - 100}%` }}
                         transition={{ duration: 0.42, ease: EXPO }}
-                        className="h-full rounded-full"
+                        className="h-full w-full rounded-full"
                         style={{ background: colors[i % colors.length] }}
                       />
                     </div>
@@ -2032,10 +2032,10 @@ export function MonthlyWrappedCard({
                 </div>
                 <div className="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
                   <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${Math.min(100, Math.max(8, wrapped.topPct))}%` }}
+                    initial={{ x: "-100%" }}
+                    animate={{ x: `${Math.min(100, Math.max(8, wrapped.topPct)) - 100}%` }}
                     transition={{ duration: 0.55, ease: EXPO }}
-                    className="h-full rounded-full"
+                    className="h-full w-full rounded-full"
                     style={{ background: colors[0] }}
                   />
                 </div>
@@ -2108,14 +2108,14 @@ export function MonthlyWrappedCard({
                       </div>
                       <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
                         <motion.div
-                          initial={{ width: 0 }}
-                          animate={{ width: `${wPct}%` }}
+                          initial={{ x: "-100%" }}
+                          animate={{ x: `${wPct - 100}%` }}
                           transition={{
                             duration: 0.5,
                             delay: idx * 0.06,
                             ease: EXPO,
                           }}
-                          className="h-full rounded-full"
+                          className="h-full w-full rounded-full"
                           style={{
                             background: colors[idx % colors.length],
                           }}

@@ -5,7 +5,9 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+#[cfg(target_os = "windows")]
+use std::sync::atomic::AtomicIsize;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -41,6 +43,8 @@ struct ReplayState {
     audio_active: bool,
     mic_active: bool,
     audio_device: String,
+    /// Sound was asked for (and possible), whether or not it was obtained.
+    audio_wanted: bool,
     buffer_dir: Option<PathBuf>,
     active_game: Option<String>,
     last_error: Option<String>,
@@ -56,6 +60,7 @@ impl Default for ReplayState {
             audio_active: false,
             mic_active: false,
             audio_device: String::new(),
+            audio_wanted: false,
             buffer_dir: None,
             active_game: None,
             last_error: None,
@@ -83,6 +88,14 @@ struct CaptureMetaEntry {
     custom_title: Option<String>,
     #[serde(default)]
     markers: Vec<ClipMarker>,
+    /// When the footage starts (unix seconds). Set only when the markers are
+    /// at the very moment of the events: what a reel can be cut from.
+    #[serde(default)]
+    footage_start: Option<f64>,
+}
+
+fn unix_secs(t: SystemTime) -> f64 {
+    t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()
 }
 
 static REPLAY_STATE: OnceLock<Mutex<ReplayState>> = OnceLock::new();
@@ -101,6 +114,20 @@ pub fn take_match_clip_counts() -> (u32, u32) {
     (MATCH_CLIPS.swap(0, Ordering::Relaxed), MATCH_AUTO_CLIPS.swap(0, Ordering::Relaxed))
 }
 /// Label of the last pipeline that recorded successfully, tried first next time.
+/// The user pressed "Record now": keeps going without a game.
+static MANUAL: AtomicBool = AtomicBool::new(false);
+/// "Test my clips" is running.
+static TESTING: AtomicBool = AtomicBool::new(false);
+
+pub fn set_manual_recording(on: bool) {
+    MANUAL.store(on, Ordering::SeqCst);
+}
+
+/// Recording was asked for by hand (or by the clip test), game or not.
+pub fn wanted_without_game() -> bool {
+    MANUAL.load(Ordering::SeqCst) || TESTING.load(Ordering::SeqCst)
+}
+
 static LAST_GOOD_PIPELINE: Mutex<Option<String>> = Mutex::new(None);
 
 fn state_mutex() -> &'static Mutex<ReplayState> {
@@ -436,6 +463,10 @@ fn input_queue_args(size: &str) -> Vec<String> {
 
 /// ffmpeg input args for one audio capture device (DirectShow on Windows, PulseAudio/PipeWire on Linux).
 fn audio_input_args(device: &str) -> Vec<String> {
+    #[cfg(target_os = "windows")]
+    if device == SYSTEM_SOUND {
+        return crate::system_sound::ffmpeg_input();
+    }
     #[cfg(target_os = "linux")]
     {
         let mut args = input_queue_args("512");
@@ -456,9 +487,21 @@ fn audio_input_args(device: &str) -> Vec<String> {
     }
 }
 
+/// Windows' own sound (system_sound.rs), instead of a DirectShow device.
+#[cfg(target_os = "windows")]
+const SYSTEM_SOUND: &str = "auto";
+
 fn resolve_system_audio_device(requested: &str, available: &[String]) -> Option<String> {
     let req = requested.trim();
-    if req.eq_ignore_ascii_case("none") || available.is_empty() {
+    if req.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    // "Auto", or a chosen device that is gone.
+    #[cfg(target_os = "windows")]
+    if !available.iter().any(|d| d.eq_ignore_ascii_case(req)) {
+        return Some(SYSTEM_SOUND.to_string());
+    }
+    if available.is_empty() {
         return None;
     }
 
@@ -554,6 +597,7 @@ pub fn get_replay_status(app: &AppHandle) -> ReplayStatus {
                 guard.encoder.clear();
                 guard.audio_active = false;
                 guard.mic_active = false;
+                guard.audio_wanted = false;
                 guard.audio_device.clear();
             }
         }
@@ -582,6 +626,9 @@ pub fn get_replay_status(app: &AppHandle) -> ReplayStatus {
         audio_active: guard.audio_active,
         mic_active: guard.mic_active,
         audio_device: guard.audio_device.clone(),
+        audio_missing: active && guard.audio_wanted && !guard.audio_active,
+        clips_enabled: cap_cfg.clips_enabled,
+        manual: MANUAL.load(Ordering::SeqCst),
         active_game: guard.active_game.clone(),
         last_error: guard.last_error.clone(),
         last_event: guard.last_event.clone(),
@@ -597,6 +644,7 @@ pub fn stop_replay_buffer_process() {
     guard.encoder.clear();
     guard.audio_active = false;
     guard.mic_active = false;
+    guard.audio_wanted = false;
     guard.audio_device.clear();
     guard.bookmarks.clear();
     if let Some(dir) = &guard.buffer_dir {
@@ -619,6 +667,8 @@ fn quality_cq(quality: &str) -> &'static str {
 
 struct PipelineSpec {
     label: String,
+    /// The device giving the PC's sound.
+    sys: Option<String>,
     has_audio: bool,
     has_mic: bool,
     args: Vec<String>,
@@ -787,6 +837,10 @@ fn encoder_candidates_for_codec(codec: &str, cq: &str) -> Vec<(&'static str, &'s
             cq.into(),
         ],
     ));
+    // Quality decides, up to a ceiling: a very busy scene can't make huge clips.
+    for (_, _, args) in list.iter_mut().filter(|e| e.1 == "nvenc") {
+        args.extend(["-maxrate", "50M", "-bufsize", "100M"].map(String::from));
+    }
     list
 }
 
@@ -848,6 +902,13 @@ fn vaapi_device() -> Option<String> {
     nodes.into_iter().next()
 }
 
+/// For a copy: the picture and every sound track (ffmpeg keeps one by default).
+/// The names show in editing software; without the extra tracks they do nothing.
+const EVERY_TRACK: [&str; 8] = [
+    "-map", "0:v:0", "-map", "0:a?",
+    "-metadata:s:a:1", "handler_name=PC", "-metadata:s:a:2", "handler_name=Micro",
+];
+
 /// Audio part of the filter graph: `(input args, filter chains, output maps)`.
 /// `first_idx` is the ffmpeg input index the first audio device will get.
 fn audio_graph(
@@ -855,22 +916,33 @@ fn audio_graph(
     sys: Option<&str>,
     mic: Option<&str>,
     mic_ns: bool,
+    separate: bool,
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
     let mic_filter = if mic_ns { ",highpass=f=80,afftdn=nf=-25" } else { "" };
-    let norm = "aresample=async=1:first_pts=0,aformat=channel_layouts=stereo";
+    // async=1000: a USB mic's clock drifts (up to 360 ms an hour), stretched
+    // back a little at a time. async=1 only acts past 100 ms, with a jump.
+    let norm = "aresample=async=1000:first_pts=0,aformat=channel_layouts=stereo";
+    // The microphone first: it takes a while to open, and the PC's sound must
+    // start as close as possible to the first frame.
     let mut inputs = Vec::new();
     let mut next_idx = first_idx;
-    let sys_idx = sys.map(|s| {
-        inputs.extend(audio_input_args(s));
+    let mut add = |device: &str| {
+        inputs.extend(audio_input_args(device));
         next_idx += 1;
         next_idx - 1
-    });
-    let mic_idx = mic.map(|m| {
-        inputs.extend(audio_input_args(m));
-        next_idx
-    });
+    };
+    let mic_idx = mic.map(&mut add);
+    let sys_idx = sys.map(&mut add);
 
+    // The mix stays the first track: players and Discord only play that one.
+    let mut tracks = vec!["[aout]"];
     let chain = match (sys_idx, mic_idx) {
+        (Some(si), Some(mi)) if separate => {
+            tracks.extend(["[st]", "[mt]"]);
+            format!(
+                "[{si}:a]{norm},asplit=2[sa][st];[{mi}:a]{norm}{mic_filter},asplit=2[ma][mt];[sa][ma]amix=inputs=2:duration=longest:dropout_transition=0[aout]"
+            )
+        }
         (Some(si), Some(mi)) => format!(
             "[{si}:a]{norm}[sa];[{mi}:a]{norm}{mic_filter}[ma];[sa][ma]amix=inputs=2:duration=longest:dropout_transition=0[aout]"
         ),
@@ -878,14 +950,85 @@ fn audio_graph(
         (None, Some(mi)) => format!("[{mi}:a]{norm}{mic_filter}[aout]"),
         (None, None) => return (inputs, Vec::new(), Vec::new()),
     };
-    let maps = ["-map", "[aout]", "-c:a", "aac", "-b:a", "160k", "-ac", "2"]
-        .iter()
-        .map(|s| s.to_string())
+    let maps = tracks
+        .into_iter()
+        .flat_map(|t| ["-map", t])
+        .chain(["-c:a", "aac", "-b:a", "160k", "-ac", "2"])
+        .map(str::to_string)
         .collect();
     (inputs, vec![chain], maps)
 }
 
+/// The game's window to record, and the height to scale it to.
+#[derive(Clone, Copy)]
+struct GameWindow {
+    hwnd: isize,
+    size: (u32, u32),
+    height: Option<u32>,
+}
+
+/// Recording the game's own window (Windows Graphics Capture): the same smooth
+/// picture as the screen, scaling included, for about an eighth of the CPU, and
+/// nothing else on screen gets in the clip. NVIDIA only: an Intel chip lost a
+/// third of the frames, AMD is untested.
+#[cfg(target_os = "windows")]
+fn window_pipeline_chain(w: &GameWindow, fps: u32, draw_mouse: &str) -> String {
+    let scale = match w.height.filter(|h| *h < w.size.1) {
+        Some(h) => {
+            let width = (w.size.0 * h / w.size.1) & !1;
+            format!(":width={width}:height={h}")
+        }
+        None => String::new(),
+    };
+    // The clip keeps its size when the game changes resolution.
+    format!("gfxcapture=hwnd={}:max_framerate={fps}:capture_cursor={draw_mouse}:resize_mode=scale_aspect{scale}", w.hwnd)
+}
+
+const WINDOW_LABEL: &str = "WGC";
+/// The window this didn't work with: the screen is recorded instead.
+#[cfg(target_os = "windows")]
+static WINDOW_REFUSED: AtomicIsize = AtomicIsize::new(0);
+
+/// The window being recorded.
+#[cfg(target_os = "windows")]
+static WINDOW_RECORDED: AtomicIsize = AtomicIsize::new(0);
+
+/// Recording started before the game had its window, or the game opened another
+/// one: start over on it, once. Without a game, back to the screen when the
+/// player records it (`desktop`).
+#[cfg(target_os = "windows")]
+pub fn follow_game_window(app: &AppHandle, playing: bool, desktop: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+    static SEEN: AtomicIsize = AtomicIsize::new(0);
+    let status = get_replay_status(app);
+    if !status.active || !status.encoder.contains("NVENC") {
+        return;
+    }
+    let on_window = status.encoder.starts_with(WINDOW_LABEL);
+    if on_window && unsafe { IsWindow(HWND(WINDOW_RECORDED.load(Ordering::Relaxed) as *mut _)) }.as_bool() {
+        return;
+    }
+    if !playing {
+        // The game is over. Its last moments stay in the buffer otherwise.
+        if on_window && desktop {
+            stop_replay_buffer_process();
+            let _ = start_replay_buffer(app);
+        }
+        return;
+    }
+    let Some((hwnd, _, _)) = crate::focus_log::game_window() else { return };
+    // In front twice in a row (5 s apart): not a window passing by.
+    if hwnd == WINDOW_REFUSED.load(Ordering::Relaxed) || SEEN.swap(hwnd, Ordering::Relaxed) != hwnd {
+        return;
+    }
+    stop_replay_buffer_process();
+    let _ = start_replay_buffer(app);
+    let _ = app.emit("replay-status-changed", get_replay_status(app));
+}
+
 /// Every capture pipeline worth trying, best first. On Windows:
+/// 0. The game's window alone, on NVIDIA cards (see `window_pipeline_chain`).
 /// 1. Desktop Duplication straight into the GPU encoder (zero-copy: frames never
 ///    leave VRAM, the Medal/ShadowPlay approach, near-zero CPU cost).
 /// 2. Desktop Duplication with a CPU round-trip (needed for downscaling).
@@ -902,7 +1045,11 @@ fn build_video_pipelines(
     sys_audio: Option<&str>,
     mic_audio: Option<&str>,
     mic_ns: bool,
+    separate: bool,
+    window: Option<GameWindow>,
 ) -> Vec<PipelineSpec> {
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
     #[cfg(not(target_os = "windows"))]
     let fps_str = fps.to_string();
     let encoders = encoder_candidates_for_codec(codec, cq);
@@ -915,16 +1062,28 @@ fn build_video_pipelines(
         #[cfg(target_os = "windows")]
         {
             let dda = format!("ddagrab=framerate={fps}:draw_mouse={draw_mouse}");
-            let mut push_dda = |label: String, video_chain: String, enc_args: &Vec<String>| {
-                let (inputs, mut fc_parts, maps) = audio_graph(0, sys, mic, mic_ns);
+            let mut push = |device: &[&str], label: String, video_chain: String, enc_args: &Vec<String>| {
+                let (inputs, mut fc_parts, maps) = audio_graph(0, sys, mic, mic_ns, separate);
                 fc_parts.insert(0, format!("{video_chain},setpts=PTS-STARTPTS[vout]"));
-                let mut args = vec!["-init_hw_device".to_string(), "d3d11va".to_string()];
+                let mut args: Vec<String> = device.iter().map(|a| a.to_string()).collect();
                 args.extend(inputs);
                 args.extend(["-filter_complex".into(), fc_parts.join(";")]);
                 args.extend(["-map".into(), "[vout]".into()]);
                 args.extend(maps);
                 args.extend(enc_args.iter().cloned());
-                list.push(PipelineSpec { label, has_audio, has_mic, args });
+                list.push(PipelineSpec { label, sys: sys.map(str::to_string), has_audio, has_mic, args });
+            };
+
+            // 0) By brand: the order of the graphics cards changes.
+            if let (Some(w), Some((enc_label, _, enc_args))) = (&window, encoders.iter().find(|e| e.1 == "nvenc")) {
+                let device = ["-init_hw_device", "d3d11va=d:,vendor_id=0x10de", "-filter_hw_device", "d"];
+                let mut args = enc_args.clone();
+                // No new frame while the game is minimized: a gap, not a burst after it.
+                args.extend(["-fps_mode".into(), "vfr".into()]);
+                push(&device, format!("{WINDOW_LABEL}+{enc_label}"), window_pipeline_chain(w, fps, draw_mouse), &args);
+            }
+            let mut push_dda = |label: String, video_chain: String, enc_args: &Vec<String>| {
+                push(&["-init_hw_device", "d3d11va"], label, video_chain, enc_args)
             };
 
             // 1) Zero-copy: NVENC and AMF take D3D11 textures directly; QSV maps them.
@@ -983,7 +1142,7 @@ fn build_video_pipelines(
             let light = *family == "x264";
             let input_fps = if light { fps_str.parse::<u32>().unwrap_or(30).min(30).to_string() } else { fps_str.clone() };
             args.extend(video_input_args(&input_fps, draw_mouse));
-            let (inputs, mut fc_parts, maps) = audio_graph(1, sys, mic, mic_ns);
+            let (inputs, mut fc_parts, maps) = audio_graph(1, sys, mic, mic_ns, separate);
             args.extend(inputs);
             let pix = if matches!(*family, "qsv" | "vaapi") { "nv12" } else { "yuv420p" };
             let scale = if light {
@@ -1001,6 +1160,7 @@ fn build_video_pipelines(
             }
             list.push(PipelineSpec {
                 label: if light { "x264 light".to_string() } else { (*enc_label).to_string() },
+                sys: sys.map(str::to_string),
                 has_audio,
                 has_mic,
                 args,
@@ -1015,6 +1175,14 @@ fn build_video_pipelines(
         append_audio_mode(&mut out, sys_audio, None);
     } else if mic_audio.is_some() {
         append_audio_mode(&mut out, None, mic_audio);
+    }
+    // The chosen device gives nothing: Windows' own sound instead of no sound.
+    #[cfg(target_os = "windows")]
+    if sys_audio.is_some_and(|d| d != SYSTEM_SOUND) {
+        if mic_audio.is_some() {
+            append_audio_mode(&mut out, Some(SYSTEM_SOUND), mic_audio);
+        }
+        append_audio_mode(&mut out, Some(SYSTEM_SOUND), None);
     }
     // Always include video-only fallback so recording never fails due to audio driver errors
     append_audio_mode(&mut out, None, None);
@@ -1038,6 +1206,114 @@ pub fn repair_capture(app: &AppHandle) -> Result<ReplayStatus, String> {
     start_replay_buffer(app)
 }
 
+struct PipelineFailure {
+    message: String,
+    /// It ran but recorded nothing (as opposed to refusing to start).
+    stalled: bool,
+}
+
+/// Which pipelines to try again after `fallback` worked: the first ones with
+/// sound, then the first without, and the fallback itself last.
+fn second_chances<'a>(stalled: &[&'a PipelineSpec], fallback: &'a PipelineSpec) -> Vec<&'a PipelineSpec> {
+    let mut again: Vec<&PipelineSpec> = Vec::new();
+    // Each try can take 4 s: only a few.
+    again.extend(stalled.iter().take(2));
+    // The same capture as the fallback, with the sound it lacks.
+    if let Some(same) = stalled.iter().rev().find(|s| s.label == fallback.label && s.has_audio && !fallback.has_audio) {
+        if !again.iter().any(|s| std::ptr::eq(*s, *same)) {
+            again.push(same);
+        }
+    }
+    again.push(fallback);
+    again
+}
+
+/// Starts ffmpeg with this pipeline; Ok once it really records.
+fn try_pipeline(spec: &PipelineSpec, gop: &str, wrap_count: &str, buf_dir: &Path) -> Result<Child, PipelineFailure> {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
+    cmd.args(&spec.args);
+    cmd.args([
+        "-g",
+        gop,
+        "-f",
+        "segment",
+        "-segment_time",
+        &SEGMENT_SECS.to_string(),
+        "-segment_wrap",
+        wrap_count,
+        "-segment_format",
+        "mpegts",
+        "-reset_timestamps",
+        "1",
+    ]);
+    cmd.arg(buf_dir.join("seg_%03d.ts"));
+    let piped_sound = spec.args.iter().any(|a| a == "pipe:0");
+    cmd.stdin(if piped_sound { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::null()).stderr(Stdio::piped());
+    crate::platform::below_normal_priority(&mut cmd);
+
+    let mut child = cmd.spawn().map_err(|e| PipelineFailure { message: e.to_string(), stalled: false })?;
+    crate::platform::tie_to_app_lifetime(&child);
+    #[cfg(target_os = "windows")]
+    if let Some(stdin) = child.stdin.take() {
+        crate::system_sound::feed(stdin);
+    }
+
+    let stderr_tail = Arc::new(Mutex::new(String::new()));
+    if let Some(stderr) = child.stderr.take() {
+        let tail_clone = Arc::clone(&stderr_tail);
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                *tail_clone.lock().unwrap_or_else(|e| e.into_inner()) = line;
+            }
+        });
+    }
+
+    let mut exited_early = false;
+    for _ in 0..18 {
+        std::thread::sleep(Duration::from_millis(200));
+        if !matches!(child.try_wait(), Ok(None)) {
+            exited_early = true;
+            break;
+        }
+        let recorded = fs::read_dir(buf_dir).is_ok_and(|rd| {
+            rd.flatten().any(|e| {
+                e.path().extension().and_then(|x| x.to_str()) == Some("ts")
+                    && fs::metadata(e.path()).is_ok_and(|m| m.len() > 4096)
+            })
+        });
+        if recorded {
+            return Ok(child);
+        }
+    }
+
+    if !exited_early {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    let tail = stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).trim().to_string();
+    let message = if tail.is_empty() && !exited_early {
+        crate::tr!("{}: aucune trame capturée", "{}: no frame captured", spec.label)
+    } else {
+        tail
+    };
+    log_skipped_pipeline(buf_dir, spec, &message);
+    clear_buffer_ts(buf_dir);
+    Err(PipelineFailure { message, stalled: !exited_early })
+}
+
+/// Why each pipeline was skipped, so a fallback to a heavier one can be explained.
+fn log_skipped_pipeline(buf_dir: &Path, spec: &PipelineSpec, message: &str) {
+    use std::io::Write;
+    let path = buf_dir.join("replay.log");
+    // Only the recent past matters: start over past 256 KB.
+    let full = fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024);
+    let file = fs::OpenOptions::new().create(true).write(true).append(!full).truncate(full).open(&path);
+    if let Ok(mut log) = file {
+        let _ = writeln!(log, "{} {} ({}): {message}", now_unix(), spec.label, if spec.has_audio { "audio" } else { "video" });
+    }
+}
+
 pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
     if !load_settings(app).capture.clips_enabled {
         return Err(clips_off_error());
@@ -1046,6 +1322,15 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         let mut g = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
         g.last_error = Some(crate::tr!("FFmpeg introuvable dans le PATH système", "FFmpeg was not found in the system PATH"));
         return Err(crate::tr!("FFmpeg introuvable dans le PATH système", "FFmpeg was not found in the system PATH"));
+    }
+    if !crate::platform::can_record() {
+        let why = if cfg!(target_os = "macos") {
+            crate::tr!("Les clips ne sont pas encore disponibles sur Mac", "Clips aren't available on Mac yet")
+        } else {
+            crate::tr!("Les clips demandent une session X11 : sous Wayland, l'image est noire", "Clips need an X11 session: on Wayland, the picture is black")
+        };
+        state_mutex().lock().unwrap_or_else(|e| e.into_inner()).last_error = Some(why.clone());
+        return Err(why);
     }
 
     let _starting = START_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1069,12 +1354,13 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
     let segments = (buffer_secs(cap_cfg.replay_duration) / SEGMENT_SECS).max(4);
     let wrap_count = (segments + 3).to_string();
 
-    let scale_opt = match cap_cfg.resolution.as_str() {
+    let target = match cap_cfg.resolution.as_str() {
         "1440p" => Some((1440, "scale=-2:1440")),
         "1080p" => Some((1080, "scale=-2:1080")),
         "720p" => Some((720, "scale=-2:720")),
         _ => None,
-    }
+    };
+    let scale_opt = target
     // Scaling forces the CPU round-trip; skip it when the screen is no taller
     // than the target so capture stays zero-copy.
     .filter(|(h, _)| primary_screen_height().is_none_or(|screen| screen > *h))
@@ -1082,12 +1368,25 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
 
     let buf_dir = buffer_dir(app)?;
     clear_buffer_ts(&buf_dir);
-    let seg_pattern = buf_dir.join("seg_%03d.ts").to_string_lossy().to_string();
 
-    let available_devs = list_audio_devices();
+    // Listing them runs ffmpeg: only when a device was picked.
+    let picked = |device: &str| !matches!(device.trim().to_ascii_lowercase().as_str(), "" | "none" | "auto");
+    let available_devs = if cfg!(not(target_os = "windows")) || picked(&cap_cfg.audio_device) || picked(&cap_cfg.mic_device) {
+        list_audio_devices()
+    } else {
+        Vec::new()
+    };
     let sys_audio = resolve_system_audio_device(&cap_cfg.audio_device, &available_devs);
     let mic_audio = resolve_mic_device(&cap_cfg.mic_device, &available_devs, sys_audio.as_deref());
 
+    #[cfg(target_os = "windows")]
+    crate::system_sound::set_game_only(cap_cfg.game_sound_only);
+    #[cfg(target_os = "windows")]
+    let window = crate::focus_log::game_window()
+        .filter(|(hwnd, _, _)| *hwnd != WINDOW_REFUSED.load(Ordering::Relaxed))
+        .map(|(hwnd, w, h)| GameWindow { hwnd, size: (w, h), height: target.map(|(height, _)| height) });
+    #[cfg(not(target_os = "windows"))]
+    let window: Option<GameWindow> = None;
     let pipelines = build_video_pipelines(
         fps,
         &cap_cfg.codec,
@@ -1097,129 +1396,79 @@ pub fn start_replay_buffer(app: &AppHandle) -> Result<ReplayStatus, String> {
         sys_audio.as_deref(),
         mic_audio.as_deref(),
         cap_cfg.mic_noise_suppression,
+        cap_cfg.separate_audio,
+        window,
     );
 
     let mut pipelines = pipelines;
     if let Some(good) = LAST_GOOD_PIPELINE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         // Stable: keeps that pipeline's audio variants in their usual order.
-        pipelines.sort_by_key(|p| p.label != good);
+        // The game's window still comes first, when there is one.
+        pipelines.sort_by_key(|p| p.label != good && !p.label.starts_with(WINDOW_LABEL));
     }
 
+    let audio_wanted = sys_audio.is_some() || mic_audio.is_some();
     let mut last_stderr_msg = String::new();
+    let mut recording: Option<(Child, &PipelineSpec)> = None;
+    // Better ones that recorded nothing. Often not their fault: a game changing
+    // the display mode stops every capture for a few seconds.
+    let mut stalled: Vec<&PipelineSpec> = Vec::new();
 
-    for spec in pipelines {
-        let mut cmd = Command::new("ffmpeg");
-        cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
-        cmd.args(&spec.args);
-        cmd.args([
-            "-g",
-            &gop_str,
-            "-f",
-            "segment",
-            "-segment_time",
-            &SEGMENT_SECS.to_string(),
-            "-segment_wrap",
-            &wrap_count,
-            "-segment_format",
-            "mpegts",
-            "-reset_timestamps",
-            "1",
-            &seg_pattern,
-        ]);
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        crate::platform::below_normal_priority(&mut cmd);
-
-        let Ok(mut child) = cmd.spawn() else {
-            continue;
-        };
-        crate::platform::tie_to_app_lifetime(&child);
-
-        let stderr_tail = Arc::new(Mutex::new(String::new()));
-        if let Some(stderr) = child.stderr.take() {
-            let tail_clone = Arc::clone(&stderr_tail);
-            std::thread::spawn(move || {
-                let reader = BufReader::new(stderr);
-                for line in reader.lines().map_while(Result::ok) {
-                    if let Ok(mut g) = tail_clone.lock() {
-                        *g = line;
-                    }
+    for spec in &pipelines {
+        match try_pipeline(spec, &gop_str, &wrap_count, &buf_dir) {
+            Ok(child) => {
+                recording = Some((child, spec));
+                break;
+            }
+            Err(failure) => {
+                if failure.stalled {
+                    stalled.push(spec);
                 }
-            });
-        }
-
-        let mut healthy = false;
-        let mut exited_early = false;
-        for _ in 0..18 {
-            std::thread::sleep(Duration::from_millis(200));
-            match child.try_wait() {
-                Ok(None) => {
-                    if fs::read_dir(&buf_dir)
-                        .ok()
-                        .map(|rd| {
-                            rd.flatten().any(|e| {
-                                e.path().extension().and_then(|x| x.to_str()) == Some("ts")
-                                    && e.metadata().map(|m| m.len() > 4096).unwrap_or(false)
-                            })
-                        })
-                        .unwrap_or(false)
-                    {
-                        healthy = true;
-                        break;
-                    }
-                }
-                _ => {
-                    exited_early = true;
-                    break;
-                }
+                last_stderr_msg = failure.message;
             }
         }
+    }
 
-        if healthy {
-            let audio_label = if spec.has_audio {
-                sys_audio.clone().or_else(|| mic_audio.clone()).unwrap_or_default()
-            } else {
-                String::new()
-            };
-            let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
-            guard.child = Some(child);
-            guard.encoder = spec.label.clone();
-            guard.audio_active = spec.has_audio;
-            guard.mic_active = spec.has_mic;
-            guard.audio_device = audio_label;
-            guard.buffer_dir = Some(buf_dir);
-            guard.last_error = None;
-            guard.last_event = Some(crate::tr!(
-                "Buffer actif ({}{}{})", "Buffer active ({}{}{})",
-                spec.label,
-                if spec.has_audio { " + Audio" } else { "" },
-                if spec.has_mic { " + Micro" } else { "" }
-            ));
-            drop(guard);
-            *LAST_GOOD_PIPELINE.lock().unwrap_or_else(|e| e.into_inner()) = Some(spec.label.clone());
-            return Ok(get_replay_status(app));
-        }
-
-        if !exited_early {
-            let _ = child.kill();
-        }
+    // The screen answers again: give the best ones a second chance, or the
+    // whole session would stay on a fallback (no sound, or a heavier encoding).
+    if let Some((mut child, fallback)) = recording.take_if(|_| !stalled.is_empty()) {
+        let _ = child.kill();
         let _ = child.wait();
-        if let Ok(g) = stderr_tail.lock() {
-            if !g.trim().is_empty() {
-                last_stderr_msg = g.trim().to_string();
-            } else if !exited_early {
-                last_stderr_msg = crate::tr!("{}: aucune trame capturée", "{}: no frame captured", spec.label);
-            }
-        }
-        // Why each pipeline was skipped, so a fallback to a heavier one can be explained.
-        if let Ok(mut log) = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(buf_dir.join("replay.log"))
-        {
-            use std::io::Write;
-            let _ = writeln!(log, "{} {} ({}): {last_stderr_msg}", now_unix(), spec.label, if spec.has_audio { "audio" } else { "video" });
-        }
         clear_buffer_ts(&buf_dir);
+        recording = second_chances(&stalled, fallback)
+            .into_iter()
+            .find_map(|spec| try_pipeline(spec, &gop_str, &wrap_count, &buf_dir).ok().map(|child| (child, spec)));
+    }
+
+    if let Some((child, spec)) = recording {
+        let mut guard = state_mutex().lock().unwrap_or_else(|e| e.into_inner());
+        guard.child = Some(child);
+        guard.encoder = spec.label.clone();
+        guard.audio_active = spec.has_audio;
+        guard.mic_active = spec.has_mic;
+        guard.audio_wanted = audio_wanted;
+        guard.audio_device = spec.sys.clone().or_else(|| mic_audio.clone().filter(|_| spec.has_mic)).unwrap_or_default();
+        guard.buffer_dir = Some(buf_dir);
+        guard.last_error = None;
+        guard.last_event = Some(crate::tr!(
+            "Buffer actif ({}{}{})", "Buffer active ({}{}{})",
+            spec.label,
+            if spec.has_audio { " + Audio" } else { "" },
+            if spec.has_mic { " + Micro" } else { "" }
+        ));
+        drop(guard);
+        #[cfg(target_os = "windows")]
+        if let Some(w) = window.filter(|_| spec.label.starts_with(WINDOW_LABEL)) {
+            WINDOW_RECORDED.store(w.hwnd, Ordering::Relaxed);
+        }
+        if !spec.label.starts_with(WINDOW_LABEL) {
+            #[cfg(target_os = "windows")]
+            if let Some(w) = window {
+                WINDOW_REFUSED.store(w.hwnd, Ordering::Relaxed);
+            }
+            *LAST_GOOD_PIPELINE.lock().unwrap_or_else(|e| e.into_inner()) = Some(spec.label.clone());
+        }
+        return Ok(get_replay_status(app));
     }
 
     let final_err = if last_stderr_msg.is_empty() {
@@ -1458,6 +1707,7 @@ pub fn set_event_markers(app: &AppHandle, path: &str, label: &str, at: &[SystemT
             for t in &times {
                 insert_marker(&mut entry.markers, *t, label, "autoclip");
             }
+            entry.footage_start = clip.segments.first().map(|s| unix_secs(s.start));
             changed = Some(entry.markers.clone());
         }
     });
@@ -1482,7 +1732,7 @@ pub fn save_replay_clip_with_meta(
     }
     let status = get_replay_status(app);
     if !status.active {
-        return Err(crate::tr!("Activez d'abord le Replay pour sauvegarder un clip", "Turn on Replay first to save a clip"));
+        return Err(crate::tr!("Rien à clipper : Kuro enregistre pendant tes jeux", "Nothing to clip: Kuro records while you play"));
     }
 
     let _lock = export_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -1553,6 +1803,7 @@ pub fn save_replay_clip_with_meta(
             "-i",
         ])
         .arg(&concat_path)
+        .args(EVERY_TRACK)
         .args(["-c", "copy", "-movflags", "+faststart"])
         .arg(&out_path)
         .stdin(Stdio::null())
@@ -1587,10 +1838,12 @@ pub fn save_replay_clip_with_meta(
                 });
             }
 
+            let footage_start = chosen.first().filter(|_| auto_captured && !stand_in).map(|s| unix_secs(s.start));
             save_meta_entry(
                 &out_dir,
                 &filename,
                 CaptureMetaEntry {
+                    footage_start,
                     game_name: resolved_game.clone(),
                     auto_captured,
                     trigger_label: trigger_label.clone(),
@@ -1624,6 +1877,7 @@ pub fn save_replay_clip_with_meta(
 
             let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
             Ok(CaptureItem {
+                footage_start,
                 id: filename.clone(),
                 filename,
                 path: out_path.to_string_lossy().to_string(),
@@ -1652,9 +1906,13 @@ fn clips_off_error() -> String {
 
 /// Turns every clip feature on or off at once (settings view and tray).
 pub fn set_clips_enabled(app: &AppHandle, enabled: bool) -> Result<crate::models::AppSettings, String> {
-    let mut settings = load_settings(app);
-    settings.capture.clips_enabled = enabled;
-    crate::storage::save_settings_to_disk(app, &settings)?;
+    let settings = {
+        let _edit = crate::storage::lock_settings();
+        let mut settings = load_settings(app);
+        settings.capture.clips_enabled = enabled;
+        crate::storage::save_settings_to_disk(app, &settings)?;
+        settings
+    };
     apply_clips_enabled(app, &settings.capture);
     let _ = app.emit("capture-settings-changed", settings.clone());
     Ok(settings)
@@ -1663,17 +1921,137 @@ pub fn set_clips_enabled(app: &AppHandle, enabled: bool) -> Result<crate::models
 /// Starts or stops the replay buffer and hotkeys to match `clips_enabled`.
 pub fn apply_clips_enabled(app: &AppHandle, settings: &CaptureSettings) {
     let _ = sync_global_shortcuts(app, settings);
-    if settings.clips_enabled {
+    if settings.clips_enabled && !settings.record_without_game {
+        // The watcher starts it with the game.
+        let _ = app.emit("replay-status-changed", get_replay_status(app));
+    } else if settings.clips_enabled {
         let bg = app.clone();
         std::thread::spawn(move || {
             let _ = start_replay_buffer(&bg);
             let _ = bg.emit("replay-status-changed", get_replay_status(&bg));
         });
     } else {
+        set_manual_recording(false);
         let status = stop_replay_buffer(app);
         let _ = app.emit("replay-status-changed", status);
     }
     crate::tray::refresh(app);
+}
+
+/// Records about 5 seconds, with a chime playing, then checks the picture and
+/// the sound of what was recorded. Nothing is kept.
+pub fn test_capture(app: &AppHandle) -> Result<crate::models::CaptureTest, String> {
+    struct Testing;
+    impl Drop for Testing {
+        fn drop(&mut self) {
+            TESTING.store(false, Ordering::SeqCst);
+        }
+    }
+    if TESTING.swap(true, Ordering::SeqCst) {
+        return Err(crate::tr!("Un test est déjà en cours", "A test is already running"));
+    }
+    let _testing = Testing;
+
+    let was_active = get_replay_status(app).active;
+    let status = start_replay_buffer(app)?;
+    let started = SystemTime::now();
+    std::thread::sleep(Duration::from_millis(1500));
+    overlay::play_chime("clip");
+    std::thread::sleep(Duration::from_millis(1500));
+    overlay::play_chime("clip");
+    std::thread::sleep(Duration::from_millis(2500));
+
+    let result = check_recording(app, started);
+    if !was_active {
+        stop_replay_buffer(app);
+    }
+    let _ = app.emit("replay-status-changed", get_replay_status(app));
+    let (black, loudest) = result?;
+    #[cfg(target_os = "windows")]
+    let game_sound = crate::system_sound::records_game_only();
+    #[cfg(not(target_os = "windows"))]
+    let game_sound = false;
+
+    let capture = load_settings(app).capture;
+    let off = |device: &str| matches!(device.trim().to_ascii_lowercase().as_str(), "" | "none");
+    Ok(crate::models::CaptureTest {
+        encoder: status.encoder,
+        game_sound,
+        video: if black { "black" } else { "ok" }.to_string(),
+        sound: if off(&capture.audio_device) {
+            "off"
+        } else if !status.audio_active || loudest.is_none() {
+            "missing"
+        } else if loudest.is_some_and(|db| db < -60.0) {
+            "silent"
+        } else {
+            "ok"
+        }
+        .to_string(),
+        mic: if off(&capture.mic_device) {
+            "off"
+        } else if status.mic_active {
+            "ok"
+        } else {
+            "missing"
+        }
+        .to_string(),
+    })
+}
+
+/// Is the picture black, and how loud is the loudest sound (dB, None without a
+/// sound track), in what was recorded since `since`?
+fn check_recording(app: &AppHandle, since: SystemTime) -> Result<(bool, Option<f64>), String> {
+    let dir = buffer_dir(app)?;
+    let nothing = || crate::tr!("Aucune image enregistrée", "Nothing was recorded");
+    let segments: Vec<Segment> = replay_segments(&dir, SystemTime::now())
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|s| s.end > since)
+        .collect();
+    if segments.is_empty() {
+        return Err(nothing());
+    }
+    let list = dir.join("test.txt");
+    fs::write(&list, concat_list(&segments)).map_err(|e| e.to_string())?;
+    let run = |filters: &[&str]| {
+        Command::new("ffmpeg")
+            .args(["-hide_banner", "-nostdin", "-f", "concat", "-safe", "0", "-i"])
+            .arg(&list)
+            .args(filters)
+            .args(["-f", "null", "-"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .no_window()
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stderr).to_string())
+            .map_err(|e| e.to_string())
+    };
+    let video = run(&["-an", "-vf", "fps=2,scale=320:-2,blackframe=amount=98:threshold=20"]);
+    let audio = run(&["-vn", "-af", "volumedetect"]);
+    let _ = fs::remove_file(&list);
+    let (frames, black) = count_black_frames(&video?);
+    if frames == 0 {
+        return Err(nothing());
+    }
+    Ok((black >= frames, loudest_db(&audio?)))
+}
+
+/// Frames read, and how many were black, from ffmpeg's report.
+fn count_black_frames(report: &str) -> (usize, usize) {
+    let black = report.matches("pblack:").count();
+    let frames = report
+        .rsplit("frame=")
+        .next()
+        .filter(|_| report.contains("frame="))
+        .and_then(|rest| rest.split_whitespace().next()?.parse().ok())
+        .unwrap_or(0);
+    (frames, black)
+}
+
+/// volumedetect's max_volume.
+fn loudest_db(report: &str) -> Option<f64> {
+    report.split("max_volume:").nth(1)?.split_whitespace().next()?.parse().ok()
 }
 
 pub fn save_replay_clip(app: &AppHandle) -> Result<CaptureItem, String> {
@@ -1745,6 +2123,7 @@ pub fn trim_clip(
             "-i",
         ])
         .arg(&canon_src)
+        .args(EVERY_TRACK)
         .args(["-c", "copy", "-movflags", "+faststart"])
         .arg(&out_path)
         .stdin(Stdio::null())
@@ -1779,6 +2158,7 @@ pub fn trim_clip(
         &base,
         &filename,
         CaptureMetaEntry {
+            footage_start: None,
             game_name: game_name.clone(),
             auto_captured: false,
             trigger_label: Some(crate::tr!("Découpé", "Trimmed")),
@@ -1790,6 +2170,7 @@ pub fn trim_clip(
 
     let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     Ok(CaptureItem {
+        footage_start: None,
         id: filename.clone(),
         filename,
         path: out_path.to_string_lossy().to_string(),
@@ -1802,6 +2183,52 @@ pub fn trim_clip(
         pinned: false,
         custom_title,
         markers: shifted_markers,
+    })
+}
+
+/// Name and path of a new video in the captures folder.
+pub(crate) fn new_capture_path(app: &AppHandle, prefix: &str) -> Result<(String, PathBuf), String> {
+    let filename = format!("{prefix}_{}_{}.mp4", now_unix(), FILE_SEQ.fetch_add(1, Ordering::Relaxed));
+    let path = captures_dir(app)?.join(&filename);
+    Ok((filename, path))
+}
+
+/// Records a video made from clips (a reel) among the captures.
+pub(crate) fn register_capture(
+    app: &AppHandle,
+    filename: &str,
+    path: &Path,
+    game_name: Option<String>,
+    label: &str,
+    markers: Vec<ClipMarker>,
+) -> Result<CaptureItem, String> {
+    save_meta_entry(
+        &captures_dir(app)?,
+        filename,
+        CaptureMetaEntry {
+            footage_start: None,
+            game_name: game_name.clone(),
+            auto_captured: false,
+            trigger_label: Some(label.to_string()),
+            pinned: false,
+            custom_title: None,
+            markers: markers.clone(),
+        },
+    );
+    Ok(CaptureItem {
+        footage_start: None,
+        id: filename.to_string(),
+        filename: filename.to_string(),
+        path: path.to_string_lossy().to_string(),
+        kind: "clip".to_string(),
+        created_at: now_unix(),
+        size_bytes: fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+        game_name,
+        auto_captured: false,
+        trigger_label: Some(label.to_string()),
+        pinned: false,
+        custom_title: None,
+        markers,
     })
 }
 
@@ -1820,7 +2247,7 @@ fn probe_start_secs(path: &Path) -> f64 {
         .unwrap_or(1.4)
 }
 
-fn probe_duration_secs(path: &Path) -> f64 {
+pub(crate) fn probe_duration_secs(path: &Path) -> f64 {
     let Ok(output) = Command::new("ffprobe")
         .args([
             "-v",
@@ -1951,6 +2378,7 @@ pub fn capture_clip_frame(
         &base,
         &filename,
         CaptureMetaEntry {
+            footage_start: None,
             game_name: game_name.clone(),
             auto_captured: false,
             trigger_label: Some(crate::tr!("Image du clip", "Clip frame")),
@@ -1969,6 +2397,7 @@ pub fn capture_clip_frame(
 
     let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     Ok(CaptureItem {
+        footage_start: None,
         id: filename.clone(),
         filename,
         path: out_path.to_string_lossy().to_string(),
@@ -2076,6 +2505,7 @@ pub fn compress_for_discord(app: &AppHandle, path: String) -> Result<CaptureItem
         &base,
         &filename,
         CaptureMetaEntry {
+            footage_start: None,
             game_name: game_name.clone(),
             auto_captured: false,
             trigger_label: Some("Discord <10Mo".to_string()),
@@ -2087,6 +2517,7 @@ pub fn compress_for_discord(app: &AppHandle, path: String) -> Result<CaptureItem
 
     let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     Ok(CaptureItem {
+        footage_start: None,
         id: filename.clone(),
         filename,
         path: out_path.to_string_lossy().to_string(),
@@ -2132,20 +2563,7 @@ pub fn build_multipart_form(
 
 #[cfg(target_os = "windows")]
 fn copy_text_to_clipboard(text: &str) {
-    let _ = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-STA",
-            "-Command",
-            "Set-Clipboard -Value $env:SHARE_URL",
-        ])
-        .env("SHARE_URL", text)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .no_window()
-        .status();
+    let _ = crate::windows_native::copy_text(text);
 }
 
 #[cfg(target_os = "macos")]
@@ -2574,26 +2992,8 @@ pub fn copy_capture_to_clipboard(app: &AppHandle, path: String) -> Result<(), St
 
     #[cfg(target_os = "windows")]
     {
-        let status = Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-STA",
-                "-Command",
-                "Add-Type -AssemblyName System.Windows.Forms; $col = New-Object System.Collections.Specialized.StringCollection; [void]$col.Add($env:CLIP_FILE_PATH); [System.Windows.Forms.Clipboard]::SetFileDropList($col)",
-            ])
-            .env("CLIP_FILE_PATH", &clean_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .no_window()
-            .status()
-            .map_err(|e| crate::tr!("Erreur presse-papiers: {e}", "Clipboard error: {e}"))?;
-
-        if !status.success() {
-            return Err(crate::tr!("Impossible de copier le fichier dans le presse-papiers", "Couldn't copy the file to the clipboard"));
-        }
-        Ok(())
+        crate::windows_native::copy_file(&clean_path)
+            .map_err(|e| crate::tr!("Impossible de copier le fichier dans le presse-papiers : {e}", "Couldn't copy the file to the clipboard: {e}"))
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -2763,6 +3163,7 @@ pub fn take_screenshot(app: &AppHandle) -> Result<CaptureItem, String> {
             &out_dir,
             &filename,
             CaptureMetaEntry {
+                footage_start: None,
                 game_name: game_name.clone(),
                 auto_captured: false,
                 trigger_label: None,
@@ -2776,6 +3177,7 @@ pub fn take_screenshot(app: &AppHandle) -> Result<CaptureItem, String> {
 
     let size_bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     Ok(CaptureItem {
+        footage_start: None,
         id: filename.clone(),
         filename,
         path: out_path.to_string_lossy().to_string(),
@@ -2844,6 +3246,7 @@ pub fn list_captures(app: &AppHandle) -> Vec<CaptureItem> {
             pinned: cap_meta.map(|m| m.pinned).unwrap_or(false),
             custom_title: cap_meta.and_then(|m| m.custom_title.clone()),
             markers: cap_meta.map(|m| m.markers.clone()).unwrap_or_default(),
+            footage_start: cap_meta.and_then(|m| m.footage_start),
         });
     }
 
@@ -2863,7 +3266,7 @@ pub fn delete_capture(app: &AppHandle, path: String) -> Result<(), String> {
     let fname = canon_target
         .file_name()
         .map(|s| s.to_string_lossy().to_string());
-    fs::remove_file(canon_target).map_err(|e| format!("Suppression impossible: {e}"))?;
+    crate::platform::move_to_trash(&canon_target)?;
     if let Some(f) = fname {
         remove_meta_entry(&base, &f);
     }
@@ -2873,6 +3276,14 @@ pub fn delete_capture(app: &AppHandle, path: String) -> Result<(), String> {
 pub fn open_captures_folder(app: &AppHandle) -> Result<(), String> {
     let dir = captures_dir(app)?;
     crate::platform::open_folder(&dir)
+}
+
+/// What a shortcut does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Clip,
+    Screenshot,
+    Bookmark,
 }
 
 pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Result<(), String> {
@@ -2897,6 +3308,11 @@ pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Res
         if raw.is_empty() {
             return Ok(None);
         }
+        // A mouse button: read during games only (game_keys.rs).
+        #[cfg(target_os = "windows")]
+        if crate::game_keys::is_mouse(raw) {
+            return Ok(None);
+        }
         let sc = Shortcut::from_str(raw)
             .map_err(|_| crate::tr!("Raccourci {label} invalide: {raw}", "Invalid {label} hotkey: {raw}"))?;
         gs.register(sc)
@@ -2904,7 +3320,13 @@ pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Res
         Ok(Some(sc))
     };
 
-    let clip_shortcut = register_opt(clip_str, "Clip")?;
+    let clip_shortcut = match register_opt(clip_str, "Clip") {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = gs.unregister_all();
+            return Err(e);
+        }
+    };
     let screenshot_shortcut = match register_opt(screen_str, "Screenshot") {
         Ok(v) => v,
         Err(e) => {
@@ -2924,27 +3346,37 @@ pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Res
     reg.clip_shortcut = clip_shortcut;
     reg.screenshot_shortcut = screenshot_shortcut;
     reg.bookmark_shortcut = bookmark_shortcut;
+    drop(reg);
+    #[cfg(target_os = "windows")]
+    crate::game_keys::bind(&[(clip_str, Action::Clip), (screen_str, Action::Screenshot), (bm_str, Action::Bookmark)]);
     Ok(())
 }
 
 pub fn handle_global_shortcut(app: &AppHandle, shortcut: &Shortcut) {
-    let (is_clip, is_screen, is_bookmark) = {
+    let action = {
         let reg = hotkey_mutex().lock().unwrap_or_else(|e| e.into_inner());
-        (
-            reg.clip_shortcut.as_ref() == Some(shortcut),
-            reg.screenshot_shortcut.as_ref() == Some(shortcut),
-            reg.bookmark_shortcut.as_ref() == Some(shortcut),
-        )
+        if reg.clip_shortcut.as_ref() == Some(shortcut) {
+            Action::Clip
+        } else if reg.screenshot_shortcut.as_ref() == Some(shortcut) {
+            Action::Screenshot
+        } else if reg.bookmark_shortcut.as_ref() == Some(shortcut) {
+            Action::Bookmark
+        } else {
+            return;
+        }
     };
+    run_shortcut(app, action);
+}
 
-    if !is_clip && !is_screen && !is_bookmark {
+pub fn run_shortcut(app: &AppHandle, action: Action) {
+    #[cfg(target_os = "windows")]
+    if crate::game_keys::already_done(action) {
         return;
     }
-
     let app_handle = app.clone();
     std::thread::spawn(move || {
         let sound = load_settings(&app_handle).capture.sound_feedback;
-        if is_bookmark {
+        if action == Action::Bookmark {
             add_timeline_bookmark(&app_handle, Some(crate::tr!("Marqueur F10", "F10 bookmark")), "bookmark");
             if sound {
                 crate::overlay::play_chime("screenshot");
@@ -2957,9 +3389,9 @@ pub fn handle_global_shortcut(app: &AppHandle, shortcut: &Shortcut) {
                     play_sound: false,
                 },
             );
-        } else if is_clip {
+        } else if action == Action::Clip {
             save_clip_with_feedback(&app_handle);
-        } else if is_screen {
+        } else {
             screenshot_with_feedback(&app_handle);
         }
     });
@@ -3026,6 +3458,102 @@ fn notify_capture_result(app: &AppHandle, result: Result<CaptureItem, String>, k
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn spec(label: &str, sound: bool) -> PipelineSpec {
+        PipelineSpec { label: label.into(), sys: None, has_audio: sound, has_mic: false, args: Vec::new() }
+    }
+
+    #[test]
+    fn a_fallback_gives_way_to_what_stalled() {
+        let (best, sound, other, fallback) = (spec("A", true), spec("B", true), spec("C", true), spec("B", false));
+        let labels = |v: Vec<&PipelineSpec>| v.iter().map(|s| (s.label.clone(), s.has_audio)).collect::<Vec<_>>();
+        assert_eq!(
+            labels(second_chances(&[&best, &other, &sound], &fallback)),
+            [("A".into(), true), ("C".into(), true), ("B".into(), true), ("B".into(), false)]
+        );
+        // Already in the first ones: not twice.
+        assert_eq!(labels(second_chances(&[&sound], &fallback)), [("B".into(), true), ("B".into(), false)]);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_sound_needs_no_device() {
+        assert_eq!(resolve_system_audio_device("auto", &[]).as_deref(), Some(SYSTEM_SOUND));
+        assert_eq!(resolve_system_audio_device("Unplugged", &["Other".into()]).as_deref(), Some(SYSTEM_SOUND));
+        assert_eq!(resolve_system_audio_device("Other", &["Other".into()]).as_deref(), Some("Other"));
+        assert_eq!(resolve_system_audio_device("none", &["Other".into()]), None);
+        // The mic opens first, so the PC's sound starts with the picture.
+        let (inputs, _, _) = audio_graph(0, Some(SYSTEM_SOUND), Some("Mic"), false, false);
+        let mic = inputs.iter().position(|a| a == "audio=Mic");
+        assert!(mic.is_some() && mic < inputs.iter().position(|a| a == "pipe:0"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_games_window_comes_first_on_nvidia() {
+        let window = Some(GameWindow { hwnd: 42, size: (2560, 1440), height: Some(1080) });
+        let specs = build_video_pipelines(60, "h264", "0", "23", Some("scale=-2:1080"), Some(SYSTEM_SOUND), None, false, false, window);
+        let first = &specs[0];
+        assert!(first.label.starts_with(WINDOW_LABEL) && first.has_audio);
+        let graph = first.args.join(" ");
+        assert!(graph.contains("gfxcapture=hwnd=42:max_framerate=60:capture_cursor=0:resize_mode=scale_aspect:width=1920:height=1080"), "{graph}");
+        assert!(graph.contains("vendor_id=0x10de") && !graph.contains("hwdownload"));
+        // A smaller window isn't enlarged.
+        let small = GameWindow { hwnd: 42, size: (1280, 720), height: Some(1080) };
+        assert!(!window_pipeline_chain(&small, 60, "1").contains("width"));
+    }
+
+    #[test]
+    fn separate_sound_comes_after_the_mix() {
+        let maps = |sys, mic, separate| {
+            let (_, chains, maps) = audio_graph(0, sys, mic, false, separate);
+            let tracks: Vec<String> = maps.iter().filter(|m| m.starts_with('[')).cloned().collect();
+            // Every named output is used once: ffmpeg refuses the others.
+            assert!(tracks.iter().all(|t| chains[0].contains(t.as_str())));
+            tracks
+        };
+        assert_eq!(maps(Some("s"), Some("m"), true), ["[aout]", "[st]", "[mt]"]);
+        assert_eq!(maps(Some("s"), Some("m"), false), ["[aout]"]);
+        // A single source: nothing to separate.
+        assert_eq!(maps(Some("s"), None, true), ["[aout]"]);
+    }
+
+    #[test]
+    fn reads_the_clip_test_reports() {
+        let black = "[Parsed_blackframe_2 @ 0] frame:0 pblack:100 pts:0\n[Parsed_blackframe_2 @ 0] frame:1 pblack:100 pts:1\nframe=    2 fps=0.0 q=-0.0 Lsize=N/A";
+        assert_eq!(count_black_frames(black), (2, 2));
+        assert_eq!(count_black_frames("frame=   10 fps=0.0 q=-0.0"), (10, 0));
+        assert_eq!(count_black_frames("Error opening input"), (0, 0));
+        assert_eq!(loudest_db("[Parsed_volumedetect_0 @ 0] max_volume: -28.6 dB"), Some(-28.6));
+        assert_eq!(loudest_db("Output file does not contain any stream"), None);
+    }
+
+    /// Real screen and sound of this PC, in a temporary folder that is removed.
+    /// Run by hand: cargo test records_with_sound -- --ignored --nocapture
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore]
+    fn records_with_sound() {
+        let dir = std::env::temp_dir().join(format!("kuro-sound-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let specs = build_video_pipelines(60, "h264", "1", "23", None, Some(SYSTEM_SOUND), None, false, false, None);
+        let mut child = try_pipeline(&specs[0], "60", "30", &dir).map_err(|e| e.message).unwrap();
+        let begin = Instant::now();
+        overlay::play_chime("clip");
+        std::thread::sleep(Duration::from_secs(8));
+        let _ = child.kill();
+        let _ = child.wait();
+        let mut files: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "ts")).collect();
+        files.sort();
+        println!("{} after {:?}", specs[0].label, begin.elapsed());
+        for f in &files {
+            let out = Command::new("ffmpeg").args(["-hide_banner", "-i"]).arg(f).args(["-vn", "-af", "volumedetect", "-f", "null", "-"]).output().unwrap();
+            println!("{:?} loudest {:?} dB", f.file_name().unwrap(), loudest_db(&String::from_utf8_lossy(&out.stderr)));
+            let probe = Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "csv=p=0"]).arg(f).output().unwrap();
+            println!("  {}", String::from_utf8_lossy(&probe.stdout).split_whitespace().collect::<Vec<_>>().join(" | "));
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn at(secs: f64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs_f64(1_000_000.0 + secs)

@@ -1489,7 +1489,8 @@ fn launch_recomp_game(appid: &str, exe_path: Option<&str>, extra: &[&str]) -> Re
         }
         c
     };
-    cmd.args(extra)
+    crate::platform::host_env(&mut cmd)
+        .args(extra)
         .spawn()
         .map(|_| ())
         .map_err(|e| crate::tr!("Impossible de lancer le recomp: {e}", "Couldn't start the recomp: {e}"))
@@ -2166,22 +2167,14 @@ fn scan_hoyo_games() -> Vec<Game> {
     Vec::new()
 }
 
-/// Gacha games ask for administrator rights (anti-cheat): `start` goes
-/// through ShellExecute, which shows the UAC prompt instead of failing.
+/// Gacha games ask for administrator rights (anti-cheat): started like a
+/// double-click, which shows the UAC prompt instead of failing.
 #[cfg(target_os = "windows")]
 fn launch_elevated_game(exe_path: Option<&str>, extra: &[&str]) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
     let exe = exe_path
         .filter(|p| Path::new(p).is_file())
         .ok_or_else(|| crate::tr!("Jeu introuvable", "Game not found"))?;
-    let mut cmd = Command::new("cmd");
-    // Raw: `start` needs the literal empty title "" before the quoted path.
-    cmd.raw_arg(format!("/C start \"\" \"{exe}\" {}", extra.join(" ")));
-    if let Some(dir) = Path::new(exe).parent() {
-        cmd.current_dir(dir);
-    }
-    crate::platform::no_window(&mut cmd);
-    cmd.spawn()
+    crate::windows_native::shell_run(exe, &extra.join(" "), Path::new(exe).parent(), false)
         .map_err(|e| crate::tr!("Impossible de lancer {exe}: {e}", "Couldn't start {exe}: {e}"))?;
     Ok(())
 }
@@ -2382,7 +2375,8 @@ fn launch_retrac(exe_path: Option<&str>) -> Result<(), String> {
     if let Some(dir) = Path::new(exe).parent() {
         cmd.current_dir(dir);
     }
-    cmd.spawn()
+    crate::platform::host_env(&mut cmd)
+        .spawn()
         .map(|_| ())
         .map_err(|e| crate::tr!("Impossible de lancer Retrac : {e}", "Couldn't start Retrac: {e}"))
 }
@@ -2534,6 +2528,21 @@ pub fn launch_external_launcher_game(
     exe_path: Option<&str>,
     extra_args: Option<&str>,
 ) -> Result<(), String> {
+    launch_external(id, source, exe_path, extra_args, true)
+}
+
+/// Riot games the usual way, through the client's page.
+pub fn launch_riot_through_client(id: &str, exe_path: Option<&str>) -> Result<(), String> {
+    launch_external(id, "riot", exe_path, None, false)
+}
+
+fn launch_external(
+    id: &str,
+    source: &str,
+    exe_path: Option<&str>,
+    extra_args: Option<&str>,
+    riot_direct: bool,
+) -> Result<(), String> {
     let extra_tokens: Vec<&str> = extra_args
         .map(|s| s.split_whitespace().collect())
         .unwrap_or_default();
@@ -2556,11 +2565,12 @@ pub fn launch_external_launcher_game(
         if let Some(dir) = Path::new(&rc_exe).parent().filter(|d| d.is_dir()) {
             cmd.current_dir(dir);
         }
-        cmd.args([
-            &format!("--launch-product={product}"),
-            "--launch-patchline=live",
-        ])
-            .spawn()
+        cmd.args([&format!("--launch-product={product}"), "--launch-patchline=live"]);
+        if riot_direct {
+            // Straight into the game, without the client's own page.
+            cmd.arg("--allow-direct-launch");
+        }
+        cmd.spawn()
             .map_err(|e| crate::tr!("Impossible de lancer Riot ({product}): {e}", "Couldn't start Riot ({product}): {e}"))?;
         return Ok(());
     }
@@ -2703,7 +2713,8 @@ pub fn launch_external_launcher_game(
             if !extra_tokens.is_empty() {
                 cmd.args(&extra_tokens);
             }
-            cmd.spawn()
+            crate::platform::host_env(&mut cmd)
+                .spawn()
                 .map_err(|e| format!("Failed to launch Roblox via Sober Flatpak: {e}"))?;
             return Ok(());
         }
@@ -2731,6 +2742,11 @@ pub fn launch_external_launcher_game(
         .map(str::trim)
         .filter(|p| !p.is_empty() && Path::new(p).exists())
         .ok_or_else(|| crate::tr!("Exécutable introuvable pour {id}", "No program found for {id}"))?;
+    // As the Start menu does; the program itself when Windows doesn't know it.
+    #[cfg(target_os = "windows")]
+    if source == "xbox" && extra_tokens.is_empty() && crate::xbox_launch::activate(Path::new(exe)) {
+        return Ok(());
+    }
     let mut cmd = Command::new(exe);
     if let Some(parent) = Path::new(exe).parent() {
         cmd.current_dir(parent);
@@ -2738,9 +2754,36 @@ pub fn launch_external_launcher_game(
     if !extra_tokens.is_empty() {
         cmd.args(&extra_tokens);
     }
-    cmd.spawn()
-        .map_err(|e| crate::tr!("Impossible de lancer {exe}: {e}", "Couldn't start {exe}: {e}"))?;
+    crate::platform::host_env(&mut cmd).spawn().map_err(|e| {
+        // ERROR_ELEVATION_REQUIRED
+        if e.raw_os_error() == Some(740) {
+            return needs_admin(source);
+        }
+        crate::tr!("Impossible de lancer {exe}: {e}", "Couldn't start {exe}: {e}")
+    })?;
     Ok(())
+}
+
+fn needs_admin(source: &str) -> String {
+    if source == "ea" {
+        crate::i18n::pick([
+            "Ce jeu demande les droits administrateur, que Kuro n'a pas. Clic droit sur le jeu et sur EA App > Propriétés > Compatibilité : décochez « Exécuter en tant qu'administrateur », ou lancez-le depuis EA App.",
+            "This game asks for administrator rights, which Kuro doesn't have. Right-click the game and the EA App > Properties > Compatibility: untick \"Run as administrator\", or start it from the EA App.",
+            "Este juego pide permisos de administrador, que Kuro no tiene. Clic derecho en el juego y en EA App > Propiedades > Compatibilidad: desmarca «Ejecutar como administrador», o inícialo desde EA App.",
+            "Dieses Spiel verlangt Administratorrechte, die Kuro nicht hat. Rechtsklick auf das Spiel und die EA App > Eigenschaften > Kompatibilität: „Als Administrator ausführen“ abwählen, oder über die EA App starten.",
+            "Ta gra wymaga uprawnień administratora, których Kuro nie ma. Kliknij prawym grę i EA App > Właściwości > Zgodność: odznacz „Uruchom jako administrator” albo uruchom ją z EA App.",
+        ])
+        .to_string()
+    } else {
+        crate::i18n::pick([
+            "Ce jeu demande les droits administrateur, que Kuro n'a pas. Clic droit sur son programme > Propriétés > Compatibilité : décochez « Exécuter en tant qu'administrateur », ou lancez-le depuis sa boutique.",
+            "This game asks for administrator rights, which Kuro doesn't have. Right-click its program > Properties > Compatibility: untick \"Run as administrator\", or start it from its store.",
+            "Este juego pide permisos de administrador, que Kuro no tiene. Clic derecho en su programa > Propiedades > Compatibilidad: desmarca «Ejecutar como administrador», o inícialo desde su tienda.",
+            "Dieses Spiel verlangt Administratorrechte, die Kuro nicht hat. Rechtsklick auf das Programm > Eigenschaften > Kompatibilität: „Als Administrator ausführen“ abwählen, oder über den Store starten.",
+            "Ta gra wymaga uprawnień administratora, których Kuro nie ma. Kliknij prawym jej program > Właściwości > Zgodność: odznacz „Uruchom jako administrator” albo uruchom ją ze sklepu.",
+        ])
+        .to_string()
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-import { TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "./icons";
 import type { Game } from "../types";
 import { mayRefuseKuro } from "../lib/launchWarning";
 import { useI18n } from "../lib/i18n";

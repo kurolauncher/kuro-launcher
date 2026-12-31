@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { Check, ExternalLink, FolderOpen, ImageOff, Link2, Loader2, RotateCcw, Search } from "lucide-react";
+import { Check, ExternalLink, FolderOpen, ImageOff, Link2, Loader2, RotateCcw, Search } from "../../components/icons";
 import type { Game } from "../../types";
 import { api, resolveImageSrc } from "../../lib/tauri";
 import { useI18n } from "../../lib/i18n";
