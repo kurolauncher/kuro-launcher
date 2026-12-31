@@ -3286,9 +3286,29 @@ pub enum Action {
     Bookmark,
 }
 
-pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Result<(), String> {
+impl CaptureSettings {
+    fn hotkey(&self, action: Action) -> &str {
+        match action {
+            Action::Clip => self.clip_hotkey.trim(),
+            Action::Screenshot => self.screenshot_hotkey.trim(),
+            Action::Bookmark => self.bookmark_hotkey.trim(),
+        }
+    }
+}
+
+/// The error to show when a hotkey the player just chose can't be used. One
+/// that was already set and is taken by another app doesn't block the rest.
+pub fn refused_choice(problems: &[(Action, String)], before: &CaptureSettings, after: &CaptureSettings) -> Option<String> {
+    problems
+        .iter()
+        .find(|(action, _)| !before.hotkey(*action).eq_ignore_ascii_case(after.hotkey(*action)))
+        .map(|(_, message)| message.clone())
+}
+
+/// Registers the hotkeys that can be. Those that can't (invalid, or taken by
+/// another app) are returned with the reason; the others work.
+pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Result<Vec<(Action, String)>, String> {
     let gs = app.global_shortcut();
-    let _ = gs.unregister_all();
 
     // With clipping off only the screenshot hotkey stays registered.
     let clip_str = if settings.clips_enabled { settings.clip_hotkey.trim() } else { "" };
@@ -3304,6 +3324,7 @@ pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Res
         return Err(crate::tr!("Le raccourci Marqueur doit être différent de Clip et Screenshot", "The Bookmark hotkey must differ from Clip and Screenshot"));
     }
 
+    let _ = gs.unregister_all();
     let register_opt = |raw: &str, label: &str| -> Result<Option<Shortcut>, String> {
         if raw.is_empty() {
             return Ok(None);
@@ -3320,27 +3341,16 @@ pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Res
         Ok(Some(sc))
     };
 
-    let clip_shortcut = match register_opt(clip_str, "Clip") {
-        Ok(v) => v,
-        Err(e) => {
-            let _ = gs.unregister_all();
-            return Err(e);
-        }
+    let mut problems = Vec::new();
+    let mut register = |raw: &str, label: &str, action: Action| {
+        register_opt(raw, label).unwrap_or_else(|e| {
+            problems.push((action, e));
+            None
+        })
     };
-    let screenshot_shortcut = match register_opt(screen_str, "Screenshot") {
-        Ok(v) => v,
-        Err(e) => {
-            let _ = gs.unregister_all();
-            return Err(e);
-        }
-    };
-    let bookmark_shortcut = match register_opt(bm_str, &crate::tr!("Marqueur", "Bookmark")) {
-        Ok(v) => v,
-        Err(e) => {
-            let _ = gs.unregister_all();
-            return Err(e);
-        }
-    };
+    let clip_shortcut = register(clip_str, "Clip", Action::Clip);
+    let screenshot_shortcut = register(screen_str, "Screenshot", Action::Screenshot);
+    let bookmark_shortcut = register(bm_str, &crate::tr!("Marqueur", "Bookmark"), Action::Bookmark);
 
     let mut reg = hotkey_mutex().lock().unwrap_or_else(|e| e.into_inner());
     reg.clip_shortcut = clip_shortcut;
@@ -3349,7 +3359,7 @@ pub fn sync_global_shortcuts(app: &AppHandle, settings: &CaptureSettings) -> Res
     drop(reg);
     #[cfg(target_os = "windows")]
     crate::game_keys::bind(&[(clip_str, Action::Clip), (screen_str, Action::Screenshot), (bm_str, Action::Bookmark)]);
-    Ok(())
+    Ok(problems)
 }
 
 pub fn handle_global_shortcut(app: &AppHandle, shortcut: &Shortcut) {
@@ -3689,5 +3699,25 @@ mod tests {
         let text = String::from_utf8_lossy(&body);
         assert!(text.contains("--TESTBOUNDARY\r\nContent-Disposition: form-data; name=\"expire\"\r\n\r\n600\r\n"));
         assert!(text.contains("filename=\"ace_clip.mp4\"\r\nContent-Type: video/mp4\r\n\r\nFAKE_MP4\r\n--TESTBOUNDARY--\r\n"));
+    }
+}
+
+#[cfg(test)]
+mod hotkey_tests {
+    use super::*;
+
+    #[test]
+    fn a_taken_hotkey_only_blocks_its_own_change() {
+        let before = CaptureSettings::default();
+        let taken = vec![(Action::Clip, "taken".to_string())];
+        // Another setting changes: saved, even with the clip key taken elsewhere.
+        let mut after = CaptureSettings { valorant_riot_check: true, ..Default::default() };
+        assert_eq!(refused_choice(&taken, &before, &after), None);
+        // Choosing a free key for another action is fine too.
+        after.screenshot_hotkey = "Ctrl+Shift+F7".into();
+        assert_eq!(refused_choice(&taken, &before, &after), None);
+        // Choosing the taken key itself is refused, with the reason.
+        after.clip_hotkey = "Ctrl+Shift+F6".into();
+        assert_eq!(refused_choice(&taken, &before, &after).as_deref(), Some("taken"));
     }
 }

@@ -2859,8 +2859,12 @@ pub fn update_capture_settings(
             || prev.capture.separate_audio != capture_settings.separate_audio
             || prev.capture.mic_noise_suppression != capture_settings.mic_noise_suppression);
 
-    if let Err(e) = capture::sync_global_shortcuts(&app, &capture_settings) {
-        // Refused (invalid, or taken by another app): keep the previous hotkeys working.
+    let refused = match capture::sync_global_shortcuts(&app, &capture_settings) {
+        Ok(problems) => capture::refused_choice(&problems, &prev.capture, &capture_settings),
+        Err(e) => Some(e),
+    };
+    if let Some(e) = refused {
+        // The hotkey just chosen can't be used: keep the previous ones working.
         let _ = capture::sync_global_shortcuts(&app, &prev.capture);
         return Err(e);
     }
