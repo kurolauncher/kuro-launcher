@@ -1642,18 +1642,6 @@ export function SettingsView({
                       "Intelligente Auto-Aufnahme (Medal-Stil)"
                     )}
                   </div>
-                  {(settings.update_channel ?? "stable") !== "dev" && (
-                    <div className="rounded-xl bg-amber-400/10 px-4 py-3 text-xs text-amber-200/90">
-                      {pick(
-                        "Les auto-clips sont en test : ils ne fonctionnent que sur le canal Dev (Paramètres → Mises à jour). Le replay et les clips manuels marchent partout.",
-                        "Auto-clips are being tested: they only run on the Dev channel (Settings → Updates). Replay and manual clips work everywhere.",
-                        "Los auto-clips están en pruebas: solo funcionan en el canal Dev (Ajustes → Actualizaciones). La repetición y los clips manuales funcionan siempre.",
-                        "Auto-Clips sind in der Testphase: nur im Dev-Kanal aktiv (Einstellungen → Updates). Replay und manuelle Clips funktionieren immer.",
-                        "Auto-klipy są w fazie testów: działają tylko na kanale Dev (Ustawienia → Aktualizacje). Replay i ręczne klipy działają zawsze."
-                      )}
-                    </div>
-                  )}
-
 
                   <div className="flex items-center justify-between gap-4">
                     <div>

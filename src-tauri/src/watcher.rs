@@ -364,12 +364,6 @@ fn emit_auto_clip(
 
 /// Saves an auto-clip covering `from..until` (None: the usual clip length up
 /// to now) and announces it. Returns the saved clip.
-/// Auto-clips are still being tuned: only for testers on the Dev update
-/// channel. Stable keeps the replay, manual clips and bookmarks.
-pub fn auto_clips_allowed(settings: &crate::models::AppSettings) -> bool {
-    settings.update_channel == "dev"
-}
-
 fn save_auto_clip_now(
     app: &AppHandle,
     game_name: String,
@@ -378,9 +372,6 @@ fn save_auto_clip_now(
     until: Option<SystemTime>,
 ) -> Option<crate::models::CaptureItem> {
     let settings = load_settings(app);
-    if !auto_clips_allowed(&settings) {
-        return None;
-    }
     let sound = settings.capture.sound_feedback;
     match save_replay_clip_with_meta(app, Some(game_name.clone()), true, Some(trigger_label.clone()), from, until) {
         Ok(item) => {
@@ -442,7 +433,7 @@ fn request_auto_clip(
     event_at: SystemTime,
 ) {
     let settings = load_settings(app);
-    if !settings.capture.clips_enabled || !auto_clips_allowed(&settings) {
+    if !settings.capture.clips_enabled {
         return;
     }
     // The marker goes where the event happened (not at a fixed spot near the
@@ -1806,7 +1797,7 @@ const FORTNITE_BUFFER_SECS: u32 = 30 * 60;
 impl FortniteWatcher {
     fn tick(&mut self, app: &AppHandle, running: bool) {
         let settings = load_settings(app);
-        let enabled = settings.capture.auto_clip_fortnite && auto_clips_allowed(&settings);
+        let enabled = settings.capture.auto_clip_fortnite;
         if running && enabled && self.session_start.is_none() {
             self.session_start = Some(SystemTime::now());
             self.ended_at = None;
@@ -1886,7 +1877,7 @@ impl MinecraftWatcher {
     fn tick(&mut self, app: &AppHandle, cooldown_guard: &CooldownGuard, cooldown_secs: u64, game_running: bool) {
         let settings = load_settings(app);
         let capture = settings.capture.clone();
-        if !game_running || !capture.auto_clip_achievements || !auto_clips_allowed(&settings) {
+        if !game_running || !capture.auto_clip_achievements {
             self.log = None;
             return;
         }
@@ -2184,7 +2175,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .take_if(|t| t.elapsed() >= Duration::from_secs(20));
-            if due.is_some() && auto_clips_allowed(&load_settings(&app)) {
+            if due.is_some() {
                 let app = app.clone();
                 std::thread::spawn(move || reconcile_valorant_match(&app));
             }
@@ -2192,7 +2183,7 @@ pub fn start_background_watcher(app: AppHandle) {
             // whole round fits (a round's ACE is one clip, like Medal's).
             let wanted_buffer = if fortnite.wants_long_buffer() {
                 FORTNITE_BUFFER_SECS
-            } else if valorant_running && auto_clips_allowed(&load_settings(&app)) {
+            } else if valorant_running {
                 // The whole match: Riot's record cuts the rounds live detection missed.
                 2400
             } else if running_ids.iter().any(|id| id == "730") {
@@ -2599,14 +2590,13 @@ pub fn start_background_watcher(app: AppHandle) {
             // 5. Out-of-Band WinRT OCR Highlight Scanner queued to dedicated worker thread
             // Native screen probe (5 reads per second) while the game is focused
             // and in a match; recorded segments only when it can't read the screen.
-            let auto_clips = auto_clips_allowed(&settings);
-            let probe_target = if settings.capture.auto_clip_ocr && auto_clips && game_focused && in_match {
+            let probe_target = if settings.capture.auto_clip_ocr && game_focused && in_match {
                 active_game_name.clone().map(|g| (g, cooldown_secs))
             } else {
                 None
             };
             *PROBE_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = probe_target;
-            if settings.capture.auto_clip_ocr && auto_clips && game_focused && in_match && !PROBE_HEALTHY.load(Ordering::SeqCst) {
+            if settings.capture.auto_clip_ocr && game_focused && in_match && !PROBE_HEALTHY.load(Ordering::SeqCst) {
                 if let (Some(gname), Ok(buf_dir)) = (active_game_name.clone(), buffer_dir(&app)) {
                     let ocr_tmp_dir = buf_dir.join(".ocr");
                     if let Ok(entries) = fs::read_dir(&buf_dir) {
