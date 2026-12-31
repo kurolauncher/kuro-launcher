@@ -80,6 +80,7 @@ export function FeatureZigZag({
                 }`}
               >
                 <h2
+                  data-reveal=""
                   className="font-semibold text-[34px] sm:text-[44px] lg:text-[52px] leading-[1.0] tracking-[-0.05em] text-[#f5f5f5]"
                   style={{ textWrap: "balance" }}
                 >
@@ -100,6 +101,7 @@ export function FeatureZigZag({
                 {text.paragraphs.map((p, idx) => (
                   <p
                     key={idx}
+                    data-reveal=""
                     className={`${
                       idx === 0 ? "mt-6" : "mt-3.5"
                     } text-[16px] leading-[1.64] tracking-[-0.012em] text-[#d8d8d8]`}
@@ -108,7 +110,7 @@ export function FeatureZigZag({
                   </p>
                 ))}
 
-                <div className="mt-7">
+                <div data-reveal="" className="mt-7">
                   <a
                     href={getArticleHref(feat.articleId)}
                     onClick={(e) => {
@@ -116,7 +118,7 @@ export function FeatureZigZag({
                       e.preventDefault();
                       onOpenArticle(feat.articleId);
                     }}
-                    className="kuro-press inline-flex items-center justify-center min-h-[50px] px-6 rounded-full bg-[#383838] hover:bg-[#484848] text-[14px] font-semibold text-[#f5f5f5]"
+                    className="kuro-lift inline-flex items-center justify-center min-h-[50px] px-6 rounded-full bg-[#383838] hover:bg-[#484848] text-[14px] font-semibold text-[#f5f5f5]"
                   >
                     {text.cta}
                   </a>
@@ -126,6 +128,7 @@ export function FeatureZigZag({
               {/* Real Kuro Screenshot inside Luminous Studio Frame */}
               <button
                 type="button"
+                data-reveal=""
                 onClick={() =>
                   onOpenLightbox({
                     src: feat.screenshot,
@@ -133,7 +136,7 @@ export function FeatureZigZag({
                     caption: text.caption,
                   })
                 }
-                className={`group relative block w-full rounded-[22px] p-3.5 sm:p-5 overflow-hidden text-left cursor-zoom-in ${
+                className={`kuro-reveal-image group relative block w-full rounded-[22px] p-3.5 sm:p-5 overflow-hidden text-left cursor-zoom-in ${
                   feat.reverse ? "order-2 md:order-1" : "order-2"
                 }`}
                 style={{ background: mesh }}
@@ -147,9 +150,9 @@ export function FeatureZigZag({
                   height={820}
                   loading="lazy"
                   decoding="async"
-                  className="w-full h-auto aspect-[1360/820] block rounded-[16px] shadow-[0_18px_48px_rgba(0,0,0,0.42)] transition-transform duration-300 group-hover:scale-[1.012]"
+                  className="w-full h-auto aspect-[1360/820] block rounded-[16px] shadow-[0_18px_48px_rgba(0,0,0,0.42)] transition-transform duration-700 ease-out group-hover:scale-[1.025]"
                 />
-                <span className="pointer-events-none absolute right-6 bottom-6 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md text-[11px] font-medium text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                <span className="pointer-events-none absolute right-6 bottom-6 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md text-[11px] font-medium text-white opacity-0 group-hover:opacity-100 transition-opacity duration-300">
                   <Maximize2 className="w-3.5 h-3.5" />
                   <span>{t.hero.expand}</span>
                 </span>

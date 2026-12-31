@@ -30,7 +30,7 @@ export function PillarsAndCta({
       {/* Principles Section */}
       <section className="py-20 sm:py-28 lg:py-[132px]">
         <div className="u-shell grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(420px,0.88fr)] items-start gap-12 lg:gap-[116px]">
-          <div className="max-w-[640px]">
+          <div data-reveal="" className="max-w-[640px]">
             <span
               className="inline-flex items-center rounded-full bg-[#2a2a2a] px-3 py-1.5 text-[12px] font-semibold mb-7"
               style={{ color: palette.accentHex }}
@@ -52,6 +52,7 @@ export function PillarsAndCta({
             {t.pillars.items.map((title, i) => (
               <div
                 key={title}
+                data-reveal=""
                 className="grid grid-cols-[44px_minmax(0,1fr)] gap-5 sm:gap-6 items-start"
               >
                 <span
@@ -75,7 +76,7 @@ export function PillarsAndCta({
       {/* Bottom Rounded CTA Banner */}
       <section className="pb-10">
         <div className="u-shell">
-          <div className="rounded-[30px] sm:rounded-[42px] bg-[#333333] min-h-[420px] sm:min-h-[480px] lg:min-h-[520px] px-6 py-16 lg:p-[86px] flex flex-col items-center justify-center gap-8 text-center shadow-[0_16px_48px_rgba(0,0,0,0.22)]">
+          <div data-reveal="" className="kuro-reveal-image rounded-[30px] sm:rounded-[42px] bg-[#333333] min-h-[420px] sm:min-h-[480px] lg:min-h-[520px] px-6 py-16 lg:p-[86px] flex flex-col items-center justify-center gap-8 text-center shadow-[0_16px_48px_rgba(0,0,0,0.22)]">
             <div>
               <span
                 className="inline-flex items-center rounded-full bg-[#262626] px-3 py-1.5 text-[12px] font-semibold mb-7"
@@ -95,7 +96,7 @@ export function PillarsAndCta({
               <button
                 type="button"
                 onClick={onOpenDownload}
-                className="kuro-press inline-flex items-center justify-center gap-2 min-h-[52px] px-6 rounded-full text-[14px] font-semibold"
+                className="kuro-lift inline-flex items-center justify-center gap-2 min-h-[52px] px-6 rounded-full text-[14px] font-semibold"
                 style={{
                   backgroundColor: palette.primaryHex,
                   color: palette.primaryTextHex,
@@ -107,7 +108,7 @@ export function PillarsAndCta({
 
               <a
                 href="#library"
-                className="kuro-press inline-flex items-center justify-center min-h-[52px] px-6 rounded-full text-[14px] font-semibold bg-[#424242] hover:bg-[#505050] text-[#f5f5f5]"
+                className="kuro-lift inline-flex items-center justify-center min-h-[52px] px-6 rounded-full text-[14px] font-semibold bg-[#424242] hover:bg-[#505050] text-[#f5f5f5]"
               >
                 {t.hero.explore}
               </a>
@@ -121,7 +122,7 @@ export function PillarsAndCta({
         <div className="u-shell">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(240px,1.35fr)_repeat(3,minmax(0,1fr))] items-start gap-12 lg:gap-[64px]">
             {/* Intro + Palette switcher */}
-            <div className="sm:col-span-2 lg:col-span-1 space-y-5">
+            <div data-reveal="" className="sm:col-span-2 lg:col-span-1 space-y-5">
               <a
                 href={homeHref()}
                 onClick={(e) => {

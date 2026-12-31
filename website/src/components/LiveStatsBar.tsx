@@ -16,7 +16,7 @@ export function LiveStatsBar() {
   return (
     <ul
       aria-label={t.stats.label}
-      className="kuro-rise mt-10 mx-auto max-w-[760px] grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-6"
+      className="kuro-enter [--delay:240ms] mt-10 mx-auto max-w-[760px] grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-6"
     >
       {items.map((item, i) => (
         <li key={i} className="flex flex-col items-center gap-1">

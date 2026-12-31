@@ -39,7 +39,7 @@ export function ArticlePage({
   }, [articleId]);
 
   return (
-    <main className="w-full max-w-[780px] mx-auto px-5 sm:px-8 pt-10 sm:pt-14 pb-24">
+    <main className="kuro-rise w-full max-w-[780px] mx-auto px-5 sm:px-8 pt-10 sm:pt-14 pb-24">
       {/* Top Back Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-10">
         <a
@@ -139,7 +139,7 @@ export function ArticlePage({
             </h2>
             <ul className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {related.map((r) => (
-                <li key={r.id}>
+                <li key={r.id} data-reveal="">
                   <a
                     href={getArticleHref(r.id)}
                     onClick={(e) => {
@@ -147,7 +147,7 @@ export function ArticlePage({
                       e.preventDefault();
                       onSelectArticle(r.id);
                     }}
-                    className="flex h-full flex-col justify-between gap-4 rounded-[18px] bg-[#262626] hover:bg-[#303030] p-4 transition-colors"
+                    className="kuro-lift flex h-full flex-col justify-between gap-4 rounded-[18px] bg-[#262626] hover:bg-[#303030] p-4"
                   >
                     <span className="text-[15px] font-semibold leading-[1.25] tracking-[-0.02em] text-[#f0f0f0]">
                       {r.title}

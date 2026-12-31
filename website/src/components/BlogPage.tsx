@@ -54,7 +54,7 @@ export function BlogPage({
   });
 
   return (
-    <main className="w-full max-w-[1280px] mx-auto px-5 sm:px-10 lg:px-14 pt-8 sm:pt-12 pb-24">
+    <main className="kuro-rise w-full max-w-[1280px] mx-auto px-5 sm:px-10 lg:px-14 pt-8 sm:pt-12 pb-24">
       {/* Heading */}
       {activeTag ? (
         <div className="flex flex-col items-center justify-center text-center pt-4 pb-12 sm:pb-14">
@@ -150,19 +150,20 @@ export function BlogPage({
 
       {/* 3-Column Grid */}
       {visibleArticles.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 items-stretch">
+        <div key={filter} className="kuro-rise grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 items-stretch">
           {visibleArticles.map((article) => (
             <a
               key={article.id}
+              data-reveal=""
               href={getArticleHref(article.id)}
               onClick={(e) => {
                 if (!isPlainClick(e)) return;
                 e.preventDefault();
                 onSelectArticle(article.id);
               }}
-              className="group flex flex-col min-w-0 p-[0.55rem] rounded-[1.6rem] bg-[#2a2a2a] hover:bg-[#323232] transition-colors text-left"
+              className="kuro-lift group flex flex-col min-w-0 p-[0.55rem] rounded-[1.6rem] bg-[#2a2a2a] hover:bg-[#323232] text-left"
             >
-              <div className="w-full h-[160px] rounded-[1.15rem] overflow-hidden">
+              <div className="kuro-zoom w-full h-[160px] rounded-[1.15rem] overflow-hidden">
                 <ArticleCover articleId={article.id} size="card" />
               </div>
 
@@ -195,7 +196,7 @@ export function BlogPage({
       )}
 
       {/* Topics: crawlable links to every tag page */}
-      <nav aria-labelledby="blog-topics-heading" className="mt-16 sm:mt-20">
+      <nav data-reveal="" aria-labelledby="blog-topics-heading" className="mt-16 sm:mt-20">
         <h2
           id="blog-topics-heading"
           className="text-[15px] font-semibold tracking-[-0.02em] text-[#f5f5f5] mb-5"

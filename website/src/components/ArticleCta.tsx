@@ -14,6 +14,7 @@ export function ArticleCta({ palette }: { palette: PaletteConfig }) {
 
   return (
     <aside
+      data-reveal=""
       aria-labelledby="article-cta-heading"
       className="mt-14 rounded-[24px] bg-[#2a2a2a] p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6"
     >
