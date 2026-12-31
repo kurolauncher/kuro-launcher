@@ -6,7 +6,7 @@ export const privacy: PrivacyText = {
   seoDescription:
     "What Kuro Launcher and kurolauncher.xyz collect, why, who receives it, and how to turn it off: usage stats, Microsoft Clarity, clip sharing and your rights.",
   title: "Privacy policy",
-  updated: "Last updated: December 28, 2026",
+  updated: "Last updated: December 31, 2026",
   markdown: `Kuro needs no account. Your library, clips and settings stay on your PC unless you choose to share something. The app sends a few usage stats, which you can turn off, and this website measures its visits.
 
 This page covers the Kuro app and kurolauncher.xyz. Both are run by the Kuro Launcher team, who you can reach on [Discord](https://discord.gg/mnvFkqQ7j).
@@ -26,7 +26,7 @@ Our server adds the date, the time and your country. Your country is worked out 
 
 When you open a game's page, Kuro also asks our server how long the game takes to finish. That request contains the game's title or Steam number, without your installation ID. Our server gets the answer from IGDB, which receives nothing about you.
 
-**To turn all of this off:** Settings → System → "Share anonymous usage stats".
+**To turn all of this off:** Settings → Advanced → "Share anonymous usage stats".
 
 The totals shown on this site, such as active players and games launched, come from these stats. They never show an individual player.
 

@@ -18,7 +18,7 @@ export const HOME_FAQ: FaqItem[] = [
   {
     question: "Does Kuro collect data?",
     answer:
-      "Kuro needs no account and your library, clips and settings stay on your PC. It sends anonymous usage stats: a random install ID, version, system, update channel, games launched, play time and clip counts. The server adds your country and never stores your IP address. You can turn this off in Settings → System. The live counters on this site come from these stats.",
+      "Kuro needs no account and your library, clips and settings stay on your PC. It sends anonymous usage stats: a random install ID, version, system, update channel, games launched, play time and clip counts. The server adds your country and never stores your IP address. You can turn this off in Settings → Advanced. The live counters on this site come from these stats.",
   },
   {
     question: "Which game launchers and stores does Kuro support?",
@@ -28,12 +28,12 @@ export const HOME_FAQ: FaqItem[] = [
   {
     question: "Does Kuro work on Linux and macOS?",
     answer:
-      "Yes. Kuro runs on Windows 10/11, macOS and Linux (AppImage, .deb and .rpm). On Linux it finds Steam games (Proton included) and games installed with Heroic or Legendary; on macOS it supports Steam, Epic Games, RecompLauncher and Prism Launcher.",
+      "Yes. Kuro runs on Windows 10/11, macOS and Linux (AppImage, .deb and .rpm). On Linux it finds Steam games (Proton included) and games installed with Heroic or Legendary; on macOS it supports Steam, Epic Games, RecompLauncher and Prism Launcher. Clips and instant replay work on Windows, and on Linux with X11 (not Wayland); on macOS, Kuro takes screenshots only.",
   },
   {
     question: "How do Kuro's automatic clips work?",
     answer:
-      "Kuro keeps the last seconds of gameplay in a GPU replay buffer. When you get a kill it waits a few seconds for the next one, then saves a single clip named after the best moment: Double, Triple, Quadra Kill or ACE. It reads the VALORANT kill feed, CS2 and Dota 2 Game State Integration and the League of Legends Live Client API.",
+      "Kuro keeps the last seconds of gameplay in a GPU replay buffer. When you get a kill it waits a few seconds for the next one, then saves a single clip named after the best moment: Double, Triple, Quadra Kill or ACE. It reads the VALORANT kill feed, CS2 and Dota 2 Game State Integration and the League of Legends Live Client API, and Fortnite's own replay files once the match ends.",
   },
   {
     question: "Can Kuro replace a separate clipping or recording app?",
@@ -43,7 +43,7 @@ export const HOME_FAQ: FaqItem[] = [
   {
     question: "Does Kuro Boost really increase FPS?",
     answer:
-      "Kuro Boost removes what holds a game back: it assigns the dedicated GPU before launch, switches to a high-performance power plan, lowers the priority of background apps and keeps the game out of Windows efficiency mode. Everything is restored when you quit. It never touches anti-cheat, audio or voice chat.",
+      "Kuro Boost removes what holds a game back: it assigns the dedicated GPU before launch, switches Windows to Best performance mode when plugged in and lowers the priority of background apps. Everything is restored when you quit, or at the next start if Kuro was cut off. It never touches anti-cheat, audio or voice chat.",
   },
   {
     question: "How much RAM does Kuro use?",

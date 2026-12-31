@@ -5,7 +5,7 @@ export const privacy: PrivacyText = {
   seoDescription:
     "Qué recogen Kuro Launcher y kurolauncher.xyz, por qué, quién lo recibe y cómo desactivarlo: estadísticas de uso, Microsoft Clarity y clips compartidos.",
   title: "Política de privacidad",
-  updated: "Última actualización: 28 de diciembre de 2026",
+  updated: "Última actualización: 31 de diciembre de 2026",
   markdown: `Kuro no necesita cuenta. Tu biblioteca, tus clips y tus ajustes se quedan en tu PC, salvo que decidas compartir algo. La aplicación envía algunas estadísticas de uso, que puedes desactivar, y esta web mide sus visitas.
 
 Esta página cubre la aplicación Kuro y kurolauncher.xyz. Ambas las gestiona el equipo de Kuro Launcher, con el que puedes contactar en [Discord](https://discord.gg/mnvFkqQ7j).
@@ -25,7 +25,7 @@ Nuestro servidor añade la fecha, la hora y tu país. El país se deduce de tu d
 
 Cuando abres la ficha de un juego, Kuro también pregunta a nuestro servidor cuánto se tarda en terminarlo. Esa petición contiene el título del juego o su número de Steam, sin tu identificador de instalación. Nuestro servidor obtiene la respuesta de IGDB, que no recibe nada sobre ti.
 
-**Para desactivarlo todo:** Ajustes → Sistema → «Compartir estadísticas anónimas».
+**Para desactivarlo todo:** Ajustes → Avanzado → «Compartir estadísticas anónimas».
 
 Los totales que muestra esta web, como los jugadores activos o las partidas iniciadas, salen de estas estadísticas. Nunca muestran a un jugador concreto.
 

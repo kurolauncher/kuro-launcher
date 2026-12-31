@@ -134,7 +134,7 @@ export const en: Messages = {
   },
   hero: {
     badge: "New",
-    announcement: "Auto-clip your Fortnite wins",
+    announcement: "Kuro 2.1: a vertical video of your best clips",
     title: "Meet Kuro Launcher",
     subtitle: "The free all-in-one PC game launcher, with auto-clips.",
     native: "Native Rust.",
@@ -176,18 +176,18 @@ export const en: Messages = {
     boost: {
       title: "Automatic Kuro Boost",
       paragraphs: [
-        "Before a game starts, Kuro assigns it the dedicated GPU and switches to the High or Ultimate Performance plan (or Best performance mode on laptops limited to Balanced). Everything is restored when you quit.",
-        "Background apps (browsers, idle launchers, Spotify, OneDrive, RGB tools) get a lower priority and Windows efficiency mode while you play, but the game, audio, anti-cheat and voice chat are never touched. Includes power plan, Game Mode, HAGS and DirectFlip checks plus a 1-click DirectX shader & temp cache cleaner.",
+        "Before a game starts, Kuro assigns it the dedicated GPU and switches Windows to Best performance mode when your PC is plugged in. Everything is restored when you quit, or at the next start if Kuro was cut off.",
+        "Background apps (browsers, idle launchers, Spotify, OneDrive, RGB tools) get a lower priority and Windows efficiency mode while you play, but the game, audio, anti-cheat and voice chat are never touched. Gaming Health shows what in Windows holds your games back, and each game can have its own FPS limit on NVIDIA cards.",
       ],
       cta: "Read the Kuro Boost guide",
       alt: "Kuro Boost panel with live CPU, memory, power and background app status",
-      caption: "Kuro Boost — dedicated GPU, power plan and background apps held back",
+      caption: "Kuro Boost — dedicated GPU, power mode and background apps held back",
     },
     replay: {
       title: "GPU Instant Replay & Auto-Clips",
       paragraphs: [
         "Background circular buffer encoded directly on your GPU (NVENC / AMF / QuickSync) using H.264, HEVC, or AV1 up to 60 FPS, with global hotkeys (F9 clip, F8 screenshot, F10 bookmark) and noise-suppressed microphone capture.",
-        "Smart Auto-Clips trigger automatically on highlights: unlocked Steam achievements, CS2 & Dota 2 Game State Integration, League of Legends Live Client API, and native Windows OCR (WinRT) across games (kills, aces, victories). Includes a minimalist gallery and 1-click Discord Webhook sharing.",
+        "Smart Auto-Clips trigger automatically on highlights: unlocked Steam achievements, CS2 & Dota 2 Game State Integration, League of Legends Live Client API, and native Windows OCR (WinRT) across games (kills, aces, victories). When you close the game, Kuro Reel cuts the best ones into a vertical video, on the beat of your music if you pick a track. Clips work on Windows, and on Linux with X11.",
       ],
       cta: "Read the Instant Replay guide",
       alt: "Kuro clips gallery with auto-clips, screenshots and filters by game",
@@ -197,7 +197,7 @@ export const en: Messages = {
       title: "Advanced Stats & Monthly Wrapped",
       paragraphs: [
         "Accurate playtime tracking combining Steam data with live-tracked sessions across Epic Games, Riot Games, Battle.net, and local .exe titles.",
-        "Interactive charts: activity heatmap, game and platform breakdowns, session records, streaks, and a Monthly Recap ('Wrapped') card highlighting your #1 game, month-over-month delta, animated Top 3 podium, favorite time slot, and longest session.",
+        "Interactive charts: activity heatmap, game and platform breakdowns, session records, streaks, and a Monthly Recap ('Wrapped') card highlighting your #1 game, month-over-month delta, animated Top 3 podium, favorite time slot, and longest session. A recap image of your week is ready to share too.",
       ],
       cta: "Read the Stats guide",
       alt: "Kuro Monthly Wrapped recap and activity heatmap screenshot",
