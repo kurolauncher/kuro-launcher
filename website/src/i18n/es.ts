@@ -130,7 +130,7 @@ export const es: Messages = {
       {
         question: "¿Kuro recopila datos?",
         answer:
-          "Kuro no necesita cuenta, y tu biblioteca, tus clips y tus ajustes se quedan en tu PC. Envía estadísticas de uso anónimas: un identificador de instalación aleatorio, la versión, el sistema, el canal de actualización, los juegos iniciados, el tiempo de juego y el número de clips. El servidor añade tu país y nunca guarda tu dirección IP. Puedes desactivarlo en Ajustes → Avanzado. Los contadores en directo de esta web salen de esas estadísticas.",
+          "Kuro no necesita cuenta, y tu biblioteca, tus clips y tus ajustes se quedan en tu PC. Envía estadísticas de uso solo si dices que sí cuando lo pregunta: un identificador de instalación aleatorio, la versión, el sistema, el canal de actualización, los juegos iniciados, el tiempo de juego y el número de clips. El servidor añade tu país y nunca guarda tu dirección IP. Puedes cambiar de opinión en Ajustes → Avanzado. Los contadores en directo de esta web salen de esas estadísticas.",
       },
       {
         question: "¿Qué launchers y tiendas admite Kuro?",

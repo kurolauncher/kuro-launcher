@@ -6,13 +6,15 @@ export const privacy: PrivacyText = {
     "Ce que Kuro Launcher et kurolauncher.xyz collectent, pourquoi, qui le reçoit et comment le désactiver : statistiques, Microsoft Clarity, partage de clips.",
   title: "Politique de confidentialité",
   updated: "Dernière mise à jour : 31 décembre 2026",
-  markdown: `Kuro ne demande aucun compte. Votre bibliothèque, vos clips et vos réglages restent sur votre PC, sauf si vous choisissez de partager quelque chose. L'application envoie quelques statistiques d'utilisation, que vous pouvez désactiver, et ce site mesure ses visites.
+  markdown: `Kuro ne demande aucun compte. Votre bibliothèque, vos clips et vos réglages restent sur votre PC, sauf si vous choisissez de partager quelque chose. L'application envoie quelques statistiques d'utilisation seulement si vous l'acceptez, et ce site mesure ses visites.
 
 Cette page concerne l'application Kuro et kurolauncher.xyz. Les deux sont gérés par l'équipe de Kuro Launcher, que vous pouvez joindre sur [Discord](https://discord.gg/mnvFkqQ7j).
 
 ## Les statistiques envoyées par l'application
 
-Elles sont activées par défaut. Elles nous indiquent combien de personnes utilisent Kuro, quelles versions, et ce qu'il faut améliorer. Chaque envoi contient :
+Rien n'est envoyé tant que vous n'avez pas dit oui. Kuro pose la question une fois, au premier lancement ou après une mise à jour depuis une ancienne version. Avant la version 2.1, ces statistiques étaient envoyées sauf si vous les désactiviez.
+
+Elles nous indiquent combien de personnes utilisent Kuro, quelles versions, et ce qu'il faut améliorer. Chaque envoi contient :
 
 - un identifiant aléatoire créé pour votre installation, qui n'est lié ni à un nom, ni à un e-mail, ni à un compte de jeu
 - la version de Kuro, votre système (Windows, macOS ou Linux) et votre canal de mise à jour
@@ -23,9 +25,9 @@ Elles sont activées par défaut. Elles nous indiquent combien de personnes util
 
 Notre serveur ajoute la date, l'heure et votre pays. Le pays est déduit de votre adresse IP, que nous n'enregistrons pas.
 
-Quand vous ouvrez la fiche d'un jeu, Kuro demande aussi à notre serveur combien de temps il faut pour le terminer. Cette demande contient le titre du jeu ou son numéro Steam, sans votre identifiant d'installation. Notre serveur obtient la réponse auprès d'IGDB, qui ne reçoit rien sur vous.
+Quand vous ouvrez la fiche d'un jeu, Kuro demande aussi à notre serveur combien de temps il faut pour le terminer. Cela commence une fois que vous avez répondu à la question ci-dessus, même si vous avez refusé les statistiques. Cette demande contient le titre du jeu ou son numéro Steam, sans votre identifiant d'installation. Notre serveur obtient la réponse auprès d'IGDB, qui ne reçoit rien sur vous.
 
-**Pour tout désactiver :** Paramètres → Avancé → « Partager des statistiques anonymes ».
+**Pour changer d'avis :** Paramètres → Avancé. « Partager des statistiques d'utilisation » active ou coupe les statistiques, et « Temps pour finir un jeu » a son propre interrupteur.
 
 Les totaux affichés sur ce site, comme les joueurs actifs ou les parties lancées, viennent de ces statistiques. Ils ne montrent jamais un joueur en particulier.
 
@@ -38,6 +40,7 @@ Votre bibliothèque, votre historique de jeu, vos clips, vos captures d'écran e
 Pour fonctionner, Kuro se connecte directement à d'autres services. Comme tout site que vous visitez, ils voient votre adresse IP et appliquent leur propre politique de confidentialité.
 
 - **Les boutiques et éditeurs de jeux**, comme Steam, Epic Games, Riot Games et Roblox, pour les visuels, les actualités, les prix, les succès et les statistiques. Si vous ajoutez une clé Steam, elle ne sert qu'avec Steam.
+- **Riot Games, pour les clips VALORANT**, seulement si vous activez cette option. Elle est désactivée par défaut. Après une partie, Kuro utilise alors votre session Riot pour lire l'historique de la partie et corriger vos clips. Votre session n'est envoyée qu'à Riot, jamais à nous. Riot n'a pas approuvé cet usage : il peut y avoir un risque pour votre compte.
 - **D'autres bases de données de jeux**, comme ProtonDB, SteamGridDB et CheapShark, pour la compatibilité, les visuels et les promotions.
 - **GitHub**, pour télécharger Kuro et ses mises à jour.
 - **Discord**, pour afficher sur votre profil le jeu auquel vous jouez. Vous pouvez le désactiver dans les paramètres de Kuro.
@@ -67,7 +70,7 @@ Le site et notre serveur de statistiques sont hébergés par **Cloudflare**, qui
 
 ## Pourquoi nous utilisons ces données, et combien de temps
 
-Là où nous le demandons, Clarity repose sur votre consentement. Pour le reste, nous nous appuyons sur notre intérêt légitime à comprendre comment Kuro et son site sont utilisés, et à les améliorer. Nous ne vendons pas ces données et n'affichons aucune publicité.
+Les statistiques de l'application, et Clarity là où nous le demandons, reposent sur votre consentement, que vous pouvez retirer à tout moment. Pour le reste, nous nous appuyons sur notre intérêt légitime à comprendre comment Kuro et son site sont utilisés, et à les améliorer. Nous ne vendons pas ces données et n'affichons aucune publicité.
 
 Nous supprimons chaque statistique d'utilisation au bout de 13 mois, et la fiche de votre installation 13 mois après votre dernière utilisation de Kuro. Nous ne gardons ensuite que des totaux généraux, comme le nombre de parties lancées. Vous pouvez demander la suppression des vôtres à tout moment.
 

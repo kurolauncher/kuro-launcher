@@ -18,7 +18,7 @@ export const HOME_FAQ: FaqItem[] = [
   {
     question: "Does Kuro collect data?",
     answer:
-      "Kuro needs no account and your library, clips and settings stay on your PC. It sends anonymous usage stats: a random install ID, version, system, update channel, games launched, play time and clip counts. The server adds your country and never stores your IP address. You can turn this off in Settings → Advanced. The live counters on this site come from these stats.",
+      "Kuro needs no account and your library, clips and settings stay on your PC. It sends usage stats only if you say yes when it asks: a random install ID, version, system, update channel, games launched, play time and clip counts. The server adds your country and never stores your IP address. You can change your mind in Settings → Advanced. The live counters on this site come from these stats.",
   },
   {
     question: "Which game launchers and stores does Kuro support?",

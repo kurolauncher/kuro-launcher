@@ -99,6 +99,7 @@ Game-only sound and separate tracks are off by default. How detection works in e
 
 - **Weekly recap**: an image of your week in games, ready to copy or save.
 - **Settings backup**: save your settings, collections, added games and playtime to a file, and bring them back on another PC.
+- **Usage stats are now your choice**: Kuro asks once, and sends none unless you say yes. The details are in the [privacy policy](/privacy/).
 
 ## What works where
 

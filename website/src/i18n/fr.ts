@@ -130,7 +130,7 @@ export const fr: Messages = {
       {
         question: "Kuro collecte-t-il des données ?",
         answer:
-          "Kuro ne demande aucun compte, et votre bibliothèque, vos clips et vos réglages restent sur votre PC. Il envoie des statistiques d'utilisation anonymes : un identifiant d'installation aléatoire, la version, le système, le canal de mise à jour, les jeux lancés, le temps de jeu et le nombre de clips. Le serveur ajoute votre pays et n'enregistre jamais votre adresse IP. Vous pouvez désactiver cet envoi dans Paramètres → Avancé. Les compteurs en direct de ce site viennent de ces statistiques.",
+          "Kuro ne demande aucun compte, et votre bibliothèque, vos clips et vos réglages restent sur votre PC. Il envoie des statistiques d'utilisation seulement si vous dites oui quand il le demande : un identifiant d'installation aléatoire, la version, le système, le canal de mise à jour, les jeux lancés, le temps de jeu et le nombre de clips. Le serveur ajoute votre pays et n'enregistre jamais votre adresse IP. Vous pouvez changer d'avis dans Paramètres → Avancé. Les compteurs en direct de ce site viennent de ces statistiques.",
       },
       {
         question: "Quels launchers et boutiques Kuro prend-il en charge ?",

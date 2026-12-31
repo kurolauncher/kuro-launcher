@@ -6,13 +6,15 @@ export const privacy: PrivacyText = {
     "Was Kuro Launcher und kurolauncher.xyz erfassen, warum, wer es erhält und wie du es abschaltest: Nutzungsstatistiken, Microsoft Clarity und geteilte Clips.",
   title: "Datenschutz",
   updated: "Zuletzt aktualisiert: 31. Dezember 2026",
-  markdown: `Kuro braucht kein Konto. Deine Bibliothek, Clips und Einstellungen bleiben auf deinem PC, außer du teilst selbst etwas. Die App sendet einige Nutzungsstatistiken, die du abschalten kannst, und diese Website misst ihre Besuche.
+  markdown: `Kuro braucht kein Konto. Deine Bibliothek, Clips und Einstellungen bleiben auf deinem PC, außer du teilst selbst etwas. Die App sendet einige Nutzungsstatistiken nur, wenn du zustimmst, und diese Website misst ihre Besuche.
 
 Diese Seite gilt für die Kuro-App und kurolauncher.xyz. Beide werden vom Kuro-Launcher-Team betrieben, das du auf [Discord](https://discord.gg/mnvFkqQ7j) erreichst.
 
 ## Nutzungsstatistiken der App
 
-Die Statistiken sind standardmäßig aktiviert. Sie zeigen uns, wie viele Leute Kuro nutzen, welche Versionen, und was wir verbessern sollten. Jede Nachricht enthält:
+Ohne dein Ja wird nichts gesendet. Kuro fragt einmal, beim ersten Start oder nach einem Update von einer älteren Version. Vor Version 2.1 wurden diese Statistiken gesendet, solange du sie nicht abgeschaltet hast.
+
+Sie zeigen uns, wie viele Leute Kuro nutzen, welche Versionen, und was wir verbessern sollten. Jede Nachricht enthält:
 
 - eine zufällige ID für deine Installation, die mit keinem Namen, keiner E-Mail und keinem Spielkonto verknüpft ist
 - die Kuro-Version, dein System (Windows, macOS oder Linux) und deinen Update-Kanal
@@ -23,9 +25,9 @@ Die Statistiken sind standardmäßig aktiviert. Sie zeigen uns, wie viele Leute 
 
 Unser Server ergänzt Datum, Uhrzeit und dein Land. Das Land wird aus deiner IP-Adresse abgeleitet, die wir nicht speichern.
 
-Wenn du die Seite eines Spiels öffnest, fragt Kuro unseren Server außerdem, wie lange man zum Durchspielen braucht. Diese Anfrage enthält den Titel oder die Steam-Nummer des Spiels, ohne deine Installations-ID. Unser Server holt die Antwort von IGDB, das nichts über dich erfährt.
+Wenn du die Seite eines Spiels öffnest, fragt Kuro unseren Server außerdem, wie lange man zum Durchspielen braucht. Das beginnt, sobald du die Frage oben beantwortet hast, auch wenn du die Statistiken abgelehnt hast. Diese Anfrage enthält den Titel oder die Steam-Nummer des Spiels, ohne deine Installations-ID. Unser Server holt die Antwort von IGDB, das nichts über dich erfährt.
 
-**So schaltest du alles ab:** Einstellungen → Erweitert → „Anonyme Nutzungsstatistiken teilen“.
+**So änderst du deine Meinung:** Einstellungen → Erweitert. „Nutzungsstatistiken teilen“ schaltet die Statistiken ein oder aus, und „Zeit bis zum Ende eines Spiels“ hat einen eigenen Schalter.
 
 Die Summen auf dieser Website, etwa aktive Spieler und Spielstarts, stammen aus diesen Statistiken. Sie zeigen nie einen einzelnen Spieler.
 
@@ -38,6 +40,7 @@ Deine Bibliothek, dein Spielverlauf, deine Clips, Screenshots und Einstellungen 
 Kuro verbindet sich direkt mit anderen Diensten, um zu funktionieren. Wie jede Website, die du besuchst, sehen sie deine IP-Adresse, und es gelten ihre eigenen Datenschutzregeln.
 
 - **Spiele-Stores und Publisher** wie Steam, Epic Games, Riot Games und Roblox für Cover, News, Preise, Erfolge und Statistiken. Wenn du einen Steam-Schlüssel hinzufügst, wird er nur bei Steam verwendet.
+- **Riot Games für VALORANT-Clips**, nur wenn du diese Option einschaltest. Sie ist standardmäßig aus. Nach einem Match nutzt Kuro dann deine Riot-Sitzung, um den Matchverlauf zu lesen und deine Clips zu korrigieren. Deine Sitzung wird nur an Riot gesendet, nie an uns. Riot hat diese Nutzung nicht genehmigt, ein Risiko für dein Konto ist also möglich.
 - **Andere Spieledatenbanken** wie ProtonDB, SteamGridDB und CheapShark für Kompatibilität, Bilder und Angebote.
 - **GitHub**, um Kuro und seine Updates herunterzuladen.
 - **Discord**, um dein aktuelles Spiel in deinem Profil anzuzeigen. Das kannst du in den Einstellungen von Kuro abschalten.
@@ -67,7 +70,7 @@ Die Website und unser Statistikserver laufen bei **Cloudflare**, das IP-Adressen
 
 ## Warum wir diese Daten nutzen und wie lange
 
-Wo wir danach fragen, beruht Clarity auf deiner Einwilligung. Im Übrigen stützen wir uns auf unser berechtigtes Interesse, zu verstehen, wie Kuro und die Website genutzt werden, und beides zu verbessern. Wir verkaufen diese Daten nicht und zeigen keine Werbung.
+Die Nutzungsstatistiken der App und, wo wir danach fragen, Clarity beruhen auf deiner Einwilligung, die du jederzeit widerrufen kannst. Im Übrigen stützen wir uns auf unser berechtigtes Interesse, zu verstehen, wie Kuro und die Website genutzt werden, und beides zu verbessern. Wir verkaufen diese Daten nicht und zeigen keine Werbung.
 
 Wir löschen jede Nutzungsstatistik nach 13 Monaten und den Eintrag deiner Installation 13 Monate, nachdem du Kuro zuletzt genutzt hast. Danach behalten wir nur Gesamtzahlen, etwa die Anzahl der Spielstarts. Du kannst die Löschung deiner Daten jederzeit verlangen.
 
