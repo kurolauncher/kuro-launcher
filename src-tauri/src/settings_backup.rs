@@ -33,6 +33,8 @@ pub struct Restored {
 /// What belongs to this PC or this account, taken from `own`.
 fn keep_own(settings: &mut AppSettings, own: &AppSettings) {
     settings.install_id = own.install_id.clone();
+    // A yes given on another PC is not one for this PC.
+    settings.stats_consent = own.stats_consent;
     settings.steam_api_key = own.steam_api_key.clone();
     settings.discord_webhook_url = own.discord_webhook_url.clone();
     settings.streamable_email = own.streamable_email.clone();

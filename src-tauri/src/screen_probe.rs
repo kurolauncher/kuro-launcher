@@ -190,7 +190,6 @@ mod native {
             }
         }
 
-        #[cfg_attr(not(test), allow(dead_code))]
         pub fn size(&self) -> (u32, u32) {
             (self.width, self.height)
         }

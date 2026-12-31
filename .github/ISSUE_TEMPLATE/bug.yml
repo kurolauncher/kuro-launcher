@@ -1,0 +1,39 @@
+name: Bug
+description: Something in Kuro does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected and what happened instead. Screenshots and videos can be dropped here.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the library
+        2. Click ...
+  - type: input
+    id: version
+    attributes:
+      label: Kuro version
+      description: "Shown in Settings, next to the update options."
+      placeholder: 2.0.1, or 2.1.0-dev.10
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Windows 11, Windows 10, Linux, macOS]
+      multiple: true
+    validations:
+      required: true
+  - type: input
+    id: details
+    attributes:
+      label: Game, launcher, GPU or distro
+      description: Only what matters for this bug.

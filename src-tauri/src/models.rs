@@ -189,6 +189,10 @@ pub struct CaptureSettings {
     /// Also clip single eliminations / kills (Medal skips them by default).
     #[serde(default)]
     pub auto_clip_single_kills: bool,
+    /// VALORANT: check the clips against Riot's record of the match, with the
+    /// player's own Riot session. Not approved by Riot: only when turned on.
+    #[serde(default)]
+    pub valorant_riot_check: bool,
     /// Clips leave out what was recorded while another window was in front
     /// (alt-tab): only the game is kept (Windows).
     #[serde(default)]
@@ -252,6 +256,7 @@ impl Default for CaptureSettings {
             reel_music: String::new(),
             reel_logo: true,
             auto_clip_single_kills: false,
+            valorant_riot_check: false,
             clip_game_only: false,
             valorant_min_kills: default_min_round_kills(),
             cs2_auto_enabled_once: true,
@@ -367,9 +372,17 @@ pub struct AppSettings {
     /// Stores left open all the same (launcher_close.rs keys).
     #[serde(default)]
     pub launchers_kept_open: std::collections::BTreeSet<String>,
-    /// Anonymous usage stats (install count, games launched…), see telemetry.rs.
+    /// Before 2.1 the usage stats were on unless turned off here: only a "no"
+    /// still counts (see `stats_allowed`).
     #[serde(default = "default_true")]
     pub usage_stats: bool,
+    /// The player's answer about the usage stats. None: not asked yet, and
+    /// nothing is sent (telemetry.rs).
+    #[serde(default)]
+    pub stats_consent: Option<bool>,
+    /// Looks up the time to finish a game (time_to_beat.rs). None: not chosen.
+    #[serde(default)]
+    pub time_to_beat: Option<bool>,
     #[serde(default = "default_poll_secs")]
     pub process_poll_secs: u32,
     /// Download and install new releases silently in the background.
@@ -485,6 +498,8 @@ impl Default for AppSettings {
             close_launcher_after_launch: false,
             launchers_kept_open: Default::default(),
             usage_stats: true,
+            stats_consent: None,
+            time_to_beat: None,
             install_id: String::new(),
             process_poll_secs: default_poll_secs(),
             auto_update: true,
@@ -542,9 +557,6 @@ pub struct PreferencesPayload {
     /// Stores left open all the same (launcher_close.rs keys).
     #[serde(default)]
     pub launchers_kept_open: std::collections::BTreeSet<String>,
-    /// Anonymous usage stats (install count, games launched…), see telemetry.rs.
-    #[serde(default = "default_true")]
-    pub usage_stats: bool,
     pub process_poll_secs: u32,
     #[serde(default = "default_language")]
     pub language: String,
@@ -850,4 +862,40 @@ pub struct CacheCleanResult {
     pub files_removed: u64,
     pub freed_mb: f64,
     pub sources_cleaned: Vec<String>,
+}
+
+impl AppSettings {
+    /// Usage stats are sent only after a clear yes.
+    pub fn stats_allowed(&self) -> bool {
+        self.stats_consent == Some(true)
+    }
+
+    /// The time to finish a game asks Kuro's server: never before the player
+    /// answered about the stats, and off for those who had turned it all off.
+    pub fn time_to_beat_allowed(&self) -> bool {
+        let answered = self.stats_consent.is_some() || !self.usage_stats;
+        answered && self.time_to_beat.unwrap_or(self.usage_stats)
+    }
+}
+
+#[cfg(test)]
+mod consent_tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_sent_before_a_yes() {
+        // New install, and an update from a version where the stats were on.
+        for json in ["{}", r#"{"usage_stats":true,"install_id":"x"}"#] {
+            let s: AppSettings = serde_json::from_str(json).unwrap_or_default();
+            assert!(!s.stats_allowed() && !s.time_to_beat_allowed(), "{json}");
+        }
+        let yes = AppSettings { stats_consent: Some(true), ..Default::default() };
+        assert!(yes.stats_allowed() && yes.time_to_beat_allowed());
+        let no = AppSettings { stats_consent: Some(false), ..Default::default() };
+        assert!(!no.stats_allowed() && no.time_to_beat_allowed());
+        // Turned off before 2.1: that also turned the times off.
+        let before = AppSettings { usage_stats: false, ..Default::default() };
+        assert!(!before.stats_allowed() && !before.time_to_beat_allowed());
+        assert!(!AppSettings::default().capture.valorant_riot_check);
+    }
 }

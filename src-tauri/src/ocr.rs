@@ -350,6 +350,16 @@ pub const OVERWATCH_TOP: (f32, f32, f32, f32) = (0.0, 0.0, 1.0, 0.10);
 /// Overwatch: where the plates naming the player's eliminations show.
 pub const OVERWATCH_PLATES: (f32, f32, f32, f32) = (0.33, 0.66, 0.34, 0.19);
 
+/// Overwatch: the queue's timer and the name of the waiting map, in small print.
+pub const OVERWATCH_WAITING: [(f32, f32, f32, f32); 2] = [(0.44, 0.01, 0.12, 0.06), (0.0, 0.0, 0.24, 0.045)];
+
+/// The small print of one of these places, made bigger for OCR.
+pub fn overwatch_small_print(img: &crate::screen_probe::Bgra) -> String {
+    use crate::screen_probe::{contrast_gray, upscale};
+    let factor = if img.h > 100 { 2 } else { 3 };
+    ocr_gray_text(&upscale(&contrast_gray(img, false), factor)).unwrap_or_default()
+}
+
 pub fn overwatch_not_playing(top_text: &str) -> bool {
     let norm = normalize_for_match(top_text);
     // "Press F10 to return to the queue": the same key in every language.
@@ -360,6 +370,17 @@ pub fn overwatch_not_playing(top_text: &str) -> bool {
     [
         "actiondelapartie", "playofthegame", "quitterlapartie", "leavegame", "leavematch", "delapartie",
         "gametime", "matchtime", "spielverlassen", "abandonarpartida",
+    ]
+    .iter()
+    .any(|k| packed.contains(k))
+}
+
+/// The practice map played while waiting for a match: nothing there is worth a clip.
+pub fn overwatch_skirmish(top_text: &str) -> bool {
+    let packed: String = normalize_for_match(top_text).chars().filter(|c| c.is_alphanumeric()).collect();
+    [
+        "skirmish", "escarmouche", "escaramuza", "escaramuca", "schermaglia", "geplankel", "scharmutzel", "potyczka",
+        "rolequeue", "openqueue",
     ]
     .iter()
     .any(|k| packed.contains(k))
@@ -419,7 +440,9 @@ fn on_flat_colour(img: &crate::screen_probe::Bgra, x: f32, y: f32, w: f32, h: f3
     }
     let (lo, hi) = (*mid.iter().min().unwrap_or(&0), *mid.iter().max().unwrap_or(&0));
     let close = seen.iter().filter(|p| (0..3).all(|c| (p[c] - mid[c]).abs() < 45)).count();
-    hi >= 110 && (hi - lo) * 2 >= hi && close * 10 >= seen.len() * 8
+    // "PROTECTED", "SAVED BY"… come on the blue plates of the player's own team.
+    let own_team = mid[0] > mid[2] + 50 && mid[1] > mid[2] + 50;
+    !own_team && hi >= 110 && (hi - lo) * 2 >= hi && close * 10 >= seen.len() * 8
 }
 
 /// Checks word boundaries around `needle` inside `haystack` so short tokens like
@@ -648,6 +671,14 @@ mod tests {
     }
 
     #[test]
+    fn the_overwatch_waiting_map_is_not_a_match() {
+        assert!(overwatch_skirmish("COMPETITIVE: ROLE QUEUE 5:02 0.0 SKIRMISH"));
+        assert!(overwatch_skirmish("0,0 ESCARMOUCHE"));
+        assert!(!overwatch_skirmish("0 33% A 79% 0 CONTESTED OVERTIME"));
+        assert!(!overwatch_skirmish("2 ESCORTEZ LE CONVOI 98.56m"));
+    }
+
+    #[test]
     fn overwatch_replays_and_end_screens_are_not_the_player() {
         // As read by OCR on real recordings.
         for text in [
@@ -715,7 +746,12 @@ mod bench {
     fn overwatch_clip() {
         use crate::screen_probe::{contrast_gray, Bgra};
         let Ok(clip) = std::env::var("KURO_OW_CLIP") else { return };
-        for (name, (x, y, w, h)) in [("top", super::OVERWATCH_TOP), ("plates", super::OVERWATCH_PLATES)] {
+        for (name, (x, y, w, h)) in [
+            ("top", super::OVERWATCH_TOP),
+            ("map", super::OVERWATCH_WAITING[0]),
+            ("queue", super::OVERWATCH_WAITING[1]),
+            ("plates", super::OVERWATCH_PLATES),
+        ] {
             let (x, y) = ((x * 1920.0) as u32, (y * 1080.0) as u32);
             let (w, h) = ((w * 1920.0) as u32 & !1, (h * 1080.0) as u32 & !1);
             let out = std::process::Command::new("ffmpeg")
@@ -726,7 +762,13 @@ mod bench {
                 let t = std::time::Instant::now();
                 let img = Bgra { w, h, px: px.to_vec() };
                 let seen = if name == "top" {
-                    super::overwatch_not_playing(&super::ocr_gray_text(&contrast_gray(&img, true)).unwrap_or_default()).to_string()
+                    {
+                        let text = super::ocr_gray_text(&contrast_gray(&img, true)).unwrap_or_default();
+                        format!("not playing {} | {text}", super::overwatch_not_playing(&text))
+                    }
+                } else if name != "plates" {
+                    let text = super::overwatch_small_print(&img);
+                    format!("skirmish {} | {text}", super::overwatch_skirmish(&text))
                 } else {
                     format!("{:?} / {:?}", super::overwatch_plates(&img), super::ocr_gray_text(&contrast_gray(&img, false)))
                 };

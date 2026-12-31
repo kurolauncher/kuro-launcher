@@ -134,13 +134,15 @@ Kuro then updates itself. Clips need **FFmpeg** on your `PATH`.
 ## Privacy
 
 - Kuro runs on your PC and needs no account.
-- **Anonymous usage stats are on by default.** They contain a random install id, the Kuro version, your system and
+- **Usage stats are sent only if you say yes** when Kuro first starts. They contain a random install id, the Kuro version, your system and
   update channel, the games you launch, from which launcher and for how long, and the number of clips saved. The server keeps your country,
-  never your IP address, and Kuro never sends your name, accounts or files. Turn them off in Settings → Advanced.
+  never your IP address, and Kuro never sends your name, accounts or files. Change your answer in Settings → Advanced.
 - It never stores your Steam password. The account switcher uses Steam's own "Remember me".
 - A Streamable password, if you add one, is encrypted with Windows' DPAPI and readable only by your Windows session.
 - The time to finish a game comes from IGDB through Kuro's own server, which gets the game's name or Steam id and
-  nothing about you. Turning off the anonymous usage stats turns this off too.
+  nothing about you. It has its own switch in Settings → Advanced.
+- **Valorant:** Kuro reads your Riot name and whether a match is on from the Riot Client on your PC. An option, off by
+  default, also checks your clips against Riot's match history with your Riot session. Riot has not approved it.
 - The FPS test downloads Intel PresentMon once from GitHub and checks its SHA-256 before using it.
 
 ---

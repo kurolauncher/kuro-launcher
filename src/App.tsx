@@ -33,7 +33,7 @@ import { HomeShelf } from "./components/HomeShelf";
 import { isHiddenFromHome, sortForHome, type HomeSort } from "./lib/homeVisibility";
 import { NavBar } from "./components/NavBar";
 import { ProfileMenu } from "./components/ProfileMenu";
-import { askConfirm, ConfirmHost } from "./components/ConfirmDialog";
+import { askChoice, askConfirm, ConfirmHost, isAsking } from "./components/ConfirmDialog";
 import { ClassicLeftDock } from "./components/classic/ClassicLeftDock";
 import { ClassicQuickGames } from "./components/classic/ClassicQuickGames";
 import { ClassicFriendsDock } from "./components/classic/ClassicFriendsDock";
@@ -955,7 +955,6 @@ export default function App() {
       close_to_tray: patch.close_to_tray ?? now.close_to_tray ?? true,
       close_launcher_after_launch: patch.close_launcher_after_launch ?? now.close_launcher_after_launch ?? false,
       launchers_kept_open: patch.launchers_kept_open ?? now.launchers_kept_open ?? [],
-      usage_stats: patch.usage_stats ?? now.usage_stats ?? true,
       process_poll_secs: patch.process_poll_secs ?? now.process_poll_secs ?? 3,
       language: patch.language ?? now.language ?? detectSystemLanguage(),
       auto_update: patch.auto_update ?? now.auto_update ?? true,
@@ -1483,33 +1482,38 @@ export default function App() {
     };
   }, [initialLoading, runUpdateCheck]);
 
-  // Once per install: say that anonymous stats are shared and where to turn them off.
+  // Usage stats: asked once, and nothing is sent before a yes. Those who had
+  // turned them off in an earlier version already answered.
+  const askStats = !initialLoading && settings.stats_consent == null && settings.usage_stats !== false;
+  const statsAsked = useRef(false);
   useEffect(() => {
-    if (initialLoading || settings.usage_stats === false) return;
-    try {
-      if (localStorage.getItem("kuro.statsNotice") === "1") return;
-    } catch {
-      return;
-    }
-    const t = window.setTimeout(() => {
-      showToast(
-        pick(
-          "Kuro partage des statistiques anonymes (jeux lancés, version). Désactivable dans Paramètres → Avancé.",
-          "Kuro shares anonymous usage stats (games launched, version). Turn them off in Settings → Advanced.",
-          "Kuro comparte estadísticas anónimas. Desactívalas en Ajustes → Avanzado.",
-          "Kuro teilt anonyme Statistiken. Abschaltbar unter Einstellungen → Erweitert.",
-          "Kuro udostępnia anonimowe statystyki. Wyłącz w Ustawienia → Zaawansowane."
-        )
-      );
-      // Only once it was really shown: this timer can be cancelled.
+    if (!askStats || statsAsked.current) return;
+    const t = window.setInterval(async () => {
+      if (isAsking()) return;
+      window.clearInterval(t);
+      statsAsked.current = true;
+      const yes = await askChoice({
+        title: pick("Partager des statistiques avec l'équipe de Kuro ?", "Share usage stats with the Kuro team?", "¿Compartir estadísticas con el equipo de Kuro?", "Nutzungsstatistiken mit dem Kuro-Team teilen?", "Udostępnić statystyki zespołowi Kuro?"),
+        text: pick(
+          "Version, système, pays, jeux lancés, temps de jeu et nombre de clips, liés à un identifiant aléatoire. Jamais votre nom, vos comptes, vos fichiers ni votre adresse IP. Rien n'est envoyé sans votre accord, et vous pouvez changer d'avis dans Paramètres → Avancé.",
+          "Version, system, country, games launched, play time and number of clips, tied to a random id. Never your name, accounts, files or IP address. Nothing is sent unless you agree, and you can change your mind in Settings → Advanced.",
+          "Versión, sistema, país, juegos iniciados, tiempo de juego y número de clips, con un identificador aleatorio. Nunca tu nombre, cuentas, archivos ni dirección IP. No se envía nada sin tu permiso; puedes cambiarlo en Ajustes → Avanzado.",
+          "Version, System, Land, gestartete Spiele, Spielzeit und Anzahl der Clips, verknüpft mit einer zufälligen ID. Nie dein Name, deine Konten, Dateien oder IP-Adresse. Ohne deine Zustimmung wird nichts gesendet; änderbar unter Einstellungen → Erweitert.",
+          "Wersja, system, kraj, uruchomione gry, czas gry i liczba klipów, powiązane z losowym identyfikatorem. Nigdy imię, konta, pliki ani adres IP. Bez zgody nic nie jest wysyłane; możesz to zmienić w Ustawienia → Zaawansowane."
+        ),
+        action: pick("Oui, partager", "Yes, share", "Sí, compartir", "Ja, teilen", "Tak, udostępnij"),
+        decline: pick("Non", "No", "No", "Nein", "Nie"),
+      });
+      // Closed without an answer: nothing is sent, asked again next time.
+      if (yes === null) return;
       try {
-        localStorage.setItem("kuro.statsNotice", "1");
-      } catch {
-        // Storage unavailable: said again next time.
+        setSettings(await api.setStatsConsent(yes));
+      } catch (err) {
+        showToast(String(err));
       }
-    }, 6000);
-    return () => window.clearTimeout(t);
-  }, [initialLoading, settings.usage_stats, showToast, pick]);
+    }, 1500);
+    return () => window.clearInterval(t);
+  }, [askStats, pick, showToast]);
 
   const handleInstallUpdate = async () => {
     if (!availableUpdate) return;

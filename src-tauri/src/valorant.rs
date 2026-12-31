@@ -190,6 +190,8 @@ pub fn parse_match_details(v: &Value, puuid: &str) -> Option<MatchRecord> {
 
 /// Riot's remote "pd" endpoints, with the signed-in player's own tokens
 /// (the same requests the game client and stats sites make, read-only).
+///
+/// Riot does not approve this: only called with `valorant_riot_check` on.
 async fn riot_pd_json(path: &str) -> Option<Value> {
     let api = riot_api()?;
     let local = reqwest::Client::builder()
@@ -601,6 +603,30 @@ impl StreakTracker {
         }
     }
 
+    /// The game itself announced `kills` in a row (Overwatch's banner, on screen
+    /// for about 4 s and read several times). `since` is when they began.
+    /// Returns true when this is news, not the same banner still showing.
+    pub fn announced(&mut self, kills: u32, since: SystemTime, at: SystemTime, now: Instant) -> bool {
+        const STILL_SHOWING: Duration = Duration::from_millis(2500);
+        let gap = self.gap();
+        let min = if self.min_kills == 0 { 2 } else { self.min_kills };
+        if let Some(s) = self.current.as_mut().filter(|s| !s.round_over && now.duration_since(s.last_seen) <= gap) {
+            if s.kills == kills && now.duration_since(s.last_seen) <= STILL_SHOWING {
+                s.last_seen = now;
+                return false;
+            }
+            // More kills, or a second feat right after one not saved yet: one clip.
+            if kills > s.kills || (s.kills >= min && s.saved.is_none()) {
+                s.kills = s.kills.max(kills);
+                s.last_at = s.last_at.max(at);
+                s.last_seen = now;
+                return true;
+            }
+        }
+        self.current = Some(KillStreak { kills, first_at: since.min(at), last_at: at, last_seen: now, banner: None, saved: None, round_over: false });
+        true
+    }
+
     /// A HUD banner: "ACE", "Quadra Kill" or "Triple Kill" sets at least that
     /// many kills (the feed may have missed one), "Clutch" names the clip.
     pub fn add_banner(&mut self, label: &str, at: SystemTime, now: Instant) {
@@ -669,6 +695,31 @@ impl StreakTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn announced_kills_make_one_clip_from_three() {
+        let (t0, w0) = (Instant::now(), SystemTime::now());
+        let s = |n: u64| t0 + Duration::from_millis(n * 100);
+        let w = |n: u64| w0 + Duration::from_millis(n * 100);
+        let mut t = StreakTracker { min_kills: 3, gap: Some(Duration::from_secs(12)), ..Default::default() };
+        // A double, read several times: never a clip.
+        assert!(t.announced(2, w(0), w(20), s(20)));
+        assert!(!t.announced(2, w(20), w(27), s(27)));
+        assert!(t.due(s(200)).is_none());
+        // It becomes a triple: one clip, from the first kill.
+        assert!(t.announced(3, w(30), w(50), s(50)));
+        assert!(!t.announced(3, w(30), w(57), s(57)));
+        assert!(t.due(s(60)).is_none(), "the fight may go on");
+        let due = t.due(s(140)).expect("a clip");
+        assert_eq!((due.kills, due.first_at, due.last_at), (3, w(0), w(50)));
+        // A double just after the triple belongs to the same clip.
+        assert!(t.announced(2, w(90), w(100), s(100)));
+        assert_eq!(t.current.as_ref().map(|c| (c.kills, c.last_at)), Some((3, w(100))));
+        // Once saved, another double is a new fight, not worth a clip.
+        t.mark_saved("a".into());
+        assert!(t.announced(2, w(180), w(190), s(190)));
+        assert!(t.due(s(300)).is_none());
+    }
 
     #[test]
     fn a_fading_line_is_not_a_second_kill() {

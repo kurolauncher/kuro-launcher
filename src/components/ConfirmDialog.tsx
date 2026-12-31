@@ -11,10 +11,15 @@ interface ConfirmRequest {
   action: string;
   /** Red button: something is lost. */
   danger?: boolean;
+  /** Label of the other button (default: "Cancel"). */
+  decline?: string;
+  /** A real question: both answers look the same, and closing is no answer. */
+  choice?: boolean;
 }
 
 interface Pending extends ConfirmRequest {
-  resolve: (ok: boolean) => void;
+  askedAt: number;
+  resolve: (ok: boolean | null) => void;
 }
 
 let pending: Pending | null = null;
@@ -26,11 +31,27 @@ const set = (next: Pending | null) => {
 
 /** Asks before doing something that can't be undone. False when cancelled. */
 export function askConfirm(request: ConfirmRequest): Promise<boolean> {
-  pending?.resolve(false);
-  return new Promise((resolve) => set({ ...request, resolve }));
+  return ask(request).then((ok) => ok === true);
 }
 
-const answer = (ok: boolean) => {
+/** Yes, no, or null when closed without an answer. */
+export function askChoice(request: ConfirmRequest & { decline: string }): Promise<boolean | null> {
+  return ask({ ...request, choice: true });
+}
+
+function ask(request: ConfirmRequest): Promise<boolean | null> {
+  pending?.resolve(null);
+  return new Promise((resolve) => set({ ...request, resolve, askedAt: performance.now() }));
+}
+
+/** Something is already being asked. */
+export const isAsking = () => pending !== null;
+
+/** A question comes up by itself: a click meant for what was there is no answer. */
+const TOO_SOON_MS = 700;
+
+const answer = (ok: boolean | null) => {
+  if (pending?.choice && performance.now() - pending.askedAt < TOO_SOON_MS) return;
   pending?.resolve(ok);
   set(null);
 };
@@ -45,7 +66,7 @@ export function ConfirmHost() {
     },
     () => pending
   );
-  useEscape(ESCAPE_LAYER.dialog, request !== null, () => answer(false));
+  useEscape(ESCAPE_LAYER.dialog, request !== null, () => answer(null));
 
   return createPortal(
     <AnimatePresence>
@@ -56,7 +77,7 @@ export function ConfirmHost() {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.15 }}
-          onClick={() => answer(false)}
+          onClick={() => answer(null)}
           className="fixed inset-0 z-[110] bg-black/70 flex items-center justify-center p-8 text-white select-none"
         >
           <motion.div
@@ -76,14 +97,18 @@ export function ConfirmHost() {
               <button
                 type="button"
                 onClick={() => answer(false)}
-                className="h-10 px-5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-sm font-semibold transition"
+                className={
+                  request.choice
+                    ? "h-10 px-5 rounded-xl bg-white hover:bg-zinc-200 text-zinc-950 text-sm font-bold transition"
+                    : "h-10 px-5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-sm font-semibold transition"
+                }
               >
-                {pick("Annuler", "Cancel", "Cancelar", "Abbrechen", "Anuluj")}
+                {request.decline ?? pick("Annuler", "Cancel", "Cancelar", "Abbrechen", "Anuluj")}
               </button>
               <button
                 type="button"
-                autoFocus
-                data-pad-default
+                autoFocus={!request.choice}
+                data-pad-default={request.choice ? undefined : true}
                 onClick={() => answer(true)}
                 className={`h-10 px-5 rounded-xl text-sm font-bold transition ${
                   request.danger ? "bg-red-500 hover:bg-red-400 text-white" : "bg-white hover:bg-zinc-200 text-zinc-950"

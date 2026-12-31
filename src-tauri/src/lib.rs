@@ -42,6 +42,8 @@ mod launch_follow;
 mod launch_stage;
 #[cfg(target_os = "windows")]
 mod nvidia;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod ow_banner;
 mod launcher_close;
 #[cfg(target_os = "windows")]
 mod xbox_launch;
@@ -260,6 +262,8 @@ pub fn run() {
             get_gamepad_kind,
             update_gamepad_settings,
             update_preferences,
+            commands::set_stats_consent,
+            commands::set_time_to_beat,
             update_profile_customization,
             update_discord_settings,
             get_discord_rpc_status,

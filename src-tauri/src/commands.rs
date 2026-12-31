@@ -1498,7 +1498,6 @@ pub fn update_preferences(
     settings.close_to_tray = preferences.close_to_tray;
     settings.close_launcher_after_launch = preferences.close_launcher_after_launch;
     settings.launchers_kept_open = preferences.launchers_kept_open;
-    settings.usage_stats = preferences.usage_stats;
     settings.process_poll_secs = preferences.process_poll_secs.clamp(2, 15);
     settings.auto_update = preferences.auto_update;
     // Empty or unknown: keep the current channel (saving another setting
@@ -1516,6 +1515,32 @@ pub fn update_preferences(
     crate::i18n::set_language(&settings.language);
     save_settings_to_disk(&app, &settings)?;
     crate::tray::refresh(&app);
+    Ok(settings)
+}
+
+/// The player's answer about the usage stats (first start, or the settings).
+#[tauri::command]
+pub fn set_stats_consent(app: AppHandle, allowed: bool) -> Result<AppSettings, String> {
+    let (settings, news) = {
+        let _edit = lock_settings();
+        let mut settings = load_settings(&app);
+        let news = allowed && !settings.stats_allowed();
+        settings.stats_consent = Some(allowed);
+        save_settings_to_disk(&app, &settings)?;
+        (settings, news)
+    };
+    if news {
+        crate::telemetry::started(&app);
+    }
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn set_time_to_beat(app: AppHandle, enabled: bool) -> Result<AppSettings, String> {
+    let _edit = lock_settings();
+    let mut settings = load_settings(&app);
+    settings.time_to_beat = Some(enabled);
+    save_settings_to_disk(&app, &settings)?;
     Ok(settings)
 }
 
@@ -3105,7 +3130,10 @@ pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
 
 #[tauri::command]
 pub async fn download_and_install_update(url: String, filename: String) -> Result<String, String> {
-    let allowed = url.starts_with("https://github.com/Kurolauncher/kuro-launcher/")
+    // GitHub returns the org name in lower case; compare without case.
+    let allowed = url
+        .to_ascii_lowercase()
+        .starts_with("https://github.com/kurolauncher/kuro-launcher/")
         || url.starts_with("https://objects.githubusercontent.com/")
         || url.starts_with("https://release-assets.githubusercontent.com/");
     if !allowed {
@@ -3219,7 +3247,10 @@ pub fn open_link(url: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_release_page(url: String) -> Result<(), String> {
-    if !url.starts_with("https://github.com/Kurolauncher/kuro-launcher/") {
+    if !url
+        .to_ascii_lowercase()
+        .starts_with("https://github.com/kurolauncher/kuro-launcher/")
+    {
         return Err(crate::tr!("URL non autorisée.", "URL not allowed."));
     }
     crate::platform::open_uri(&url)

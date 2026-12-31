@@ -1157,6 +1157,7 @@ static VALORANT_LIVE_KILLS: Mutex<Vec<SystemTime>> = Mutex::new(Vec::new());
 static VALORANT_RECONCILE_AT: Mutex<Option<Instant>> = Mutex::new(None);
 static VALORANT_LAST_RECONCILED: Mutex<String> = Mutex::new(String::new());
 
+/// Only when turned on (`valorant_riot_check`): it uses the player's Riot session.
 /// After a VALORANT match: Riot's record of every kill (the ground truth)
 /// removes clips with no real kill, renames wrong ones, and cuts the rounds
 /// the live detection missed (the buffer keeps the whole match).
@@ -1373,6 +1374,8 @@ struct Seen {
     at: SystemTime,
     /// Overwatch: the players named on the elimination plates.
     hud_victims: Vec<String>,
+    /// Overwatch: the kills in a row the game itself announces (2 to 5).
+    announced: Option<u32>,
     /// VALORANT kill feed: the player's victims (None when not read).
     feed_victims: Option<Vec<String>>,
     hud_texts: Vec<String>,
@@ -1389,6 +1392,8 @@ struct Detector {
     streak_game: String,
     ow_feed: crate::valorant::KillFeedTracker,
     ow_streak: crate::valorant::StreakTracker,
+    /// Overwatch: when the last eliminations showed (assists included).
+    ow_plates: Vec<SystemTime>,
     /// Every name read in the kill feed and when it first showed (last 6 s).
     feed_names: Vec<(String, SystemTime)>,
     /// Game whose elimination pop-ups build `ow_streak` (Overwatch, Apex, THE FINALS).
@@ -1404,7 +1409,12 @@ impl Detector {
         let capture = load_settings(app).capture;
         self.single_kills = capture.auto_clip_single_kills;
         self.streaks.min_kills = if self.single_kills { 1 } else { capture.valorant_min_kills };
-        self.ow_streak.min_kills = if self.single_kills { 1 } else { 2 };
+        // Overwatch: a clip from a triple kill, as announced by the game.
+        self.ow_streak.min_kills = match (self.single_kills, self.popup_game.to_ascii_lowercase().contains("overwatch")) {
+            (true, _) => 1,
+            (_, true) => 3,
+            _ => 2,
+        };
         // Round over (from the game's log): save its streak now.
         let seq = VALORANT_ROUND_SEQ.load(Ordering::SeqCst);
         if seq != self.round_seq {
@@ -1490,13 +1500,29 @@ impl Detector {
         // saved as one clip (Elimination, Double Kill…), like Medal's Final Blows.
         if is_overwatch {
             let new = self.ow_feed.new_kills(&hud_victims, at);
-            for _ in 0..new {
-                crate::capture::add_event_marker(app, "Elimination", seen.at);
-            }
+            let overwatch = seen.game.to_ascii_lowercase().contains("overwatch");
             self.popup_game = seen.game.clone();
-            // Assists count as eliminations there: kills far apart are not one feat.
-            self.ow_streak.gap = seen.game.to_ascii_lowercase().contains("overwatch").then_some(Duration::from_secs(12));
-            self.ow_streak.add_kills(new, seen.at, now);
+            self.ow_streak.gap = overwatch.then_some(Duration::from_secs(12));
+            // Overwatch shows the same plate for an assist: only the banner of
+            // the game tells the player's own kills, unless every kill is wanted.
+            if !overwatch || self.single_kills {
+                for _ in 0..new {
+                    crate::capture::add_event_marker(app, "Elimination", seen.at);
+                }
+                self.ow_streak.add_kills(new, seen.at, now);
+            }
+            if overwatch {
+                self.ow_plates.retain(|t| seen.at.duration_since(*t).unwrap_or_default() < Duration::from_secs(8));
+                if new > 0 {
+                    self.ow_plates.push(seen.at);
+                }
+                if let Some(kills) = seen.announced {
+                    let since = self.ow_plates.iter().min().copied().unwrap_or(seen.at - Duration::from_secs(4));
+                    if self.ow_streak.announced(kills, since, seen.at, now) && !self.single_kills {
+                        crate::capture::add_event_marker(app, "Elimination", seen.at);
+                    }
+                }
+            }
             match trigger.as_deref() {
                 // Play of the Game, a won match: their own clip.
                 Some("POTG") | Some("Champion") | Some("Victory") | None => {}
@@ -1531,6 +1557,8 @@ struct ProbeState {
     last_hud: Option<Instant>,
     /// Overwatch: a replay or an end screen shows, nothing on it is the player's.
     not_playing_until: Option<Instant>,
+    /// Overwatch: when the waiting map was last looked for.
+    waiting_checked: Option<Instant>,
 }
 
 impl ProbeState {
@@ -1604,6 +1632,7 @@ impl ProbeState {
             self.last_hud = Some(Instant::now());
             let roi = |(x, y, w, h): (f32, f32, f32, f32)| crate::screen_probe::Roi { x, y, w, h };
             let mut plates = Vec::new();
+            let mut announced = None;
             if let Ok(Some(top)) = probe.read(roi(ocr::OVERWATCH_TOP)) {
                 self.last_frame = Some(Instant::now());
                 let text = ocr::ocr_gray_text(&contrast_gray(&top, true)).unwrap_or_default();
@@ -1612,18 +1641,40 @@ impl ProbeState {
                     self.not_playing_until = Some(Instant::now() + Duration::from_secs(4));
                 }
             }
-            if self.not_playing_until.is_none_or(|t| Instant::now() >= t) {
+            let playing = |until: Option<Instant>| until.is_none_or(|t| Instant::now() >= t);
+            if playing(self.not_playing_until) {
+                let (w, h) = probe.size();
+                if let Ok(Some(img)) = probe.read(crate::ow_banner::roi(w, h)) {
+                    announced = crate::ow_banner::multi_kill(&img);
+                }
+                // The map played while waiting for a match: looked for from time
+                // to time, and always before believing a banner.
+                if announced.is_some() || self.waiting_checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(3)) {
+                    self.waiting_checked = Some(Instant::now());
+                    for place in ocr::OVERWATCH_WAITING {
+                        let Ok(Some(img)) = probe.read(roi(place)) else { continue };
+                        if ocr::overwatch_skirmish(&ocr::overwatch_small_print(&img)) {
+                            // Not readable on every picture; a match takes longer to load.
+                            self.not_playing_until = Some(Instant::now() + Duration::from_secs(15));
+                            announced = None;
+                            break;
+                        }
+                    }
+                }
+            }
+            if playing(self.not_playing_until) {
                 if let Ok(Some(img)) = probe.read(roi(ocr::OVERWATCH_PLATES)) {
                     plates = ocr::overwatch_plates(&img);
                 }
             }
             PROBE_HEALTHY.store(self.last_frame.is_some_and(|t| t.elapsed() < Duration::from_secs(5)), Ordering::SeqCst);
-            return (!plates.is_empty()).then(|| Seen {
+            return (!plates.is_empty() || announced.is_some()).then(|| Seen {
                 game: game.to_string(),
                 at: now_sys,
                 feed_victims,
                 hud_texts: Vec::new(),
                 hud_victims: plates,
+                announced,
                 cooldown_secs,
                 feed_text,
             });
@@ -1645,7 +1696,7 @@ impl ProbeState {
         if feed_victims.is_none() && hud_texts.is_empty() {
             return None;
         }
-        Some(Seen { game: game.to_string(), at: now_sys, feed_victims, hud_texts, hud_victims: Vec::new(), cooldown_secs, feed_text })
+        Some(Seen { game: game.to_string(), at: now_sys, feed_victims, hud_texts, hud_victims: Vec::new(), announced: None, cooldown_secs, feed_text })
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -1688,7 +1739,11 @@ fn spawn_ocr_worker(app: AppHandle, cooldown_guard: CooldownGuard) -> SyncSender
                             seen.feed_text,
                             seen.feed_victims,
                             seen.hud_texts.join(" / ").chars().take(160).collect::<String>()
-                        );
+                        ) + &if seen.hud_victims.is_empty() && seen.announced.is_none() {
+                            String::new()
+                        } else {
+                            format!(" | plates: {:?} | announced: {:?}", seen.hud_victims, seen.announced)
+                        };
                         let (new_kills, banner) = detector.process(&app, &cooldown_guard, seen);
                         if let Ok(dir) = buffer_dir(&app) {
                             ocr_debug_log(&dir.join(".ocr"), &format!("{line} | kills +{new_kills} | banner: {}", banner.as_deref().unwrap_or("-")));
@@ -1735,6 +1790,7 @@ fn spawn_ocr_worker(app: AppHandle, cooldown_guard: CooldownGuard) -> SyncSender
                 feed_victims,
                 hud_texts,
                 hud_victims: Vec::new(),
+                announced: None,
                 cooldown_secs: job.cooldown_secs,
                 feed_text: String::new(),
             };
@@ -1955,7 +2011,10 @@ fn save_due_streak(app: &AppHandle, cooldown_guard: &CooldownGuard, streaks: &mu
     if !get_replay_status(app).active {
         return;
     }
-    let kills_label = kill_chain_label(s.kills as u64);
+    let kills_label = match s.kills {
+        5 if game.to_ascii_lowercase().contains("overwatch") => "Penta Kill".to_string(),
+        k => kill_chain_label(k as u64),
+    };
     let label = match (&s.banner, s.kills) {
         (Some(b), k) if k >= 2 => format!("{b} · {kills_label}"),
         (Some(b), _) => b.clone(),
@@ -2175,7 +2234,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .take_if(|t| t.elapsed() >= Duration::from_secs(20));
-            if due.is_some() {
+            if due.is_some() && load_settings(&app).capture.valorant_riot_check {
                 let app = app.clone();
                 std::thread::spawn(move || reconcile_valorant_match(&app));
             }
@@ -2183,6 +2242,9 @@ pub fn start_background_watcher(app: AppHandle) {
             // whole round fits (a round's ACE is one clip, like Medal's).
             let wanted_buffer = if fortnite.wants_long_buffer() {
                 FORTNITE_BUFFER_SECS
+            } else if valorant_running && !load_settings(&app).capture.valorant_riot_check {
+                // A whole round, buy phase included.
+                240
             } else if valorant_running {
                 // The whole match: Riot's record cuts the rounds live detection missed.
                 2400

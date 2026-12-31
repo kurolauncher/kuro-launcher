@@ -41,7 +41,7 @@ fn parse(body: &str) -> Option<GameTimes> {
 
 #[tauri::command]
 pub async fn get_time_to_beat(app: AppHandle, source: String, appid: String, name: String) -> Option<GameTimes> {
-    if !crate::storage::load_settings(&app).usage_stats {
+    if !crate::storage::load_settings(&app).time_to_beat_allowed() {
         return None;
     }
     let (key, value) = query(&source, &appid, &name)?;
