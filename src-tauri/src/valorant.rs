@@ -190,6 +190,8 @@ pub fn parse_match_details(v: &Value, puuid: &str) -> Option<MatchRecord> {
 
 /// Riot's remote "pd" endpoints, with the signed-in player's own tokens
 /// (the same requests the game client and stats sites make, read-only).
+///
+/// Riot does not approve this: only called with `valorant_riot_check` on.
 async fn riot_pd_json(path: &str) -> Option<Value> {
     let api = riot_api()?;
     let local = reqwest::Client::builder()

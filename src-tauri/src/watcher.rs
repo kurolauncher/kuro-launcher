@@ -1157,6 +1157,7 @@ static VALORANT_LIVE_KILLS: Mutex<Vec<SystemTime>> = Mutex::new(Vec::new());
 static VALORANT_RECONCILE_AT: Mutex<Option<Instant>> = Mutex::new(None);
 static VALORANT_LAST_RECONCILED: Mutex<String> = Mutex::new(String::new());
 
+/// Only when turned on (`valorant_riot_check`): it uses the player's Riot session.
 /// After a VALORANT match: Riot's record of every kill (the ground truth)
 /// removes clips with no real kill, renames wrong ones, and cuts the rounds
 /// the live detection missed (the buffer keeps the whole match).
@@ -2233,7 +2234,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .take_if(|t| t.elapsed() >= Duration::from_secs(20));
-            if due.is_some() {
+            if due.is_some() && load_settings(&app).capture.valorant_riot_check {
                 let app = app.clone();
                 std::thread::spawn(move || reconcile_valorant_match(&app));
             }
@@ -2241,6 +2242,9 @@ pub fn start_background_watcher(app: AppHandle) {
             // whole round fits (a round's ACE is one clip, like Medal's).
             let wanted_buffer = if fortnite.wants_long_buffer() {
                 FORTNITE_BUFFER_SECS
+            } else if valorant_running && !load_settings(&app).capture.valorant_riot_check {
+                // A whole round, buy phase included.
+                240
             } else if valorant_running {
                 // The whole match: Riot's record cuts the rounds live detection missed.
                 2400

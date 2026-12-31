@@ -262,6 +262,8 @@ pub fn run() {
             get_gamepad_kind,
             update_gamepad_settings,
             update_preferences,
+            commands::set_stats_consent,
+            commands::set_time_to_beat,
             update_profile_customization,
             update_discord_settings,
             get_discord_rpc_status,

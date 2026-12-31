@@ -161,6 +161,8 @@ export interface CaptureSettings {
   reel_music?: string;
   reel_logo?: boolean;
   auto_clip_single_kills?: boolean;
+  /** Checks VALORANT clips with the player's Riot session (not approved by Riot). */
+  valorant_riot_check?: boolean;
   clip_game_only?: boolean;
   valorant_min_kills?: number;
   custom_captures_dir: string;
@@ -197,7 +199,6 @@ export interface LauncherPreferences {
   close_launcher_after_launch?: boolean;
   /** Stores left open all the same. */
   launchers_kept_open?: string[];
-  usage_stats?: boolean;
   process_poll_secs: number;
   language?: AppLanguage;
   auto_update?: boolean;
@@ -236,7 +237,12 @@ export interface AppSettings {
   close_launcher_after_launch?: boolean;
   /** Stores left open all the same. */
   launchers_kept_open?: string[];
+  /** Before 2.1: only a "no" still counts. */
   usage_stats?: boolean;
+  /** The answer about the usage stats; null: not asked yet, nothing is sent. */
+  stats_consent?: boolean | null;
+  /** Looks up the time to finish games; null: not chosen (on, unless the stats were off). */
+  time_to_beat?: boolean | null;
   process_poll_secs: number;
   language?: AppLanguage;
   auto_update?: boolean;

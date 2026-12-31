@@ -281,6 +281,8 @@ export const api = {
     invoke<AppSettings>("set_wine_runner", { gameId, runner }),
   updatePreferences: (preferences: LauncherPreferences) =>
     invoke<AppSettings>("update_preferences", { preferences }),
+  setStatsConsent: (allowed: boolean) => invoke<AppSettings>("set_stats_consent", { allowed }),
+  setTimeToBeat: (enabled: boolean) => invoke<AppSettings>("set_time_to_beat", { enabled }),
   updateProfileCustomization: (profile: ProfileCustomization) =>
     invoke<AppSettings>("update_profile_customization", { profile }),
   updateDiscordSettings: (enabled: boolean, clientId: string, webhookUrl: string) =>

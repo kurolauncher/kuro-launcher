@@ -1,8 +1,9 @@
-//! Anonymous usage stats, so the team knows how many people use Kuro and what
+//! Usage stats, sent only once the player said yes (asked at the first start),
+//! so the team knows how many people use Kuro and what
 //! they play: a random id per install (no account, no name, no IP stored),
 //! the version, OS and update channel, plus game launches, play time and
-//! clips. Games kept out of the Discord status are never sent. Off with
-//! Settings → "Share anonymous usage stats". Team builds (debug or
+//! clips. Games kept out of the Discord status are never sent. Changed
+//! any time in Settings → "Share usage stats". Team builds (debug or
 //! KURO_INTERNAL) never send anything.
 //!
 //! Server: stats-worker/ (Cloudflare Worker + D1, https://stats.kurolauncher.xyz).
@@ -20,7 +21,7 @@ const ENDPOINT: &str = "https://stats.kurolauncher.xyz/v1/events";
 static LAST_ACTIVE_DAY: Mutex<String> = Mutex::new(String::new());
 
 fn enabled(app: &AppHandle) -> bool {
-    !cfg!(debug_assertions) && !crate::build_kind::internal() && load_settings(app).usage_stats
+    !cfg!(debug_assertions) && !crate::build_kind::internal() && load_settings(app).stats_allowed()
 }
 
 /// This install's random id, created on first use.
@@ -63,7 +64,7 @@ fn today() -> String {
 /// Kuro started, then "active" once a day while it keeps running (in the tray).
 pub fn start(app: &AppHandle) {
     *LAST_ACTIVE_DAY.lock().unwrap_or_else(|e| e.into_inner()) = today();
-    send(app, vec![json!({ "type": "start" })]);
+    started(app);
     let app = app.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(3600));
@@ -75,6 +76,11 @@ pub fn start(app: &AppHandle) {
             send(&app, vec![json!({ "type": "active" })]);
         }
     });
+}
+
+/// Kuro is running (also sent right after a first "yes").
+pub fn started(app: &AppHandle) {
+    send(app, vec![json!({ "type": "start" })]);
 }
 
 /// Whether a library game with this title is kept out of the Discord status.

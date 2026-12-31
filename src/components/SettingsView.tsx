@@ -54,6 +54,7 @@ import type {
 } from "../types";
 import { CorbelSwitch } from "./CorbelSwitch";
 import { api } from "../lib/tauri";
+import { askConfirm } from "./ConfirmDialog";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { LANGUAGE_OPTIONS, useI18n } from "../lib/i18n";
@@ -501,6 +502,23 @@ export function SettingsView({
     } catch (err) {
       setCaptureError(String(err));
     }
+  };
+
+  const changeValorantCheck = async (on: boolean) => {
+    const ok =
+      !on ||
+      (await askConfirm({
+        title: pick("Utiliser votre session Riot ?", "Use your Riot session?", "¿Usar tu sesión de Riot?", "Deine Riot-Sitzung verwenden?", "Użyć twojej sesji Riot?"),
+        text: pick(
+          "Après chaque partie de Valorant, Kuro utilisera votre connexion Riot pour lire l'historique de la partie et corriger vos clips. Elle n'est envoyée qu'à Riot. Riot n'a pas approuvé cet usage : on ne connaît pas de ban pour ça, mais le risque pour votre compte n'est pas nul.",
+          "After each Valorant match, Kuro will use your Riot sign-in to read the match history and correct your clips. It is only sent to Riot. Riot has not approved this: we know of no ban for it, but the risk for your account is not zero.",
+          "Tras cada partida de Valorant, Kuro usará tu sesión de Riot para leer el historial y corregir tus clips. Solo se envía a Riot. Riot no lo ha aprobado: no conocemos ningún ban por esto, pero el riesgo para tu cuenta no es nulo.",
+          "Nach jedem Valorant-Match nutzt Kuro deine Riot-Anmeldung, um den Verlauf zu lesen und deine Clips zu korrigieren. Sie wird nur an Riot gesendet. Von Riot nicht genehmigt: Uns ist kein Bann bekannt, aber das Risiko für dein Konto ist nicht null.",
+          "Po każdym meczu Valoranta Kuro użyje twojego logowania Riot, aby odczytać historię i poprawić klipy. Jest wysyłane tylko do Riot. Riot tego nie zatwierdził: nie znamy bana za to, ale ryzyko dla konta nie jest zerowe."
+        ),
+        action: pick("Activer à mes risques", "Turn on at my own risk", "Activar bajo mi riesgo", "Auf eigenes Risiko aktivieren", "Włącz na własne ryzyko"),
+      }));
+    if (ok) await applyCapturePatch({ valorant_riot_check: on });
   };
 
   const handleBrowseCapturesDir = async () => {
@@ -2008,6 +2026,30 @@ export function SettingsView({
                     />
                   </div>
 
+                  {platform?.os === "windows" && (
+                    <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-semibold text-white">
+                          {pick("Vérification précise des clips Valorant", "Precise check of Valorant clips", "Comprobación precisa de los clips de Valorant", "Genaue Prüfung der Valorant-Clips", "Dokładne sprawdzanie klipów z Valoranta")}
+                        </div>
+                        <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                          {pick(
+                            "Après la partie, Kuro compare vos clips à l'historique de Riot avec votre session Riot. Riot n'a pas approuvé cet usage : à vos risques. Sans ça, les clips marchent avec la lecture de l'écran.",
+                            "After the match, Kuro compares your clips with Riot's history, using your Riot session. Riot has not approved this: at your own risk. Without it, clips work by reading the screen.",
+                            "Tras la partida, Kuro compara tus clips con el historial de Riot usando tu sesión. Riot no lo ha aprobado: bajo tu responsabilidad. Sin esto, los clips funcionan leyendo la pantalla.",
+                            "Nach dem Match vergleicht Kuro deine Clips über deine Riot-Sitzung mit dem Verlauf von Riot. Von Riot nicht genehmigt: auf eigenes Risiko. Ohne dies funktionieren Clips über das Lesen des Bildschirms.",
+                            "Po meczu Kuro porównuje klipy z historią Riot, używając twojej sesji Riot. Riot tego nie zatwierdził: na własne ryzyko. Bez tego klipy działają dzięki odczytowi ekranu."
+                          )}
+                        </div>
+                      </div>
+                      <CorbelSwitch
+                        on={settings.capture.valorant_riot_check ?? false}
+                        label={pick("Vérification Valorant", "Valorant check", "Comprobación de Valorant", "Valorant-Prüfung", "Sprawdzanie Valoranta")}
+                        onChange={(v) => void changeValorantCheck(v)}
+                      />
+                    </div>
+                  )}
+
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-white">
@@ -3033,27 +3075,49 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {pick(
-                          "Partager des statistiques anonymes",
-                          "Share anonymous usage stats",
-                          "Compartir estadísticas anónimas",
-                          "Anonyme Nutzungsstatistiken teilen",
-                          "Udostępniaj anonimowe statystyki"
+                          "Partager des statistiques d'utilisation",
+                          "Share usage stats",
+                          "Compartir estadísticas de uso",
+                          "Nutzungsstatistiken teilen",
+                          "Udostępniaj statystyki użycia"
                         )}
                       </div>
                       <div className="text-xs text-white/50 mt-0.5 max-w-xl">
                         {pick(
-                          "Aide l'équipe à savoir combien de personnes utilisent Kuro et ce qui marche : version, système, jeux lancés, temps de jeu, clips. Aucun compte, nom, fichier ni adresse IP n'est envoyé ; juste un identifiant aléatoire.",
-                          "Helps the team know how many people use Kuro and what works: version, OS, games launched, play time, clips. No account, name, file or IP address is sent; just a random id.",
-                          "Ayuda al equipo a saber cuántas personas usan Kuro: versión, sistema, juegos iniciados, tiempo de juego, clips. Sin cuenta, nombre ni IP; solo un id aleatorio.",
-                          "Hilft dem Team zu wissen, wie viele Kuro nutzen: Version, System, gestartete Spiele, Spielzeit, Clips. Kein Konto, Name oder IP; nur eine zufällige ID.",
-                          "Pomaga zespołowi wiedzieć, ile osób używa Kuro: wersja, system, uruchomione gry, czas gry, klipy. Bez konta, nazwy ani IP; tylko losowy identyfikator."
+                          "Aide l'équipe à savoir combien de personnes utilisent Kuro et ce qui marche : version, système, pays, jeux lancés, temps de jeu, clips, liés à un identifiant aléatoire. Jamais votre nom, vos comptes, vos fichiers ni votre adresse IP. Désactivé tant que vous n'avez pas dit oui.",
+                          "Helps the team know how many people use Kuro and what works: version, OS, country, games launched, play time, clips, tied to a random id. Never your name, accounts, files or IP address. Off until you say yes.",
+                          "Ayuda al equipo a saber cuántas personas usan Kuro: versión, sistema, país, juegos iniciados, tiempo de juego, clips, con un id aleatorio. Nunca tu nombre, cuentas ni IP. Desactivado hasta que digas que sí.",
+                          "Hilft dem Team zu wissen, wie viele Kuro nutzen: Version, System, Land, gestartete Spiele, Spielzeit, Clips, mit einer zufälligen ID. Nie Name, Konten oder IP. Aus, bis du zustimmst.",
+                          "Pomaga zespołowi wiedzieć, ile osób używa Kuro: wersja, system, kraj, uruchomione gry, czas gry, klipy, z losowym identyfikatorem. Nigdy imię, konta ani IP. Wyłączone, dopóki się nie zgodzisz."
                         )}
                       </div>
                     </div>
                     <CorbelSwitch
-                      on={settings.usage_stats ?? true}
-                      label={pick("Statistiques anonymes", "Anonymous stats", "Estadísticas anónimas", "Anonyme Statistiken", "Anonimowe statystyki")}
-                      onChange={(next) => void onUpdatePreferences({ usage_stats: next })}
+                      on={settings.stats_consent === true}
+                      label={pick("Statistiques d'utilisation", "Usage stats", "Estadísticas de uso", "Nutzungsstatistiken", "Statystyki użycia")}
+                      onChange={(next) => void api.setStatsConsent(next).then(onSettingsChanged).catch(() => {})}
+                    />
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick("Temps pour finir un jeu", "Time to finish a game", "Tiempo para terminar un juego", "Zeit bis zum Ende eines Spiels", "Czas ukończenia gry")}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                        {pick(
+                          "Demandé au serveur de Kuro, qui reçoit seulement le nom du jeu ou son numéro Steam.",
+                          "Asked from Kuro's server, which only gets the game's name or its Steam id.",
+                          "Se pide al servidor de Kuro, que solo recibe el nombre del juego o su id de Steam.",
+                          "Vom Kuro-Server abgefragt, der nur den Namen des Spiels oder die Steam-ID erhält.",
+                          "Pobierany z serwera Kuro, który otrzymuje tylko nazwę gry lub jej id Steam."
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.time_to_beat ?? settings.usage_stats ?? true}
+                      label={pick("Temps pour finir un jeu", "Time to finish a game", "Tiempo para terminar un juego", "Zeit bis zum Ende eines Spiels", "Czas ukończenia gry")}
+                      onChange={(next) => void api.setTimeToBeat(next).then(onSettingsChanged).catch(() => {})}
                     />
                   </div>
 
