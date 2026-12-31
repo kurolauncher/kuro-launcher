@@ -16,7 +16,15 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-function buildSeoHead(seo, rssUrl) {
+/** hreflang entries of a page; untranslated pages only point to themselves. */
+function alternatesOf(seo) {
+  return seo.alternates ?? [
+    { hreflang: "en", href: seo.canonical },
+    { hreflang: "x-default", href: seo.canonical },
+  ];
+}
+
+function buildSeoHead(seo, rssUrl, ogLocales) {
   const title = escapeHtml(seo.title);
   const desc = escapeHtml(seo.description);
   const canonical = escapeHtml(seo.canonical);
@@ -30,8 +38,7 @@ function buildSeoHead(seo, rssUrl) {
     `<meta name="description" content="${desc}" />`,
     `<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />`,
     `<link rel="canonical" href="${canonical}" />`,
-    `<link rel="alternate" hreflang="en" href="${canonical}" />`,
-    `<link rel="alternate" hreflang="x-default" href="${canonical}" />`,
+    ...alternatesOf(seo).map((a) => `<link rel="alternate" hreflang="${a.hreflang}" href="${escapeHtml(a.href)}" />`),
     `<link rel="alternate" type="application/rss+xml" title="Kuro Blog" href="${escapeHtml(rssUrl)}" />`,
   ];
   if (seo.keywords?.length) {
@@ -40,7 +47,10 @@ function buildSeoHead(seo, rssUrl) {
   lines.push(
     `<meta property="og:type" content="${escapeHtml(seo.ogType)}" />`,
     `<meta property="og:site_name" content="Kuro Launcher" />`,
-    `<meta property="og:locale" content="en_US" />`,
+    `<meta property="og:locale" content="${ogLocales[seo.locale ?? "en"]}" />`,
+    ...(seo.alternates ? Object.keys(ogLocales).filter((l) => l !== seo.locale) : []).map(
+      (l) => `<meta property="og:locale:alternate" content="${ogLocales[l]}" />`
+    ),
     `<meta property="og:title" content="${title}" />`,
     `<meta property="og:description" content="${desc}" />`,
     `<meta property="og:url" content="${canonical}" />`,
@@ -88,26 +98,27 @@ async function main() {
   const template = fs.readFileSync(templatePath, "utf8");
 
   const entryUrl = pathToFileURL(path.join(ssrDir, "entry-server.js")).href;
-  const { render, getPrerenderRoutes, getFeedData } = await import(entryUrl);
-  const routes = getPrerenderRoutes();
+  const { render, getPrerenderRoutes, getFeedData, OG_LOCALES } = await import(entryUrl);
+  const routes = await getPrerenderRoutes();
   const feed = getFeedData();
   const rssUrl = `${feed.blog}rss.xml`;
 
   for (const route of routes) {
-    const appHtml = render(route.pathname);
-    const seoHead = buildSeoHead(route.seo, rssUrl);
+    const appHtml = await render(route.pathname);
+    const seoHead = buildSeoHead(route.seo, rssUrl, OG_LOCALES);
 
     let html = template.replace(
       /<!--seo-start-->[\s\S]*?<!--seo-end-->/,
       seoHead
     );
     html = html.replace("<!--app-html-->", appHtml);
-    if (route.outFile === "index.html") {
+    html = html.replace('<html lang="en"', `<html lang="${route.seo.locale ?? "en"}"`);
+    if (route.hero) {
       // The hero screenshot is the home page's LCP element
       html = html.replace(
         "</title>",
         `</title>
-    <link rel="preload" as="image" type="image/webp" href="${basePath}screenshots/kuro-hero.webp" fetchpriority="high" />`
+    <link rel="preload" as="image" type="image/webp" href="${basePath}screenshots/kuro-hero.webp" imagesrcset="${basePath}screenshots/kuro-hero-640.webp 640w, ${basePath}screenshots/kuro-hero-960.webp 960w, ${basePath}screenshots/kuro-hero.webp 1360w" imagesizes="(min-width: 1180px) 1056px, 92vw" fetchpriority="high" />`
       );
     }
 
@@ -127,14 +138,16 @@ async function main() {
     <loc>${escapeHtml(r.seo.canonical)}</loc>
     <lastmod>${r.lastmod}</lastmod>
     <changefreq>${r.changefreq}</changefreq>
-    <priority>${r.priority}</priority>${r.outFile === "index.html" ? homeImages : ""}
+    <priority>${r.priority}</priority>${(r.seo.alternates ?? [])
+        .map((a) => `\n    <xhtml:link rel="alternate" hreflang="${a.hreflang}" href="${escapeHtml(a.href)}" />`)
+        .join("")}${r.outFile === "index.html" ? homeImages : ""}
   </url>`
     )
     .join("\n");
   write(
     "sitemap.xml",
     `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:xhtml="http://www.w3.org/1999/xhtml">
 ${urlNodes}
 </urlset>
 `
@@ -178,8 +191,8 @@ ${items}
 > Kuro (Kuro Desktop, Kuro Launcher) is a free all-in-one PC game launcher for Windows, macOS and Linux. It gathers Steam, Epic Games, Riot Games, Battle.net, Ubisoft Connect, EA App, GOG, Xbox / Microsoft Store, Rockstar Games Launcher, RecompLauncher, Prism Launcher and local .exe games into one library, with Medal-style auto-clips, zero-copy GPU instant replay, Kuro Boost, playtime stats and Discord Rich Presence. Built with Tauri v2 and Rust (~45 MB of RAM).
 
 - Website: ${feed.home}
-- Download: https://github.com/blasteur1916/kuro-launcher/releases/latest
-- Source code: https://github.com/blasteur1916/kuro-launcher
+- Download: https://github.com/Kurolauncher/kuro-launcher/releases/latest
+- Source code: https://github.com/Kurolauncher/kuro-launcher
 
 ## FAQ
 
@@ -246,7 +259,13 @@ https://:version.:project.pages.dev/*
   Cache-Control: public, max-age=31536000, immutable
 
 /screenshots/*
-  Cache-Control: public, max-age=604800
+  Cache-Control: public, max-age=2592000
+
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/.well-known/traffic-advice
+  Content-Type: application/trafficadvice+json
 
 /blog/rss.xml
   Content-Type: application/rss+xml; charset=utf-8
@@ -254,13 +273,15 @@ https://:version.:project.pages.dev/*
   );
 
   // Cloudflare Pages redirects: one-click installers, counted in Cloudflare analytics as /download/*
-  const latest = "https://github.com/blasteur1916/kuro-launcher/releases/latest/download";
+  const latest = "https://github.com/Kurolauncher/kuro-launcher/releases/latest/download";
   write(
     "_redirects",
     `/download/windows ${latest}/Kuro-Windows-Setup.exe 302
 /download/macos ${latest}/Kuro-macOS.dmg 302
 /download/linux ${latest}/Kuro-Linux.AppImage 302
-/download https://github.com/blasteur1916/kuro-launcher/releases/latest 302
+/download https://github.com/Kurolauncher/kuro-launcher/releases/latest 302
+/blog/all-games /blog/all-games-one-launcher/ 301
+/about / 301
 `
   );
 
@@ -279,6 +300,13 @@ https://:version.:project.pages.dev/*
   ico.writeUInt32LE(22, 18); // image data offset
   fs.writeFileSync(path.join(distDir, "favicon.ico"), Buffer.concat([ico, png]));
   console.log("Generated: favicon.ico");
+
+  // Old iOS and some crawlers ask for the precomposed name only
+  fs.copyFileSync(path.join(distDir, "apple-touch-icon.png"), path.join(distDir, "apple-touch-icon-precomposed.png"));
+
+  // Lets Chrome's private prefetch proxy preload the site from Google results
+  write(".well-known/traffic-advice", `[{"user_agent":"prefetch-proxy","fraction":1.0}]
+`);
 
   // Styled 404 page (served by both GitHub Pages and Cloudflare Pages)
   write(

@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { motion, animate, useMotionValue, useTransform } from "framer-motion";
-import { Clock3, Flame, Gamepad2, Sparkles, Trophy } from "lucide-react";
+import { Clock3, Flame, Gamepad2, Sparkles, Trophy } from "./icons";
 import type { AccentPalette, Game, GameSource, PlaySession, PlaytimeAnalytics } from "../types";
+import { paletteHeat, paletteSeries } from "../lib/palette";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
 import { fallbackArt } from "../lib/fallbackArt";
 import {
@@ -16,28 +17,13 @@ import { sumDaysInWindow } from "../lib/playtime";
 const EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 const BACK: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
-const PALETTE_HEX: Record<
-  AccentPalette,
-  [string, string, string, string, string]
-> = {
-  mono: ["#ffffff", "#d4d4d8", "#a1a1aa", "#71717a", "#52525b"],
-  ocean: ["#56a3d9", "#9cd3f8", "#38bdf8", "#818cf8", "#22d3ee"],
-  sage: ["#8fd1ad", "#c9e8d3", "#56a07b", "#ece2a8", "#a9dcc6"],
-  amber: ["#f6c96c", "#fde68a", "#d69429", "#fb923c", "#f59e0b"],
+/** `hex` (#rrggbb) at `alpha`; with mono's #ffffff it's the old rgba(255,255,255,a). */
+const tint = (hex: string, alpha: number) => {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
 };
 
-const HEAT_PALETTES: Record<AccentPalette, [string, string, string, string, string]> = {
-  mono: [
-    "rgba(255,255,255,0.06)",
-    "rgba(255,255,255,0.16)",
-    "rgba(255,255,255,0.34)",
-    "rgba(255,255,255,0.62)",
-    "rgba(255,255,255,0.92)",
-  ],
-  ocean: ["rgba(255,255,255,0.06)", "#1d4e73", "#2b73a8", "#56a3d9", "#9cd3f8"],
-  sage: ["rgba(255,255,255,0.06)", "#1f4b38", "#2f6b4f", "#56a07b", "#96dbb6"],
-  amber: ["rgba(255,255,255,0.06)", "#664410", "#9c6818", "#d69429", "#f6c96c"],
-};
+
 
 export function AnimatedCount({
   value,
@@ -97,9 +83,9 @@ export function sumDaysRange(
   if (!dailyMap) return 0;
   const now = new Date();
   const todayUtc = Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate()
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
   );
   const startMs = todayUtc - startDaysAgo * 86_400_000;
   const endMs = todayUtc - endDaysAgo * 86_400_000;
@@ -119,9 +105,9 @@ export function getDailySeries(
 ): number[] {
   const now = new Date();
   const todayUtc = Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate()
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
   );
   const out: number[] = [];
   for (let i = daysBack - 1; i >= 0; i -= 1) {
@@ -172,7 +158,7 @@ export function ActivityKpiGrid({
   palette: AccentPalette;
 }) {
   const { pick, lang } = useI18n();
-  const colors = PALETTE_HEX[palette];
+  const colors = paletteSeries(palette);
   const uid = useId().replace(/:/g, "");
 
   const [hoveredBar3, setHoveredBar3] = useState<number | null>(null);
@@ -348,18 +334,18 @@ export function ActivityKpiGrid({
                     }`}
                   >
                     <motion.div
-                      initial={{ height: 0 }}
-                      animate={{ height: `${hPct}%` }}
+                      initial={{ y: "100%" }}
+                      animate={{ y: `${100 - hPct}%` }}
                       transition={{
                         duration: 0.5,
                         ease: EXPO,
                         delay: idx * 0.05,
                       }}
-                      className="w-full rounded-full transition-colors duration-150"
+                      className="w-full h-full rounded-full transition-colors duration-150"
                       style={{
                         background: isHighlighted
                           ? colors[0]
-                          : "rgba(255,255,255,0.24)",
+                          : tint(colors[0], 0.24),
                       }}
                     />
                   </div>
@@ -630,20 +616,20 @@ export function ActivityKpiGrid({
                     }`}
                   >
                     <motion.div
-                      initial={{ height: 0 }}
-                      animate={{ height: `${pct}%` }}
+                      initial={{ y: "100%" }}
+                      animate={{ y: `${100 - pct}%` }}
                       transition={{
                         duration: 0.55,
                         ease: EXPO,
                         delay: idx * 0.03,
                       }}
-                      className="w-full rounded-full transition-colors duration-150"
+                      className="w-full h-full rounded-full transition-colors duration-150"
                       style={{
                         background: isHighlighted
                           ? colors[0]
                           : hoveredTopGame !== null
-                            ? "rgba(255,255,255,0.16)"
-                            : "rgba(255,255,255,0.28)",
+                            ? tint(colors[0], 0.16)
+                            : tint(colors[0], 0.28),
                       }}
                     />
                   </div>
@@ -676,7 +662,7 @@ export function ActivityPerformanceGauge({
 }) {
   const { pick } = useI18n();
   const uid = useId().replace(/:/g, "");
-  const colors = PALETTE_HEX[palette];
+  const colors = paletteSeries(palette);
 
   const [focusMetric, setFocusMetric] = useState<"all" | "regularity" | "volume">(
     "all"
@@ -893,9 +879,9 @@ export function ActivityPerformanceGauge({
                     y2={tk.y2}
                     stroke={
                       isTickHot
-                        ? "#ffffff"
+                        ? colors[0]
                         : tk.active
-                          ? "rgba(255,255,255,0.68)"
+                          ? tint(colors[0], 0.68)
                           : "rgba(255,255,255,0.16)"
                     }
                     strokeWidth={isTickHot ? 2.4 : tk.major ? 1.6 : 1.1}
@@ -999,7 +985,7 @@ export function ActivityPerformanceGauge({
             }
             className={`px-3 py-1 rounded-full text-[11px] font-medium border transition ${
               focusMetric === "regularity"
-                ? "bg-white text-zinc-950 border-white"
+                ? "bg-accent text-zinc-950 border-white"
                 : "bg-white/[0.06] hover:bg-white/[0.12] text-white/80 border-white/10"
             }`}
           >
@@ -1016,7 +1002,7 @@ export function ActivityPerformanceGauge({
             }
             className={`px-3 py-1 rounded-full text-[11px] font-medium border transition ${
               focusMetric === "volume"
-                ? "bg-white text-zinc-950 border-white"
+                ? "bg-accent text-zinc-950 border-white"
                 : "bg-white/[0.06] hover:bg-white/[0.12] text-white/80 border-white/10"
             }`}
           >
@@ -1064,7 +1050,7 @@ export function PerGameInteractiveChart({
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [pinnedIdx, setPinnedIdx] = useState<number>(0);
 
-  const colors = PALETTE_HEX[palette];
+  const colors = paletteSeries(palette);
 
   const rows = useMemo(() => {
     return games
@@ -1230,7 +1216,7 @@ export function PerGameInteractiveChart({
                     y1="0"
                     x2="0"
                     y2="6"
-                    stroke="rgba(255,255,255,0.22)"
+                    stroke={tint(colors[0], 0.22)}
                     strokeWidth="2"
                   />
                 </pattern>
@@ -1275,12 +1261,12 @@ export function PerGameInteractiveChart({
                     <div className="relative w-full max-w-[42px] h-40 rounded-full bg-white/[0.04] overflow-hidden flex items-end">
                       <motion.div
                         initial={false}
-                        animate={{ height: `${barPct}%` }}
+                        animate={{ y: `${100 - barPct}%` }}
                         transition={{
                           duration: 0.45,
                           ease: EXPO,
                         }}
-                        className="relative w-full rounded-full overflow-hidden"
+                        className="relative w-full h-full rounded-full overflow-hidden"
                         style={{
                           background: isActive
                             ? `linear-gradient(180deg, ${colors[0]} 0%, ${colors[2]} 100%)`
@@ -1357,9 +1343,9 @@ export function PerGameInteractiveChart({
                     <div className="h-[3px] w-full rounded-full bg-white/[0.06] overflow-hidden">
                       <motion.div
                         initial={false}
-                        animate={{ width: `${barPct}%` }}
+                        animate={{ x: `${barPct - 100}%` }}
                         transition={{ duration: 0.42, ease: EXPO }}
-                        className="h-full rounded-full"
+                        className="h-full w-full rounded-full"
                         style={{ background: colors[i % colors.length] }}
                       />
                     </div>
@@ -1402,7 +1388,7 @@ export function PlaytimeByHourHeatmap({
   const { pick, lang } = useI18n();
   const weekdayLabels = WEEKDAY_LABELS_BY_LANG[lang];
   const daypartLabels = DAYPART_LABELS_BY_LANG[lang];
-  const heatColors = HEAT_PALETTES[palette];
+  const heatColors = paletteHeat(palette);
   const [hovered, setHovered] = useState<{
     r: number;
     c: number;
@@ -1521,7 +1507,7 @@ export function StorageBreakdownDonut({
   palette: AccentPalette;
 }) {
   const { pick } = useI18n();
-  const colors = PALETTE_HEX[palette];
+  const colors = paletteSeries(palette);
   const [focusIdx, setFocusIdx] = useState<number>(-1);
 
   const { parts, totalBytes } = useMemo(() => {
@@ -1818,7 +1804,7 @@ export function MonthlyWrappedCard({
 }) {
   const { pick, lang, locale } = useI18n();
   const [monthOffset, setMonthOffset] = useState<0 | -1>(0);
-  const colors = PALETTE_HEX[palette];
+  const colors = paletteSeries(palette);
 
   const currentMonth = useMemo(() => monthKeyOffset(monthOffset, locale), [monthOffset, locale]);
   const prevMonth = useMemo(() => monthKeyOffset(monthOffset - 1, locale), [monthOffset, locale]);
@@ -1975,7 +1961,7 @@ export function MonthlyWrappedCard({
               onClick={() => setMonthOffset(off)}
               className={`px-3 h-7 rounded-full text-[11px] font-medium transition ${
                 monthOffset === off
-                  ? "bg-white text-zinc-950 font-semibold"
+                  ? "bg-accent text-zinc-950 font-semibold"
                   : "text-white/65 hover:text-white"
               }`}
             >
@@ -2046,10 +2032,10 @@ export function MonthlyWrappedCard({
                 </div>
                 <div className="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
                   <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${Math.min(100, Math.max(8, wrapped.topPct))}%` }}
+                    initial={{ x: "-100%" }}
+                    animate={{ x: `${Math.min(100, Math.max(8, wrapped.topPct)) - 100}%` }}
                     transition={{ duration: 0.55, ease: EXPO }}
-                    className="h-full rounded-full"
+                    className="h-full w-full rounded-full"
                     style={{ background: colors[0] }}
                   />
                 </div>
@@ -2122,14 +2108,14 @@ export function MonthlyWrappedCard({
                       </div>
                       <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
                         <motion.div
-                          initial={{ width: 0 }}
-                          animate={{ width: `${wPct}%` }}
+                          initial={{ x: "-100%" }}
+                          animate={{ x: `${wPct - 100}%` }}
                           transition={{
                             duration: 0.5,
                             delay: idx * 0.06,
                             ease: EXPO,
                           }}
-                          className="h-full rounded-full"
+                          className="h-full w-full rounded-full"
                           style={{
                             background: colors[idx % colors.length],
                           }}

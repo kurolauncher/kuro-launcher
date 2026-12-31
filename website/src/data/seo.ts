@@ -6,8 +6,11 @@ import {
   getTagById,
   type TagId,
 } from "./blogTags";
-import { HOME_FAQ } from "./faq";
+import { en, type Messages } from "../i18n/en";
+import type { PrivacyText } from "../privacy";
+import { LOCALES, isLocale, type Locale } from "../i18n/locales";
 import { KURO_LINKS } from "./kuroData";
+import buildData from "./build-data.json";
 
 /**
  * Canonical origin. Every build (Cloudflare or the GitHub Pages mirror) points
@@ -20,7 +23,8 @@ export const SITE_ORIGIN: string = (
 export const BASE_PATH: string = import.meta.env.BASE_URL || "/kuro-launcher/";
 
 export const SITE_NAME = "Kuro";
-export const SOFTWARE_VERSION = "2.0.0";
+/** Latest stable release, read from GitHub at build time (scripts/build-data.mjs). */
+export const SOFTWARE_VERSION: string = buildData.version;
 
 /** Absolute canonical URL for a root-relative path ("" = home). */
 export function absoluteUrl(path = ""): string {
@@ -28,7 +32,8 @@ export function absoluteUrl(path = ""): string {
 }
 
 export type RouteView =
-  | { kind: "home" }
+  | { kind: "home"; locale: Locale }
+  | { kind: "privacy"; locale: Locale }
   | { kind: "blog" }
   | { kind: "tag"; tag: TagId }
   | { kind: "article"; id: ArticleId };
@@ -38,9 +43,13 @@ export function getBasePrefix(): string {
   return base.endsWith("/") ? base : `${base}/`;
 }
 
-export function getHomeHref(hash?: string): string {
-  const prefix = getBasePrefix();
+export function getHomeHref(hash?: string, locale: Locale = "en"): string {
+  const prefix = locale === "en" ? getBasePrefix() : `${getBasePrefix()}${locale}/`;
   return hash ? `${prefix}${hash}` : prefix;
+}
+
+export function getPrivacyHref(locale: Locale = "en"): string {
+  return `${getHomeHref(undefined, locale)}privacy/`;
 }
 
 export function getBlogHref(): string {
@@ -74,7 +83,13 @@ export function parseRoutePath(pathname: string): RouteView {
   }
   rel = rel.replace(/\/+$/, "").replace(/^index\.html$/, "");
 
-  if (!rel) return { kind: "home" };
+  if (!rel) return { kind: "home", locale: "en" };
+  if (isLocale(rel)) return { kind: "home", locale: rel };
+  if (rel === "privacy") return { kind: "privacy", locale: "en" };
+  if (rel.endsWith("/privacy")) {
+    const locale = rel.slice(0, -"/privacy".length);
+    if (isLocale(locale)) return { kind: "privacy", locale };
+  }
   if (rel === "blog") return { kind: "blog" };
   if (rel.startsWith("blog/tag/")) {
     const tag = getTagById(rel.slice("blog/tag/".length) as TagId);
@@ -86,7 +101,7 @@ export function parseRoutePath(pathname: string): RouteView {
     if (match) return { kind: "article", id: match.id };
     return { kind: "blog" };
   }
-  return { kind: "home" };
+  return { kind: "home", locale: "en" };
 }
 
 export interface PageSeo {
@@ -94,6 +109,10 @@ export interface PageSeo {
   title: string;
   description: string;
   canonical: string;
+  /** Page language, English when omitted */
+  locale?: Locale;
+  /** The same page in other languages (hreflang) */
+  alternates?: { hreflang: string; href: string }[];
   ogType: "website" | "article";
   ogImage: string;
   ogImageAlt: string;
@@ -107,6 +126,44 @@ export interface PageSeo {
     tags: string[];
   };
   jsonLd: Record<string, unknown>;
+}
+
+const homeUrl = (locale: Locale) => absoluteUrl(locale === "en" ? "" : `${locale}/`);
+
+const alternates = (url: (locale: Locale) => string) => [
+  ...LOCALES.map((l) => ({ hreflang: l as string, href: url(l) })),
+  { hreflang: "x-default", href: url("en") },
+];
+const HOME_ALTERNATES = alternates(homeUrl);
+
+const privacyUrl = (locale: Locale) => `${homeUrl(locale)}privacy/`;
+
+export function getPrivacySeo(locale: Locale, text: PrivacyText): PageSeo {
+  const canonical = privacyUrl(locale);
+  return {
+    routePath: locale === "en" ? "/privacy/" : `/${locale}/privacy/`,
+    title: text.seoTitle,
+    description: text.seoDescription,
+    canonical,
+    locale,
+    alternates: alternates(privacyUrl),
+    ogType: "website",
+    ogImage: COVER_IMAGE.url,
+    ogImageAlt: COVER_IMAGE.alt,
+    ogImageWidth: COVER_IMAGE.width,
+    ogImageHeight: COVER_IMAGE.height,
+    keywords: [],
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "WebPage",
+      "@id": `${canonical}#webpage`,
+      url: canonical,
+      name: text.seoTitle,
+      description: text.seoDescription,
+      inLanguage: locale,
+      isPartOf: { "@id": WEBSITE_ID },
+    },
+  };
 }
 
 const COVER_IMAGE = {
@@ -152,19 +209,18 @@ const WEBSITE = {
 const SOFTWARE_APP = {
   "@type": "SoftwareApplication",
   "@id": SOFTWARE_ID,
-  name: "Kuro Desktop",
-  alternateName: "Kuro Launcher",
+  name: "Kuro Launcher",
+  alternateName: "Kuro Desktop",
   applicationCategory: "GameApplication",
   applicationSubCategory: "Game launcher",
   operatingSystem: "Windows 10, Windows 11, macOS, Linux",
   softwareVersion: SOFTWARE_VERSION,
   isAccessibleForFree: true,
   license: "https://polyformproject.org/licenses/noncommercial/1.0.0/",
-  description:
-    "Free, lightweight PC game launcher built with Tauri v2 (Rust) for Windows, macOS and Linux: every store in one library, Medal-style auto-clips, zero-copy GPU instant replay, Kuro Boost, playtime stats and Discord Rich Presence.",
+  description: en.seo.softwareDescription,
   featureList: [
-    "Unified library: Steam, Epic Games, Riot Games, Battle.net, Ubisoft Connect, EA App, GOG, Xbox / Microsoft Store, Rockstar Games Launcher, RecompLauncher, Prism Launcher and local .exe games",
-    "Automatic clips: VALORANT kill feed, Counter-Strike 2, Dota 2 and League of Legends multi-kills",
+    "Unified library: Steam, Epic Games, Riot Games, Battle.net, Ubisoft Connect, EA App, GOG, Xbox / Microsoft Store, Rockstar Games Launcher, Roblox, RecompLauncher, Prism Launcher and local .exe games",
+    "Automatic clips: Fortnite Victory Royale, VALORANT kill feed, Counter-Strike 2, Dota 2 and League of Legends multi-kills",
     "Zero-copy GPU instant replay (NVENC, AMF, Quick Sync)",
     "Kuro Boost: dedicated GPU, high-performance power plan, background apps held back",
     "Playtime stats, activity heatmap and monthly Wrapped",
@@ -258,15 +314,18 @@ function articleSummaryNode(a: BlogArticle) {
   };
 }
 
-export function getPageSeo(route: RouteView): PageSeo {
+/** `t` is only used by the home page, the one page that is translated. */
+export function getPageSeo(route: Exclude<RouteView, { kind: "privacy" }>, t: Messages = en): PageSeo {
   if (route.kind === "home") {
-    const canonical = absoluteUrl();
+    const { locale } = route;
+    const canonical = homeUrl(locale);
     return {
-      routePath: "/",
-      title: "Kuro Launcher: Free All-in-One PC Game Launcher & Auto-Clips",
-      description:
-        "Every game from Steam, Epic, Riot, Battle.net, Xbox, GOG, EA & Ubisoft in one free launcher for Windows, macOS & Linux, with auto-clips, GPU replay & FPS boost.",
+      routePath: locale === "en" ? "/" : `/${locale}/`,
+      title: t.seo.title,
+      description: t.seo.description,
       canonical,
+      locale,
+      alternates: HOME_ALTERNATES,
       ogType: "website",
       ogImage: COVER_IMAGE.url,
       ogImageAlt: COVER_IMAGE.alt,
@@ -278,17 +337,17 @@ export function getPageSeo(route: RouteView): PageSeo {
         "@graph": [
           ORGANIZATION,
           WEBSITE,
-          SOFTWARE_APP,
+          { ...SOFTWARE_APP, description: t.seo.softwareDescription },
           {
             "@type": ["WebPage", "FAQPage"],
             "@id": `${canonical}#webpage`,
             url: canonical,
-            name: "Kuro Launcher: Free All-in-One PC Game Launcher & Auto-Clips",
+            name: t.seo.title,
             isPartOf: { "@id": WEBSITE_ID },
             about: { "@id": SOFTWARE_ID },
             primaryImageOfPage: { "@type": "ImageObject", url: COVER_IMAGE.url },
-            inLanguage: "en",
-            mainEntity: HOME_FAQ.map((f) => ({
+            inLanguage: locale,
+            mainEntity: t.faq.items.map((f) => ({
               "@type": "Question",
               name: f.question,
               acceptedAnswer: { "@type": "Answer", text: f.answer },

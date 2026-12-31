@@ -1,6 +1,16 @@
 export type UpdateChannel = "stable" | "dev";
 
-export type AccentPalette = "mono" | "ocean" | "sage" | "amber";
+/** A Roblox game saved in the library (starts straight into it). */
+export interface RobloxExperience {
+  place_id: number;
+  universe_id: number;
+  name: string;
+  icon_url: string;
+  thumb_url: string;
+}
+
+/** A preset palette or any "#rrggbb" color chosen in Settings → Appearance. */
+export type AccentPalette = "mono" | "ocean" | "sage" | "amber" | `#${string}`;
 export type GlassIntensity = "subtle" | "normal" | "strong";
 export type HeroVignette = "light" | "normal" | "dark";
 export type LibrarySortMode = "recent" | "playtime" | "name" | "size";
@@ -17,12 +27,23 @@ export type GameSource =
   | "gog"
   | "xbox"
   | "roblox"
+  | "cartridges"
   | "hoyo"
+  | "kurogames"
+  | "retrac"
+  | "amazon"
+  | "itch"
+  | "humble"
+  | "wargaming"
+  | "plarium"
+  | "legacygames"
+  | "battlestate"
   | "prism"
   | "curseforge"
   | "modrinth"
   | "oneclient"
   | "norisk"
+  | "horizon"
   | "atlauncher"
   | "gdlauncher"
   | "mcclient"
@@ -68,6 +89,13 @@ export interface Game {
   tag: string;
 }
 
+/** `launch-stage` events, see launch_stage.rs. */
+export interface LaunchStage {
+  id: string;
+  phase: "waiting" | "client" | "starting" | "done";
+  launcher: string | null;
+}
+
 export interface CustomGame {
   id: string;
   name: string;
@@ -75,6 +103,16 @@ export interface CustomGame {
   hero_url: string | null;
   cover_url: string | null;
   last_played: number;
+  /** Linux: runner for a Windows .exe; null = the default one. */
+  runner?: string | null;
+}
+
+/** Something that can run a Windows .exe on Linux (see src-tauri/src/wine_runners.rs). */
+export interface WineRunner {
+  id: string;
+  name: string;
+  kind: "umu" | "wine" | "proton";
+  path: string | null;
 }
 
 export interface GameDetails {
@@ -107,8 +145,7 @@ export interface CaptureSettings {
   quality: "low" | "medium" | "high";
   resolution: "native" | "1440p" | "1080p" | "720p";
   include_cursor: boolean;
-  auto_start_replay: boolean;
-  auto_record_on_game: boolean;
+  record_without_game: boolean;
   auto_clip_achievements: boolean;
   auto_clip_cs2_gsi: boolean;
   auto_clip_dota2_gsi: boolean;
@@ -116,13 +153,30 @@ export interface CaptureSettings {
   auto_clip_lol_api: boolean;
   auto_clip_cooldown_secs: number;
   sound_feedback: boolean;
+  voice_commands?: boolean;
+  auto_clip_fortnite?: boolean;
+  /** Kuro Reel: made by itself once the game closes. */
+  reel_auto?: boolean;
+  /** Music file of the reels ("" = the game's sound alone). */
+  reel_music?: string;
+  reel_logo?: boolean;
+  auto_clip_single_kills?: boolean;
+  /** Checks VALORANT clips with the player's Riot session (not approved by Riot). */
+  valorant_riot_check?: boolean;
+  clip_game_only?: boolean;
+  valorant_min_kills?: number;
   custom_captures_dir: string;
   audio_device: string;
   mic_device: string;
   mic_noise_suppression: boolean;
+  /** PC sound and microphone also on their own tracks. */
+  separate_audio?: boolean;
+  /** Windows: the game alone, not Discord or music. */
+  game_sound_only?: boolean;
   max_storage_gb: number;
   overlay_enabled: boolean;
   overlay_position: OverlayPosition;
+  clips_enabled: boolean;
 }
 
 export interface LauncherPreferences {
@@ -137,7 +191,14 @@ export interface LauncherPreferences {
   reduced_motion: boolean;
   default_sort: LibrarySortMode;
   hide_unplayed_quick: boolean;
+  hover_select?: boolean;
   minimize_on_launch: boolean;
+  /** Kuro stays in front until the game is there. */
+  launch_screen?: boolean;
+  close_to_tray?: boolean;
+  close_launcher_after_launch?: boolean;
+  /** Stores left open all the same. */
+  launchers_kept_open?: string[];
   process_poll_secs: number;
   language?: AppLanguage;
   auto_update?: boolean;
@@ -168,21 +229,45 @@ export interface AppSettings {
   reduced_motion: boolean;
   default_sort: LibrarySortMode;
   hide_unplayed_quick: boolean;
+  hover_select?: boolean;
   minimize_on_launch: boolean;
+  /** Kuro stays in front until the game is there. */
+  launch_screen?: boolean;
+  close_to_tray?: boolean;
+  close_launcher_after_launch?: boolean;
+  /** Stores left open all the same. */
+  launchers_kept_open?: string[];
+  /** Before 2.1: only a "no" still counts. */
+  usage_stats?: boolean;
+  /** The answer about the usage stats; null: not asked yet, nothing is sent. */
+  stats_consent?: boolean | null;
+  /** Looks up the time to finish games; null: not chosen (on, unless the stats were off). */
+  time_to_beat?: boolean | null;
   process_poll_secs: number;
   language?: AppLanguage;
   auto_update?: boolean;
   update_channel?: UpdateChannel;
   custom_heroes: Record<string, string>;
   custom_covers?: Record<string, string>;
+  custom_logos?: Record<string, string>;
+  roblox_experiences?: RobloxExperience[];
+  home_hidden?: string[];
+  home_shown?: string[];
+  discord_hidden?: string[];
+  discord_shown?: string[];
   capture: CaptureSettings;
   boost?: BoostSettings;
   game_boost_profiles?: Record<string, string>;
   game_launch_args?: Record<string, string>;
   enabled_plugins?: string[];
+  enabled_user_plugins?: string[];
+  default_runner?: string;
   gamepad_enabled?: boolean;
   gamepad_home_shortcut?: boolean;
   collections?: GameCollection[];
+  dev_theme?: string;
+  dev_themes_unlocked?: boolean;
+  dev_theme_options?: Record<string, boolean>;
 }
 
 export interface SteamProfile {
@@ -236,6 +321,17 @@ export interface CaptureItem {
   pinned: boolean;
   custom_title: string | null;
   markers: ClipMarker[];
+  /** Set when the markers are exact: the clip can go in a Kuro Reel. */
+  footage_start?: number | null;
+}
+
+export interface CaptureTest {
+  encoder: string;
+  video: "ok" | "black";
+  /** The game's sound alone, not the whole PC's. */
+  game_sound: boolean;
+  sound: "ok" | "silent" | "missing" | "off";
+  mic: "ok" | "missing" | "off";
 }
 
 export interface ReplayStatus {
@@ -251,6 +347,11 @@ export interface ReplayStatus {
   audio_active: boolean;
   mic_active: boolean;
   audio_device: string;
+  /** Recording without the sound that was asked for. */
+  audio_missing: boolean;
+  clips_enabled: boolean;
+  /** Started by hand, without a game. */
+  manual: boolean;
   active_game: string | null;
   last_error: string | null;
   last_event: string | null;
@@ -310,7 +411,6 @@ export interface BoostSettings {
   cpu_sets_optimization: boolean;
   eco_qos_background: boolean;
   pro_balance_dynamic: boolean;
-  high_res_timer: boolean;
   directx_gpu_optimizations: boolean;
   trim_ram_on_launch: boolean;
   throttle_background_apps: boolean;
@@ -345,9 +445,6 @@ export interface BoostStatus {
   game_mode_enabled: boolean;
   hags_enabled: boolean;
   last_boost_summary: string;
-  optimization_score: number;
-  timer_resolution_ms: number;
-  timer_boost_active: boolean;
   direct_flip_enabled: boolean;
   mouse_accel_disabled: boolean;
   eco_qos_apps_count: number;
@@ -365,7 +462,38 @@ export interface CacheCleanResult {
   sources_cleaned: string[];
 }
 
-export type ViewMode = "hero" | "library" | "captures" | "settings";
+/** Built-in pages, plus `plugin:<plugin id>/<tab id>` for tabs added by community plugins. */
+export type ViewMode = "hero" | "library" | "catalog" | "captures" | "downloads" | "settings" | `plugin:${string}`;
+
+/** A community plugin folder (see src-tauri/src/user_plugins.rs). */
+export interface UserPluginInfo {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  kind: "extension" | "overhaul";
+  api: number;
+  homepage: string | null;
+  dir: string;
+  enabled: boolean;
+  error: string | null;
+  /** Present when the plugin ships a Rust crate. */
+  native: NativePluginStatus | null;
+}
+
+export interface NativePluginStatus {
+  crate_dir: string;
+  binary: string;
+  built: boolean;
+  running: boolean;
+}
+
+export interface UserPluginSource {
+  id: string;
+  code: string;
+  style: string | null;
+}
 
 export interface PluginInfo {
   id: string;
@@ -384,7 +512,6 @@ export interface PlatformInfo {
   os: "windows" | "macos" | "linux";
   launchers: GameSource[];
   hyperboost: boolean;
-  timer_resolution: boolean;
   directx: boolean;
   windows_game_mode: boolean;
   game_dvr: boolean;

@@ -45,6 +45,16 @@ pub async fn check_update(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateInfo>, String> {
+    // Run from the source (`tauri dev`): the update would install the published
+    // Kuro and open it in place of the version being tested.
+    if tauri::is_dev() {
+        return Ok(None);
+    }
+    // A team build would "update" itself to the public Dev build and lose
+    // its internal features: it never updates on its own.
+    if crate::build_kind::internal() {
+        return Ok(None);
+    }
     let channel = crate::storage::load_settings(&app).update_channel;
     let dev = channel == "dev";
     let endpoint = if dev { DEV_ENDPOINT } else { STABLE_ENDPOINT };

@@ -353,17 +353,41 @@ fn clean_exe_path(raw: &str) -> Option<String> {
     }
 }
 
+/// Real size of a game folder (every file, all levels). Walking a big game
+/// takes a moment, so results are kept for 10 minutes: library refreshes
+/// stay instant.
 fn dir_size_quick(dir: &Path) -> u64 {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
-    };
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Instant, u64)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((at, size)) = cache.lock().ok().and_then(|c| c.get(dir).copied()) {
+        if at.elapsed() < Duration::from_secs(600) {
+            return size;
+        }
+    }
     let mut sum = 0u64;
-    for e in entries.flatten().take(40) {
-        if let Ok(meta) = e.metadata() {
-            if meta.is_file() {
-                sum = sum.saturating_add(meta.len());
+    let mut files = 0u32;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&d) else { continue };
+        for e in entries.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                stack.push(e.path());
+            } else if ft.is_file() {
+                sum = sum.saturating_add(e.metadata().map(|m| m.len()).unwrap_or(0));
+                files += 1;
             }
         }
+        // Safety net for pathological folders.
+        if files > 400_000 {
+            break;
+        }
+    }
+    if let Ok(mut c) = cache.lock() {
+        c.insert(dir.to_path_buf(), (Instant::now(), sum));
     }
     sum
 }
@@ -1465,7 +1489,8 @@ fn launch_recomp_game(appid: &str, exe_path: Option<&str>, extra: &[&str]) -> Re
         }
         c
     };
-    cmd.args(extra)
+    crate::platform::host_env(&mut cmd)
+        .args(extra)
         .spawn()
         .map(|_| ())
         .map_err(|e| crate::tr!("Impossible de lancer le recomp: {e}", "Couldn't start the recomp: {e}"))
@@ -2083,6 +2108,28 @@ fn hoyo_registry_installs() -> Vec<(String, String)> {
     out
 }
 
+fn hoyo_game(prefix: &str, slug: &str, name: &str, dir: &Path, exe: &Path, art: &std::collections::HashMap<String, HoyoArt>) -> Game {
+    let a = art.get(prefix).cloned().unwrap_or_default();
+    Game {
+        id: format!("hoyo_{slug}"),
+        appid: Some(slug.to_string()),
+        name: name.to_string(),
+        source: "hoyo".to_string(),
+        size_on_disk: dir_size_quick(dir),
+        last_played: 0,
+        playtime_minutes: 0,
+        playtime_2weeks_minutes: 0,
+        exe_path: Some(exe.to_string_lossy().to_string()),
+        install_dir: Some(dir.to_string_lossy().to_string()),
+        hero_url: a.background.clone(),
+        logo_url: a.logo,
+        cover_url: a.background,
+        icon_url: a.icon,
+        is_favorite: false,
+        tag: "HoYoverse".to_string(),
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn scan_hoyo_games() -> Vec<Game> {
     let art = hoyo_art_cache().lock().map(|c| c.clone()).unwrap_or_default();
@@ -2096,57 +2143,242 @@ fn scan_hoyo_games() -> Vec<Game> {
         if !seen.insert(dir.to_ascii_lowercase()) {
             continue;
         }
-        let a = art.get(prefix).cloned().unwrap_or_default();
-        out.push(Game {
-            id: format!("hoyo_{slug}"),
-            appid: Some(slug.to_string()),
-            name: name.to_string(),
-            source: "hoyo".to_string(),
-            size_on_disk: dir_size_quick(root),
-            last_played: 0,
-            playtime_minutes: 0,
-            playtime_2weeks_minutes: 0,
-            exe_path: Some(exe.to_string_lossy().to_string()),
-            install_dir: Some(dir),
-            hero_url: a.background.clone(),
-            logo_url: a.logo,
-            cover_url: a.background,
-            icon_url: a.icon,
-            is_favorite: false,
-            tag: "HoYoverse".to_string(),
-        });
+        out.push(hoyo_game(prefix, slug, name, root, &exe, &art));
     }
     out
 }
 
-#[cfg(not(target_os = "windows"))]
+/// Linux: games installed through the an-anime-team launchers.
+#[cfg(target_os = "linux")]
+fn scan_hoyo_games() -> Vec<Game> {
+    let art = hoyo_art_cache().lock().map(|c| c.clone()).unwrap_or_default();
+    HOYO_GAMES
+        .iter()
+        .filter_map(|(prefix, slug, name, exes)| {
+            let launcher = crate::an_anime::launcher_for(slug)?;
+            let (dir, exe) = crate::an_anime::find_install(launcher, exes)?;
+            Some(hoyo_game(prefix, slug, name, &dir, &exe, &art))
+        })
+        .collect()
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 fn scan_hoyo_games() -> Vec<Game> {
     Vec::new()
 }
 
-/// HoYoverse games ask for administrator rights (anti-cheat): `start` goes
-/// through ShellExecute, which shows the UAC prompt instead of failing.
+/// Gacha games ask for administrator rights (anti-cheat): started like a
+/// double-click, which shows the UAC prompt instead of failing.
 #[cfg(target_os = "windows")]
-fn launch_hoyo_game(exe_path: Option<&str>, extra: &[&str]) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
+fn launch_elevated_game(exe_path: Option<&str>, extra: &[&str]) -> Result<(), String> {
     let exe = exe_path
         .filter(|p| Path::new(p).is_file())
-        .ok_or_else(|| crate::tr!("Jeu HoYoverse introuvable", "HoYoverse game not found"))?;
-    let mut cmd = Command::new("cmd");
-    // Raw: `start` needs the literal empty title "" before the quoted path.
-    cmd.raw_arg(format!("/C start \"\" \"{exe}\" {}", extra.join(" ")));
-    if let Some(dir) = Path::new(exe).parent() {
-        cmd.current_dir(dir);
-    }
-    crate::platform::no_window(&mut cmd);
-    cmd.spawn()
+        .ok_or_else(|| crate::tr!("Jeu introuvable", "Game not found"))?;
+    crate::windows_native::shell_run(exe, &extra.join(" "), Path::new(exe).parent(), false)
         .map_err(|e| crate::tr!("Impossible de lancer {exe}: {e}", "Couldn't start {exe}: {e}"))?;
     Ok(())
 }
 
+/// Windows: the game binary; Linux: the an-anime-team launcher for `slug`.
+#[allow(unused_variables)]
+fn launch_gacha_game(slug: &str, exe_path: Option<&str>, extra: &[&str]) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    return launch_elevated_game(exe_path, extra);
+    #[cfg(target_os = "linux")]
+    return crate::an_anime::launch(slug);
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    Err(crate::tr!("Jeu non pris en charge sur ce système", "This game isn't supported on this system"))
+}
+
+/* ==========================================================================
+   Kuro Games: Wuthering Waves, Punishing: Gray Raven
+   ========================================================================== */
+
+/// (slug, name, executables, Steam app id for art).
+const KURO_GAMES: &[(&str, &str, &[&str], Option<&str>)] = &[
+    ("wuwa", "Wuthering Waves", &["Wuthering Waves.exe"], Some("3513350")),
+    ("pgr", "Punishing: Gray Raven", &["PGR.exe"], None),
+];
+
+fn kuro_game(slug: &str, name: &str, steam_id: Option<&str>, dir: &Path, exe: &Path) -> Game {
+    let cdn = |file: &str| {
+        steam_id
+            .map(|id| format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{id}/{file}"))
+            .unwrap_or_default()
+    };
+    Game {
+        id: format!("kurogames_{slug}"),
+        appid: Some(steam_id.unwrap_or(slug).to_string()),
+        name: name.to_string(),
+        source: "kurogames".to_string(),
+        size_on_disk: dir_size_quick(dir),
+        last_played: 0,
+        playtime_minutes: 0,
+        playtime_2weeks_minutes: 0,
+        exe_path: Some(exe.to_string_lossy().to_string()),
+        install_dir: Some(dir.to_string_lossy().to_string()),
+        hero_url: cdn("library_hero.jpg"),
+        logo_url: cdn("logo.png"),
+        cover_url: cdn("library_600x900.jpg"),
+        icon_url: cdn("capsule_231x87.jpg"),
+        is_favorite: false,
+        tag: "Kuro Games".to_string(),
+    }
+}
+
+/// Folders the Kuro launchers registered (Uninstall keys named `KRInstall …`
+/// or published by Kuro), plus the default install folders.
+#[cfg(target_os = "windows")]
+fn kuro_install_dirs() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        for base in [
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ] {
+            let Ok(root) = RegKey::predef(hive).open_subkey(base) else { continue };
+            for name in root.enum_keys().flatten() {
+                let Ok(sub) = root.open_subkey(&name) else { continue };
+                let get = |k: &str| sub.get_value::<String, _>(k).unwrap_or_default();
+                let publisher = get("Publisher").to_ascii_lowercase();
+                if !name.starts_with("KRInstall") && !publisher.contains("kuro") {
+                    continue;
+                }
+                for dir in [get("InstallPath"), get("InstallLocation")] {
+                    let dir = dir.trim().trim_matches('"').trim_end_matches(&['/', '\\'][..]);
+                    if !dir.is_empty() {
+                        out.push(PathBuf::from(dir));
+                    }
+                }
+                if let Some(parent) = clean_exe_path(&get("DisplayIcon")).as_deref().and_then(|e| Path::new(e).parent()) {
+                    out.push(parent.to_path_buf());
+                }
+            }
+        }
+    }
+    for drive in ['C', 'D', 'E'] {
+        for (_, name, ..) in KURO_GAMES {
+            out.push(PathBuf::from(format!(r"{drive}:\{}", name.replace(':', ""))));
+            out.push(PathBuf::from(format!(r"{drive}:\Program Files\{}", name.replace(':', ""))));
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn scan_kuro_games() -> Vec<Game> {
+    let dirs: Vec<PathBuf> = kuro_install_dirs().into_iter().filter(|d| d.is_dir()).collect();
+    let mut out = Vec::new();
+    for (slug, name, exes, steam_id) in KURO_GAMES {
+        let found = dirs.iter().find_map(|d| crate::an_anime::find_exe(d, exes));
+        if let Some(exe) = found {
+            let dir = exe.parent().unwrap_or(&exe).to_path_buf();
+            // Steam copies are already listed by the Steam scan.
+            if dir.to_string_lossy().to_ascii_lowercase().contains("steamapps") {
+                continue;
+            }
+            out.push(kuro_game(slug, name, *steam_id, &dir, &exe));
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn scan_kuro_games() -> Vec<Game> {
+    KURO_GAMES
+        .iter()
+        .filter_map(|(slug, name, exes, steam_id)| {
+            let launcher = crate::an_anime::launcher_for(slug)?;
+            let (dir, exe) = crate::an_anime::find_install(launcher, exes)?;
+            Some(kuro_game(slug, name, *steam_id, &dir, &exe))
+        })
+        .collect()
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn scan_kuro_games() -> Vec<Game> {
+    Vec::new()
+}
+
+/// Retrac (unofficial Fortnite OG launcher), installed per user in
+/// `%LOCALAPPDATA%\Retrac Launcher`: shown as one game that opens it.
+#[cfg(target_os = "windows")]
+fn scan_retrac_games() -> Vec<Game> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for (hive, path) in [
+        (RegKey::predef(HKEY_CURRENT_USER), r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (RegKey::predef(HKEY_LOCAL_MACHINE), r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+    ] {
+        let Ok(base) = hive.open_subkey(path) else { continue };
+        for name in base.enum_keys().flatten() {
+            let Ok(k) = base.open_subkey(&name) else { continue };
+            let display: String = k.get_value("DisplayName").unwrap_or_default();
+            if !display.to_ascii_lowercase().contains("retrac") {
+                continue;
+            }
+            let from_icon = k
+                .get_value::<String, _>("DisplayIcon")
+                .ok()
+                .and_then(|i| i.split(',').next().map(|s| s.trim().trim_matches('"').to_string()))
+                .and_then(|i| Path::new(&i).parent().map(Path::to_path_buf));
+            let from_location = k.get_value::<String, _>("InstallLocation").ok().map(|s| PathBuf::from(s.trim().trim_matches('"')));
+            dirs.extend(from_location.into_iter().chain(from_icon));
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        dirs.push(Path::new(&local).join("Retrac Launcher"));
+        dirs.push(Path::new(&local).join("Programs").join("Retrac Launcher"));
+    }
+    let exe = dirs.into_iter().filter(|d| d.is_dir()).find_map(|dir| {
+        let mut exes: Vec<PathBuf> = fs::read_dir(&dir)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")))
+            .filter(|p| !p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default().contains("uninstall"))
+            .collect();
+        // The launcher itself first ("Retrac Launcher.exe").
+        exes.sort_by_key(|p| !p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase().contains("retrac")).unwrap_or(false));
+        exes.into_iter().next()
+    });
+    let Some(exe) = exe else { return Vec::new() };
+    vec![Game {
+        id: "retrac_fortnite".to_string(),
+        appid: Some("fortnite".to_string()),
+        name: "Fortnite OG (Retrac)".to_string(),
+        source: "retrac".to_string(),
+        size_on_disk: 0,
+        last_played: 0,
+        playtime_minutes: 0,
+        playtime_2weeks_minutes: 0,
+        install_dir: exe.parent().map(|p| p.to_string_lossy().to_string()),
+        exe_path: Some(exe.to_string_lossy().to_string()),
+        hero_url: String::new(),
+        logo_url: String::new(),
+        cover_url: String::new(),
+        icon_url: String::new(),
+        is_favorite: false,
+        tag: "Retrac".to_string(),
+    }]
+}
+
 #[cfg(not(target_os = "windows"))]
-fn launch_hoyo_game(_exe_path: Option<&str>, _extra: &[&str]) -> Result<(), String> {
-    Err(crate::tr!("Jeux HoYoverse disponibles sur Windows uniquement", "HoYoverse games are Windows-only"))
+fn scan_retrac_games() -> Vec<Game> {
+    Vec::new()
+}
+
+fn launch_retrac(exe_path: Option<&str>) -> Result<(), String> {
+    let exe = exe_path
+        .filter(|p| Path::new(p).is_file())
+        .ok_or_else(|| crate::tr!("Retrac Launcher introuvable", "Retrac Launcher not found"))?;
+    let mut cmd = Command::new(exe);
+    if let Some(dir) = Path::new(exe).parent() {
+        cmd.current_dir(dir);
+    }
+    crate::platform::host_env(&mut cmd)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| crate::tr!("Impossible de lancer Retrac : {e}", "Couldn't start Retrac: {e}"))
 }
 
 pub fn scan_other_launcher_games() -> Vec<Game> {
@@ -2161,18 +2393,24 @@ pub fn scan_other_launcher_games() -> Vec<Game> {
     games.extend(scan_xbox_games());
     games.extend(scan_roblox_games());
     games.extend(scan_hoyo_games());
+    games.extend(scan_kuro_games());
+    #[cfg(target_os = "linux")]
+    games.extend(crate::cartridges::scan_games());
+    games.extend(scan_retrac_games());
+    games.extend(crate::extra_launchers::scan());
     games
 }
 
 pub fn is_external_launcher_source(source: &str) -> bool {
     matches!(
         source,
-        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "rockstar" | "recomp" | "xbox" | "roblox" | "hoyo"
-    )
+        "riot" | "battlenet" | "ubisoft" | "gog" | "ea" | "rockstar" | "recomp" | "xbox" | "roblox" | "hoyo" | "kurogames" | "cartridges" | "retrac"
+    ) || crate::extra_launchers::is_source(source)
 }
 
 pub fn is_external_launcher_id(id: &str) -> bool {
     crate::plugins::is_plugin_id(id)
+        || crate::extra_launchers::is_id(id)
         || id.starts_with("riot_")
         || id.starts_with("bnet_")
         || id.starts_with("ubisoft_")
@@ -2183,6 +2421,9 @@ pub fn is_external_launcher_id(id: &str) -> bool {
         || id.starts_with("xbox_")
         || id.starts_with("roblox_")
         || id.starts_with("hoyo_")
+        || id.starts_with("kurogames_")
+        || id.starts_with(crate::cartridges::ID_PREFIX)
+        || id.starts_with("retrac_")
 }
 
 pub fn is_ignored_launcher_helper(proc_name: &str) -> bool {
@@ -2191,6 +2432,7 @@ pub fn is_ignored_launcher_helper(proc_name: &str) -> bool {
         "riotclientservices.exe"
             | "riotclientux.exe"
             | "riotclientuxrender.exe"
+            | "riot client.exe"
             | "riotclientcrashhandler.exe"
             | "vgc.exe"
             | "vgtray.exe"
@@ -2217,6 +2459,9 @@ pub fn is_ignored_launcher_helper(proc_name: &str) -> bool {
             | "explorer.exe"
     )
 }
+
+/// Library id of the Roblox experience started last from Kuro.
+static LAST_ROBLOX_PLACE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 pub fn known_external_process_names(id: &str, name: &str) -> &'static [&'static str] {
     let id_l = id.to_ascii_lowercase();
@@ -2251,6 +2496,20 @@ pub fn known_external_process_names(id: &str, name: &str) -> &'static [&'static 
         &["zenlesszonezero.exe"]
     } else if id_l == "hoyo_honkai3" || name_l.contains("honkai impact") {
         &["bh3.exe"]
+    } else if id_l == "kurogames_wuwa" || name_l.contains("wuthering waves") {
+        &["wuthering waves.exe", "client-win64-shipping.exe"]
+    } else if id_l == "retrac_fortnite" {
+        &["fortniteclient-win64-shipping.exe", "fortnitelauncher.exe"]
+    } else if id_l == "kurogames_pgr" || name_l.contains("gray raven") {
+        &["pgr.exe"]
+    } else if id_l.starts_with(crate::roblox_games::ID_PREFIX) {
+        // Every experience runs in the same Roblox process: only the one
+        // started last from Kuro shows as running.
+        if *LAST_ROBLOX_PLACE.lock().unwrap_or_else(|e| e.into_inner()) == id_l {
+            &["robloxplayerbeta.exe", "windows10universal.exe", "robloxplayer", "sober"]
+        } else {
+            &[]
+        }
     } else if id_l.starts_with("roblox_") || name_l.contains("roblox") {
         &[
             "robloxplayerbeta.exe",
@@ -2269,6 +2528,21 @@ pub fn launch_external_launcher_game(
     exe_path: Option<&str>,
     extra_args: Option<&str>,
 ) -> Result<(), String> {
+    launch_external(id, source, exe_path, extra_args, true)
+}
+
+/// Riot games the usual way, through the client's page.
+pub fn launch_riot_through_client(id: &str, exe_path: Option<&str>) -> Result<(), String> {
+    launch_external(id, "riot", exe_path, None, false)
+}
+
+fn launch_external(
+    id: &str,
+    source: &str,
+    exe_path: Option<&str>,
+    extra_args: Option<&str>,
+    riot_direct: bool,
+) -> Result<(), String> {
     let extra_tokens: Vec<&str> = extra_args
         .map(|s| s.split_whitespace().collect())
         .unwrap_or_default();
@@ -2286,18 +2560,32 @@ pub fn launch_external_launcher_game(
             })
             .ok_or_else(|| crate::tr!("RiotClientServices.exe introuvable", "RiotClientServices.exe not found"))?;
 
-        Command::new(&rc_exe)
-            .args([
-                &format!("--launch-product={product}"),
-                "--launch-patchline=live",
-            ])
-            .spawn()
+        let mut cmd = Command::new(&rc_exe);
+        // From its own folder, as Riot's shortcuts do, not from Kuro's.
+        if let Some(dir) = Path::new(&rc_exe).parent().filter(|d| d.is_dir()) {
+            cmd.current_dir(dir);
+        }
+        cmd.args([&format!("--launch-product={product}"), "--launch-patchline=live"]);
+        if riot_direct {
+            // Straight into the game, without the client's own page.
+            cmd.arg("--allow-direct-launch");
+        }
+        cmd.spawn()
             .map_err(|e| crate::tr!("Impossible de lancer Riot ({product}): {e}", "Couldn't start Riot ({product}): {e}"))?;
         return Ok(());
     }
 
-    if source == "hoyo" {
-        return launch_hoyo_game(exe_path, &extra_tokens);
+    if source == "retrac" {
+        return launch_retrac(exe_path);
+    }
+
+    if source == "hoyo" || source == "kurogames" {
+        let slug = id.split_once('_').map_or(id, |(_, s)| s);
+        return launch_gacha_game(slug, exe_path, &extra_tokens);
+    }
+
+    if source == "cartridges" {
+        return crate::cartridges::launch(id.strip_prefix(crate::cartridges::ID_PREFIX).unwrap_or(id));
     }
 
     if source == "recomp" {
@@ -2355,6 +2643,16 @@ pub fn launch_external_launcher_game(
             return Ok(());
         }
         return Err(crate::tr!("Client Battle.net introuvable", "Battle.net client not found"));
+    }
+
+    if crate::extra_launchers::is_source(source) {
+        return crate::extra_launchers::launch(id, exe_path);
+    }
+
+    // A Roblox experience from the library: straight into its game.
+    if let Some(place) = id.strip_prefix(crate::roblox_games::ID_PREFIX) {
+        *LAST_ROBLOX_PLACE.lock().unwrap_or_else(|e| e.into_inner()) = id.to_string();
+        return crate::roblox_games::launch(place);
     }
 
     if source == "roblox" {
@@ -2415,7 +2713,8 @@ pub fn launch_external_launcher_game(
             if !extra_tokens.is_empty() {
                 cmd.args(&extra_tokens);
             }
-            cmd.spawn()
+            crate::platform::host_env(&mut cmd)
+                .spawn()
                 .map_err(|e| format!("Failed to launch Roblox via Sober Flatpak: {e}"))?;
             return Ok(());
         }
@@ -2443,6 +2742,11 @@ pub fn launch_external_launcher_game(
         .map(str::trim)
         .filter(|p| !p.is_empty() && Path::new(p).exists())
         .ok_or_else(|| crate::tr!("Exécutable introuvable pour {id}", "No program found for {id}"))?;
+    // As the Start menu does; the program itself when Windows doesn't know it.
+    #[cfg(target_os = "windows")]
+    if source == "xbox" && extra_tokens.is_empty() && crate::xbox_launch::activate(Path::new(exe)) {
+        return Ok(());
+    }
     let mut cmd = Command::new(exe);
     if let Some(parent) = Path::new(exe).parent() {
         cmd.current_dir(parent);
@@ -2450,9 +2754,36 @@ pub fn launch_external_launcher_game(
     if !extra_tokens.is_empty() {
         cmd.args(&extra_tokens);
     }
-    cmd.spawn()
-        .map_err(|e| crate::tr!("Impossible de lancer {exe}: {e}", "Couldn't start {exe}: {e}"))?;
+    crate::platform::host_env(&mut cmd).spawn().map_err(|e| {
+        // ERROR_ELEVATION_REQUIRED
+        if e.raw_os_error() == Some(740) {
+            return needs_admin(source);
+        }
+        crate::tr!("Impossible de lancer {exe}: {e}", "Couldn't start {exe}: {e}")
+    })?;
     Ok(())
+}
+
+fn needs_admin(source: &str) -> String {
+    if source == "ea" {
+        crate::i18n::pick([
+            "Ce jeu demande les droits administrateur, que Kuro n'a pas. Clic droit sur le jeu et sur EA App > Propriétés > Compatibilité : décochez « Exécuter en tant qu'administrateur », ou lancez-le depuis EA App.",
+            "This game asks for administrator rights, which Kuro doesn't have. Right-click the game and the EA App > Properties > Compatibility: untick \"Run as administrator\", or start it from the EA App.",
+            "Este juego pide permisos de administrador, que Kuro no tiene. Clic derecho en el juego y en EA App > Propiedades > Compatibilidad: desmarca «Ejecutar como administrador», o inícialo desde EA App.",
+            "Dieses Spiel verlangt Administratorrechte, die Kuro nicht hat. Rechtsklick auf das Spiel und die EA App > Eigenschaften > Kompatibilität: „Als Administrator ausführen“ abwählen, oder über die EA App starten.",
+            "Ta gra wymaga uprawnień administratora, których Kuro nie ma. Kliknij prawym grę i EA App > Właściwości > Zgodność: odznacz „Uruchom jako administrator” albo uruchom ją z EA App.",
+        ])
+        .to_string()
+    } else {
+        crate::i18n::pick([
+            "Ce jeu demande les droits administrateur, que Kuro n'a pas. Clic droit sur son programme > Propriétés > Compatibilité : décochez « Exécuter en tant qu'administrateur », ou lancez-le depuis sa boutique.",
+            "This game asks for administrator rights, which Kuro doesn't have. Right-click its program > Properties > Compatibility: untick \"Run as administrator\", or start it from its store.",
+            "Este juego pide permisos de administrador, que Kuro no tiene. Clic derecho en su programa > Propiedades > Compatibilidad: desmarca «Ejecutar como administrador», o inícialo desde su tienda.",
+            "Dieses Spiel verlangt Administratorrechte, die Kuro nicht hat. Rechtsklick auf das Programm > Eigenschaften > Kompatibilität: „Als Administrator ausführen“ abwählen, oder über den Store starten.",
+            "Ta gra wymaga uprawnień administratora, których Kuro nie ma. Kliknij prawym jej program > Właściwości > Zgodność: odznacz „Uruchom jako administrator” albo uruchom ją ze sklepu.",
+        ])
+        .to_string()
+    }
 }
 
 #[cfg(test)]
@@ -2583,5 +2914,40 @@ mod tests {
         let cfg = parse_xbox_game_config(xml).expect("parsed");
         assert_eq!(cfg.name, "Halo Infinite");
         assert_eq!(cfg.exe.as_deref(), Some("Game-Win64.exe"));
+    }
+
+}
+
+#[cfg(test)]
+mod audit {
+    /// Read-only audit of every launcher on this PC:
+    /// `cargo test -- --ignored launcher_audit --nocapture`
+    #[test]
+    #[ignore]
+    fn launcher_audit() {
+        use std::collections::BTreeMap;
+        let mut games = crate::steam_local::scan_steam_games();
+        games.extend(crate::epic_local::scan_epic_games());
+        games.extend(super::scan_other_launcher_games());
+        let all_plugins: Vec<String> = crate::plugins::list_plugins(&[]).into_iter().map(|p| p.id).collect();
+        games.extend(crate::plugins::scan_plugin_games(&all_plugins));
+        let mut by_source: BTreeMap<String, (usize, usize, Vec<String>)> = BTreeMap::new();
+        for g in &games {
+            let e = by_source.entry(g.source.clone()).or_default();
+            e.0 += 1;
+            // Steam and Epic launch through their URI, others need a file.
+            let exe_ok = matches!(g.source.as_str(), "steam" | "epic" | "xbox" | "riot" | "battlenet" | "ubisoft" | "ea" | "roblox")
+                || g.exe_path.as_deref().is_some_and(|p| std::path::Path::new(p).exists())
+                || crate::plugins::is_plugin_source(&g.source);
+            if exe_ok {
+                e.1 += 1;
+            } else {
+                e.2.push(format!("{} ({:?})", g.name, g.exe_path));
+            }
+        }
+        for (src, (n, ok, bad)) in &by_source {
+            println!("AUDIT {src}: {n} games, {ok} launchable; missing: {bad:?}");
+        }
+        println!("AUDIT diagnostics:\n{}", crate::diagnostics::render_text(&crate::diagnostics::build_report(&games)));
     }
 }

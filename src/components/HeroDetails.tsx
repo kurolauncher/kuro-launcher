@@ -5,18 +5,20 @@ import {
   Clock3,
   Download,
   FolderPlus,
+  Gamepad2,
   HardDrive,
   Info,
   Play,
   Square,
   Star,
   Timer,
-} from "lucide-react";
+} from "./icons";
 import type { Game } from "../types";
 import { useI18n } from "../lib/i18n";
 import { usePlatformInfo } from "../lib/platformInfo";
 import { PLATFORM_LABELS } from "../lib/platforms";
 import { ProtonBadge } from "./ProtonBadge";
+import { LaunchWarningBadge } from "./LaunchWarningBadge";
 import {
   formatLastPlayed,
   formatPlaytime,
@@ -32,9 +34,13 @@ interface HeroDetailsProps {
   justLaunched: boolean;
   onPlay: (game: Game) => void;
   onStop: (game: Game) => void;
+  /** Puts the running game's window in front. */
+  onFocusGame: (game: Game) => void;
   onToggleFavorite: (game: Game) => void;
   onOpenSettings: () => void;
   onOpenDetails?: (game: Game) => void;
+  /** More buttons, after the favourite one. */
+  children?: React.ReactNode;
 }
 
 export function HeroDetails({
@@ -45,9 +51,11 @@ export function HeroDetails({
   justLaunched,
   onPlay,
   onStop,
+  onFocusGame,
   onToggleFavorite,
   onOpenSettings,
   onOpenDetails,
+  children,
 }: HeroDetailsProps) {
   const { pick } = useI18n();
   const platformInfo = usePlatformInfo();
@@ -122,6 +130,7 @@ export function HeroDetails({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-white/75 mb-7 drop-shadow">
           <span className="font-semibold text-white">{PLATFORM_LABELS[game.source] ?? game.source}</span>
           <ProtonBadge game={game} />
+          <LaunchWarningBadge game={game} />
           <span className="w-1 h-1 rounded-full bg-white/35" />
           {(game.source !== "local" || game.playtime_minutes > 0) && (
             <>
@@ -161,19 +170,28 @@ export function HeroDetails({
         {/* Sleek cohesive action pills (zero harsh red) */}
         <div className="flex items-center gap-3">
           {isRunning ? (
-            <button
-              data-pad-default
-              onClick={() => onStop(game)}
-              disabled={stopping}
-              className="group inline-flex items-center gap-2.5 h-12 px-8 rounded-full bg-white/20 hover:bg-white/30 text-white font-bold text-[15px] shadow-[0_10px_30px_rgba(0,0,0,0.35)] active:scale-[0.98] transition disabled:opacity-70"
-            >
-              <Square className="w-3 h-3 fill-current rounded-[2px]" strokeWidth={2} />
-              <span>
-                {stopping
-                  ? pick("Arrêt...", "Stopping...", "Deteniendo...", "Stoppt...")
-                  : pick("Arrêter", "Stop", "Detener", "Stoppen")}
-              </span>
-            </button>
+            <>
+              <button
+                data-pad-default
+                onClick={() => onFocusGame(game)}
+                className="group inline-flex items-center gap-2.5 h-12 px-8 rounded-full bg-white text-zinc-950 font-bold text-[15px] shadow-[0_10px_30px_rgba(0,0,0,0.45)] hover:bg-zinc-100 active:scale-[0.98] transition"
+              >
+                <Gamepad2 className="w-[18px] h-[18px]" strokeWidth={2} />
+                <span>{pick("Revenir au jeu", "Back to game", "Volver al juego", "Zurück zum Spiel", "Wróć do gry")}</span>
+              </button>
+              <button
+                onClick={() => onStop(game)}
+                disabled={stopping}
+                title={
+                  stopping
+                    ? pick("Arrêt...", "Stopping...", "Deteniendo...", "Stoppt...")
+                    : pick("Arrêter", "Stop", "Detener", "Beenden", "Zatrzymaj")
+                }
+                className="w-12 h-12 rounded-full inline-flex items-center justify-center bg-black/45 hover:bg-white/20 text-white transition active:scale-[0.96] disabled:opacity-70"
+              >
+                <Square className="w-3.5 h-3.5 fill-current rounded-[2px]" strokeWidth={2} />
+              </button>
+            </>
           ) : game.source === "steam" && !game.install_dir ? (
             <button
               data-pad-default
@@ -234,6 +252,7 @@ export function HeroDetails({
               {pick("Détails", "Details", "Detalles", "Details", "Szczegóły")}
             </button>
           )}
+          {children}
         </div>
       </motion.div>
     </AnimatePresence>

@@ -2,15 +2,18 @@
   "name": "steam-launcher",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "dev:internal": "node scripts/internal.mjs dev",
+    "build:internal": "node scripts/internal.mjs build"
   },
   "dependencies": {
+    "@fontsource/jetbrains-mono": "5.3.0",
     "@tauri-apps/api": "^2.2.0",
     "@tauri-apps/plugin-dialog": "^2.2.0",
     "@tauri-apps/plugin-process": "^2.4.0",
@@ -18,7 +21,8 @@
     "framer-motion": "^11.15.0",
     "lucide-react": "^0.469.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "zustand": "^4.5.5"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.2.0",

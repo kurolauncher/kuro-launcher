@@ -15,6 +15,10 @@ pub fn default_update_channel() -> String {
     String::new()
 }
 
+fn default_min_round_kills() -> u32 {
+    2
+}
+
 fn default_true() -> bool {
     true
 }
@@ -77,6 +81,9 @@ pub struct CustomGame {
     /// The store was already searched for this game (found or not).
     #[serde(default)]
     pub metadata_checked: bool,
+    /// Linux: runner for a Windows .exe (see wine_runners.rs); None = the default one.
+    #[serde(default)]
+    pub runner: Option<String>,
 }
 
 fn default_clip_hotkey() -> String {
@@ -148,10 +155,9 @@ pub struct CaptureSettings {
     pub resolution: String,
     #[serde(default = "default_true")]
     pub include_cursor: bool,
+    /// Keeps the replay running on the desktop too, not only while a game runs.
     #[serde(default)]
-    pub auto_start_replay: bool,
-    #[serde(default = "default_true")]
-    pub auto_record_on_game: bool,
+    pub record_without_game: bool,
     #[serde(default = "default_true")]
     pub auto_clip_achievements: bool,
     #[serde(default)]
@@ -166,6 +172,37 @@ pub struct CaptureSettings {
     pub auto_clip_cooldown_secs: u32,
     #[serde(default = "default_true")]
     pub sound_feedback: bool,
+    /// "Kuro, clip" / "Kuro, lance Overwatch": offline voice commands (Windows speech).
+    #[serde(default)]
+    pub voice_commands: bool,
+    /// Fortnite: clips cut from the match replay once it ends (multi-kills, long shots).
+    #[serde(default = "default_true")]
+    pub auto_clip_fortnite: bool,
+    /// Kuro Reel: a vertical video of the session's best clips, once the game closes.
+    #[serde(default = "default_true")]
+    pub reel_auto: bool,
+    /// Music file of the reels, cut on its beat (empty: the game's sound alone).
+    #[serde(default)]
+    pub reel_music: String,
+    #[serde(default = "default_true")]
+    pub reel_logo: bool,
+    /// Also clip single eliminations / kills (Medal skips them by default).
+    #[serde(default)]
+    pub auto_clip_single_kills: bool,
+    /// VALORANT: check the clips against Riot's record of the match, with the
+    /// player's own Riot session. Not approved by Riot: only when turned on.
+    #[serde(default)]
+    pub valorant_riot_check: bool,
+    /// Clips leave out what was recorded while another window was in front
+    /// (alt-tab): only the game is kept (Windows).
+    #[serde(default)]
+    pub clip_game_only: bool,
+    /// VALORANT: kills in one round needed for a clip (2 = Double Kill, 3 = 3K like Medal).
+    #[serde(default = "default_min_round_kills")]
+    pub valorant_min_kills: u32,
+    /// One-time switch to CS2 auto-clips on by default (set once applied).
+    #[serde(default)]
+    pub cs2_auto_enabled_once: bool,
     #[serde(default)]
     pub custom_captures_dir: String,
     #[serde(default = "default_audio_device")]
@@ -174,12 +211,23 @@ pub struct CaptureSettings {
     pub mic_device: String,
     #[serde(default = "default_true")]
     pub mic_noise_suppression: bool,
+    /// Clips also carry the PC's sound and the microphone on their own tracks,
+    /// after the usual mix, to set their volumes when editing.
+    #[serde(default)]
+    pub separate_audio: bool,
+    /// Windows: what the game plays, not Discord or music (system_sound.rs).
+    #[serde(default)]
+    pub game_sound_only: bool,
     #[serde(default)]
     pub max_storage_gb: u32,
     #[serde(default = "default_true")]
     pub overlay_enabled: bool,
     #[serde(default = "default_overlay_position")]
     pub overlay_position: String,
+    /// Master switch for everything clip-related: replay buffer, clip and
+    /// bookmark hotkeys, auto-clips. Screenshots keep working.
+    #[serde(default = "default_true")]
+    pub clips_enabled: bool,
 }
 
 impl Default for CaptureSettings {
@@ -194,22 +242,34 @@ impl Default for CaptureSettings {
             quality: default_quality(),
             resolution: default_resolution(),
             include_cursor: true,
-            auto_start_replay: false,
-            auto_record_on_game: true,
+            record_without_game: false,
             auto_clip_achievements: true,
-            auto_clip_cs2_gsi: false,
+            auto_clip_cs2_gsi: true,
             auto_clip_dota2_gsi: false,
             auto_clip_ocr: true,
             auto_clip_lol_api: true,
             auto_clip_cooldown_secs: default_cooldown_secs(),
             sound_feedback: true,
+            voice_commands: false,
+            auto_clip_fortnite: true,
+            reel_auto: true,
+            reel_music: String::new(),
+            reel_logo: true,
+            auto_clip_single_kills: false,
+            valorant_riot_check: false,
+            clip_game_only: false,
+            valorant_min_kills: default_min_round_kills(),
+            cs2_auto_enabled_once: true,
             custom_captures_dir: String::new(),
             audio_device: default_audio_device(),
             mic_device: default_mic_device(),
             mic_noise_suppression: true,
+            separate_audio: false,
+            game_sound_only: false,
             max_storage_gb: 0,
             overlay_enabled: true,
             overlay_position: default_overlay_position(),
+            clips_enabled: true,
         }
     }
 }
@@ -245,6 +305,12 @@ pub struct AppSettings {
     pub steam_id: String,
     pub favorites: Vec<String>,
     pub custom_games: Vec<CustomGame>,
+    /// Random id of this install for the anonymous stats (made on first use).
+    #[serde(default)]
+    pub install_id: String,
+    /// Roblox experiences added to the library (they start straight into the game).
+    #[serde(default)]
+    pub roblox_experiences: Vec<crate::roblox_games::RobloxExperience>,
     pub activity_log: HashMap<String, u32>,
     #[serde(default)]
     pub game_daily_playtime: HashMap<String, HashMap<String, u32>>,
@@ -289,8 +355,34 @@ pub struct AppSettings {
     pub language: String,
     #[serde(default)]
     pub hide_unplayed_quick: bool,
+    /// Hovering a game card selects it (swaps the backdrop / focus). Off by default.
+    #[serde(default)]
+    pub hover_select: bool,
     #[serde(default)]
     pub minimize_on_launch: bool,
+    /// Kuro stays in front until the game is there, see launch_stage.rs.
+    #[serde(default = "default_true")]
+    pub launch_screen: bool,
+    /// Closing the window keeps Kuro running in the system tray.
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
+    /// Close the launchers Kuro opened, see launcher_close.rs.
+    #[serde(default)]
+    pub close_launcher_after_launch: bool,
+    /// Stores left open all the same (launcher_close.rs keys).
+    #[serde(default)]
+    pub launchers_kept_open: std::collections::BTreeSet<String>,
+    /// Before 2.1 the usage stats were on unless turned off here: only a "no"
+    /// still counts (see `stats_allowed`).
+    #[serde(default = "default_true")]
+    pub usage_stats: bool,
+    /// The player's answer about the usage stats. None: not asked yet, and
+    /// nothing is sent (telemetry.rs).
+    #[serde(default)]
+    pub stats_consent: Option<bool>,
+    /// Looks up the time to finish a game (time_to_beat.rs). None: not chosen.
+    #[serde(default)]
+    pub time_to_beat: Option<bool>,
     #[serde(default = "default_poll_secs")]
     pub process_poll_secs: u32,
     /// Download and install new releases silently in the background.
@@ -304,17 +396,44 @@ pub struct AppSettings {
     /// Library cover chosen by the user, per game id (image path or URL).
     #[serde(default)]
     pub custom_covers: HashMap<String, String>,
+    /// Logo (title art over the background) chosen by the user, per game id.
+    #[serde(default)]
+    pub custom_logos: HashMap<String, String>,
+    /// Games kept off the home screen (game ids).
+    #[serde(default)]
+    pub home_hidden: Vec<String>,
+    /// Tools hidden from home by default that the user brought back.
+    #[serde(default)]
+    pub home_shown: Vec<String>,
+    /// Games never shown in the Discord status (game ids).
+    #[serde(default)]
+    pub discord_hidden: Vec<String>,
+    /// Tools left out of the Discord status by default that the user brought back.
+    #[serde(default)]
+    pub discord_shown: Vec<String>,
     #[serde(default)]
     pub capture: CaptureSettings,
     #[serde(default)]
     pub boost: BoostSettings,
     #[serde(default)]
     pub game_boost_profiles: HashMap<String, String>,
+    /// Games whose own process may get high priority (Windows, no anti-cheat).
+    #[serde(default)]
+    pub adjusted_games: std::collections::BTreeSet<String>,
+    /// NVIDIA cards: settings applied while a game runs (nvidia.rs).
+    #[serde(default)]
+    pub game_gpu: HashMap<String, GameGpu>,
     #[serde(default)]
     pub game_launch_args: HashMap<String, String>,
     /// Optional plugins turned on by the user (see plugins.rs).
     #[serde(default)]
     pub enabled_plugins: Vec<String>,
+    /// Community plugins turned on by the user (see user_plugins.rs).
+    #[serde(default)]
+    pub enabled_user_plugins: Vec<String>,
+    /// Linux: default runner for Windows .exe custom games ("" = auto).
+    #[serde(default)]
+    pub default_runner: String,
     /// Controller navigation in the launcher UI.
     #[serde(default = "default_true")]
     pub gamepad_enabled: bool,
@@ -324,6 +443,14 @@ pub struct AppSettings {
     /// The player's own library categories, like Steam collections.
     #[serde(default)]
     pub collections: Vec<GameCollection>,
+    /// Active dev theme id (src/themes/dev/<id>); empty = default look.
+    #[serde(default)]
+    pub dev_theme: String,
+    #[serde(default)]
+    pub dev_themes_unlocked: bool,
+    /// Per-theme toggles, keyed "<theme>.<option>".
+    #[serde(default)]
+    pub dev_theme_options: HashMap<String, bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -341,6 +468,7 @@ impl Default for AppSettings {
             steam_id: String::new(),
             favorites: Vec::new(),
             custom_games: Vec::new(),
+            roblox_experiences: Vec::new(),
             activity_log: HashMap::new(),
             game_daily_playtime: HashMap::new(),
             game_last_played: HashMap::new(),
@@ -363,20 +491,41 @@ impl Default for AppSettings {
             default_sort: default_sort(),
             language: default_language(),
             hide_unplayed_quick: false,
+            hover_select: false,
             minimize_on_launch: false,
+            launch_screen: true,
+            close_to_tray: true,
+            close_launcher_after_launch: false,
+            launchers_kept_open: Default::default(),
+            usage_stats: true,
+            stats_consent: None,
+            time_to_beat: None,
+            install_id: String::new(),
             process_poll_secs: default_poll_secs(),
             auto_update: true,
             update_channel: default_update_channel(),
             custom_heroes: HashMap::new(),
             custom_covers: HashMap::new(),
+            custom_logos: HashMap::new(),
+            home_hidden: Vec::new(),
+            home_shown: Vec::new(),
+            discord_hidden: Vec::new(),
+            discord_shown: Vec::new(),
             capture: CaptureSettings::default(),
             boost: BoostSettings::default(),
             game_boost_profiles: HashMap::new(),
+            adjusted_games: Default::default(),
+            game_gpu: Default::default(),
             game_launch_args: HashMap::new(),
             enabled_plugins: Vec::new(),
+            enabled_user_plugins: Vec::new(),
+            default_runner: String::new(),
             gamepad_enabled: true,
             gamepad_home_shortcut: true,
             collections: Vec::new(),
+            dev_theme: String::new(),
+            dev_themes_unlocked: false,
+            dev_theme_options: HashMap::new(),
         }
     }
 }
@@ -394,7 +543,20 @@ pub struct PreferencesPayload {
     pub reduced_motion: bool,
     pub default_sort: String,
     pub hide_unplayed_quick: bool,
+    #[serde(default)]
+    pub hover_select: bool,
     pub minimize_on_launch: bool,
+    /// Kuro stays in front until the game is there, see launch_stage.rs.
+    #[serde(default = "default_true")]
+    pub launch_screen: bool,
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
+    /// Close the launchers Kuro opened, see launcher_close.rs.
+    #[serde(default)]
+    pub close_launcher_after_launch: bool,
+    /// Stores left open all the same (launcher_close.rs keys).
+    #[serde(default)]
+    pub launchers_kept_open: std::collections::BTreeSet<String>,
     pub process_poll_secs: u32,
     #[serde(default = "default_language")]
     pub language: String,
@@ -485,6 +647,23 @@ pub struct CaptureItem {
     pub custom_title: Option<String>,
     #[serde(default)]
     pub markers: Vec<ClipMarker>,
+    /// Unix time of the first picture, when the markers are exact.
+    #[serde(default)]
+    pub footage_start: Option<f64>,
+}
+
+/// What "Test my clips" found in a few recorded seconds.
+#[derive(Debug, Clone, Serialize)]
+pub struct CaptureTest {
+    pub encoder: String,
+    /// "ok" or "black".
+    pub video: String,
+    /// The sound is the game's alone, not the whole PC's.
+    pub game_sound: bool,
+    /// "ok", "silent" (recorded, but nothing heard), "missing" or "off".
+    pub sound: String,
+    /// "ok", "missing" or "off".
+    pub mic: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -506,6 +685,14 @@ pub struct ReplayStatus {
     pub mic_active: bool,
     #[serde(default)]
     pub audio_device: String,
+    /// Recording without the sound that was asked for.
+    #[serde(default)]
+    pub audio_missing: bool,
+    #[serde(default)]
+    pub clips_enabled: bool,
+    /// Started by hand, without a game.
+    #[serde(default)]
+    pub manual: bool,
     #[serde(default)]
     pub active_game: Option<String>,
     #[serde(default)]
@@ -581,8 +768,6 @@ pub struct BoostSettings {
     #[serde(default = "default_true")]
     pub pro_balance_dynamic: bool,
     #[serde(default = "default_true")]
-    pub high_res_timer: bool,
-    #[serde(default = "default_true")]
     pub directx_gpu_optimizations: bool,
     #[serde(default = "default_true")]
     pub trim_ram_on_launch: bool,
@@ -594,6 +779,10 @@ pub struct BoostSettings {
     pub disable_game_dvr: bool,
     #[serde(default)]
     pub disable_mouse_accel: bool,
+    /// Also change the game's own process. Chosen per game
+    /// (`AppSettings::adjusted_games`), never saved here.
+    #[serde(skip)]
+    pub adjust_game: bool,
 }
 
 impl Default for BoostSettings {
@@ -607,13 +796,13 @@ impl Default for BoostSettings {
             cpu_sets_optimization: true,
             eco_qos_background: true,
             pro_balance_dynamic: true,
-            high_res_timer: true,
             directx_gpu_optimizations: true,
             trim_ram_on_launch: true,
             throttle_background_apps: true,
             enable_windows_game_mode: true,
             disable_game_dvr: false,
             disable_mouse_accel: false,
+            adjust_game: false,
         }
     }
 }
@@ -647,9 +836,6 @@ pub struct BoostStatus {
     pub game_mode_enabled: bool,
     pub hags_enabled: bool,
     pub last_boost_summary: String,
-    pub optimization_score: u32,
-    pub timer_resolution_ms: f32,
-    pub timer_boost_active: bool,
     pub direct_flip_enabled: bool,
     pub mouse_accel_disabled: bool,
     pub eco_qos_apps_count: usize,
@@ -661,9 +847,55 @@ pub struct BoostStatus {
     pub foreground_boosted_app: Option<String>,
 }
 
+/// See `AppSettings::game_gpu`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GameGpu {
+    /// Images per second at most.
+    #[serde(default)]
+    pub fps_limit: Option<u32>,
+    #[serde(default)]
+    pub max_power: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CacheCleanResult {
     pub files_removed: u64,
     pub freed_mb: f64,
     pub sources_cleaned: Vec<String>,
+}
+
+impl AppSettings {
+    /// Usage stats are sent only after a clear yes.
+    pub fn stats_allowed(&self) -> bool {
+        self.stats_consent == Some(true)
+    }
+
+    /// The time to finish a game asks Kuro's server: never before the player
+    /// answered about the stats, and off for those who had turned it all off.
+    pub fn time_to_beat_allowed(&self) -> bool {
+        let answered = self.stats_consent.is_some() || !self.usage_stats;
+        answered && self.time_to_beat.unwrap_or(self.usage_stats)
+    }
+}
+
+#[cfg(test)]
+mod consent_tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_sent_before_a_yes() {
+        // New install, and an update from a version where the stats were on.
+        for json in ["{}", r#"{"usage_stats":true,"install_id":"x"}"#] {
+            let s: AppSettings = serde_json::from_str(json).unwrap_or_default();
+            assert!(!s.stats_allowed() && !s.time_to_beat_allowed(), "{json}");
+        }
+        let yes = AppSettings { stats_consent: Some(true), ..Default::default() };
+        assert!(yes.stats_allowed() && yes.time_to_beat_allowed());
+        let no = AppSettings { stats_consent: Some(false), ..Default::default() };
+        assert!(!no.stats_allowed() && no.time_to_beat_allowed());
+        // Turned off before 2.1: that also turned the times off.
+        let before = AppSettings { usage_stats: false, ..Default::default() };
+        assert!(!before.stats_allowed() && !before.time_to_beat_allowed());
+        assert!(!AppSettings::default().capture.valorant_riot_check);
+    }
 }

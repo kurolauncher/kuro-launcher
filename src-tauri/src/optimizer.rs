@@ -30,16 +30,14 @@ use windows::Win32::System::SystemInformation::{
 };
 #[cfg(target_os = "windows")]
 use windows::Win32::System::Threading::{
-    OpenProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessDefaultCpuSets,
-    SetProcessInformation, BELOW_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+    OpenProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation, BELOW_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
     PROCESS_CREATION_FLAGS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
 };
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, SystemParametersInfoW, SPIF_SENDCHANGE,
-    SPIF_UPDATEINIFILE, SPI_GETMOUSE, SPI_SETMOUSE,
+    GetForegroundWindow, GetWindowThreadProcessId, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE,
 };
 #[cfg(target_os = "windows")]
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
@@ -52,24 +50,11 @@ use crate::models::{BoostSettings, BoostStatus, CacheCleanResult, CpuTopologySum
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 #[cfg(target_os = "windows")]
-const GUID_ULTIMATE_PERF: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
+mod journal;
 #[cfg(target_os = "windows")]
-const GUID_HIGH_PERF: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
-
+pub(crate) use journal::on_battery;
 #[cfg(target_os = "windows")]
-#[link(name = "ntdll")]
-extern "system" {
-    fn NtQueryTimerResolution(
-        minimum_resolution: *mut u32,
-        maximum_resolution: *mut u32,
-        current_resolution: *mut u32,
-    ) -> i32;
-    fn NtSetTimerResolution(
-        desired_resolution: u32,
-        set_resolution: u8,
-        current_resolution: *mut u32,
-    ) -> i32;
-}
+use journal::RegVal;
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[derive(Clone, Debug)]
@@ -92,7 +77,6 @@ pub struct CpuTopologyData {
 #[derive(Clone, Copy)]
 enum EcoQosMode {
     Enable,
-    Disable,
     Default,
 }
 
@@ -101,27 +85,28 @@ enum EcoQosMode {
 struct OptimizerRuntime {
     active: bool,
     boosted_game: Option<String>,
-    saved_power_guid: Option<String>,
-    /// Windows power-mode slider before the boost moved it to "Best performance".
-    saved_power_overlay: Option<u128>,
     /// Game processes whose priority the anti-cheat refused to change.
     protected_pids: HashSet<u32>,
     boosted_pids: HashSet<u32>,
+    /// Every process of the game, changed or not: never slowed down.
+    game_pids: HashSet<u32>,
     throttled_pids: HashSet<u32>,
     eco_qos_pids: HashSet<u32>,
     cpu_set_pids: HashSet<u32>,
     pro_balance_caught: HashSet<u32>,
     contained_names: BTreeSet<String>,
     ram_freed_mb: u64,
+    ram_trimmed: bool,
+    /// Linux: the power profile to go back to (Windows writes it to a journal).
+    #[cfg(target_os = "linux")]
+    saved_power_guid: Option<String>,
+    #[cfg(target_os = "linux")]
     last_ram_trim_at: Option<Instant>,
-    timer_boost_active: bool,
     realtime_loop_active: bool,
     realtime_ticks: u64,
     realtime_baseline_applied: bool,
     foreground_boosted_app: Option<String>,
     last_boost_summary: String,
-    /// Set when the boost turned mouse acceleration off, so it is turned back on after.
-    mouse_accel_changed: bool,
     /// Install folder of the boosted game: its helper processes are never contained.
     game_dir: Option<String>,
 }
@@ -371,124 +356,29 @@ fn get_active_power_scheme() -> (String, String) {
     (String::new(), crate::tr!("Équilibré", "Balanced"))
 }
 
-#[cfg(target_os = "windows")]
-fn set_power_scheme(guid: &str) -> bool {
-    if guid.trim().is_empty() {
-        return false;
-    }
-    Command::new("powercfg")
-        .args(["/setactive", guid.trim()])
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
-/// PowerGet/SetActualOverlayScheme drive the Windows power-mode slider. They
-/// are exported by powrprof.dll but absent from the SDK import library, so
-/// they are resolved at runtime.
-#[cfg(target_os = "windows")]
-fn power_overlay_fns() -> Option<(
-    unsafe extern "system" fn(*mut windows::core::GUID) -> u32,
-    unsafe extern "system" fn(*const windows::core::GUID) -> u32,
-)> {
-    use windows::core::{s, w};
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    unsafe {
-        let lib = LoadLibraryW(w!("powrprof.dll")).ok()?;
-        let get = GetProcAddress(lib, s!("PowerGetActualOverlayScheme"))?;
-        let set = GetProcAddress(lib, s!("PowerSetActiveOverlayScheme"))?;
-        type GetFn = unsafe extern "system" fn(*mut windows::core::GUID) -> u32;
-        type SetFn = unsafe extern "system" fn(*const windows::core::GUID) -> u32;
-        type RawFn = unsafe extern "system" fn() -> isize;
-        Some((
-            std::mem::transmute::<RawFn, GetFn>(get),
-            std::mem::transmute::<RawFn, SetFn>(set),
-        ))
-    }
-}
-
-/// "Best performance" position of the Windows power-mode slider.
-#[cfg(target_os = "windows")]
-const OVERLAY_BEST_PERFORMANCE: u128 = 0xded574b5_45a0_4f42_8737_46345c09c238;
-
-/// Switches to the High/Ultimate Performance plan. Many laptops (Modern
-/// Standby) only allow the Balanced plan, so the switch silently fails there:
-/// the "Best performance" power mode is then used instead, which is what
-/// raises CPU power limits on those machines.
-#[cfg(target_os = "windows")]
-fn switch_to_high_performance_power(saved_guid: &mut Option<String>, saved_overlay: &mut Option<u128>) {
-    let (cur_guid, _) = get_active_power_scheme();
-    if !cur_guid.is_empty()
-        && cur_guid != GUID_ULTIMATE_PERF
-        && cur_guid != GUID_HIGH_PERF
-        && saved_guid.is_none()
-    {
-        *saved_guid = Some(cur_guid);
-    }
-
-    if !set_power_scheme(GUID_ULTIMATE_PERF) {
-        let _ = set_power_scheme(GUID_HIGH_PERF);
-    }
-
-    let (now_guid, _) = get_active_power_scheme();
-    if now_guid != GUID_ULTIMATE_PERF && now_guid != GUID_HIGH_PERF && saved_overlay.is_none() {
-        let Some((get_overlay, set_overlay)) = power_overlay_fns() else {
-            return;
-        };
-        unsafe {
-            let mut current = windows::core::GUID::zeroed();
-            if get_overlay(&mut current) == 0 {
-                let target = windows::core::GUID::from_u128(OVERLAY_BEST_PERFORMANCE);
-                if current != target && set_overlay(&target) == 0 {
-                    *saved_overlay = Some(current.to_u128());
-                }
-            }
-        }
-    }
+/// Ryzen with two chiplets, only one with 3D V-Cache: AMD's driver needs the
+/// Balanced mode to keep games on the right one.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn needs_balanced_power(cpu_brand: &str, l3_clusters: usize) -> bool {
+    l3_clusters > 1 && cpu_brand.to_ascii_uppercase().contains("X3D")
 }
 
 #[cfg(target_os = "windows")]
-fn restore_power_overlay(saved_overlay: &mut Option<u128>) {
-    if let (Some(prev), Some((_, set_overlay))) = (saved_overlay.take(), power_overlay_fns()) {
-        unsafe {
-            let _ = set_overlay(&windows::core::GUID::from_u128(prev));
-        }
-    }
+fn cpu_brand() -> String {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
+        .and_then(|k| k.get_value("ProcessorNameString"))
+        .unwrap_or_default()
 }
 
+/// Called on every turn of a session, so plugging the charger in counts.
 #[cfg(target_os = "windows")]
-fn query_timer_resolution_ms() -> f32 {
-    let mut min_res = 0u32;
-    let mut max_res = 0u32;
-    let mut cur_res = 0u32;
-    let status = unsafe { NtQueryTimerResolution(&mut min_res, &mut max_res, &mut cur_res) };
-    if status >= 0 && cur_res > 0 {
-        ((cur_res as f32 / 10_000.0) * 100.0).round() / 100.0
-    } else {
-        15.62
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn enable_high_res_timer() -> bool {
-    let mut min_res = 0u32;
-    let mut max_res = 0u32;
-    let mut cur_res = 0u32;
-    unsafe {
-        if NtQueryTimerResolution(&mut min_res, &mut max_res, &mut cur_res) < 0 {
-            return false;
-        }
-        let target = max_res.clamp(5000, 10000);
-        NtSetTimerResolution(target, 1, &mut cur_res) >= 0
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn release_high_res_timer() {
-    let mut cur_res = 0u32;
-    unsafe {
-        let _ = NtSetTimerResolution(0, 0, &mut cur_res);
+fn raise_power_mode(settings: &BoostSettings) {
+    static KEEP_BALANCED: OnceLock<bool> = OnceLock::new();
+    let keep_balanced = *KEEP_BALANCED
+        .get_or_init(|| needs_balanced_power(&cpu_brand(), detect_cpu_topology().summary.l3_clusters));
+    if settings.high_performance_power && !keep_balanced {
+        journal::best_power_mode();
     }
 }
 
@@ -509,17 +399,17 @@ pub fn merge_directx_user_pref(existing: &str, key: &str, value: &str) -> String
 }
 
 #[cfg(target_os = "windows")]
-fn apply_directx_global_directflip() {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    if let Ok((key, _)) = hkcu.create_subkey(r"Software\Microsoft\DirectX\UserGpuPreferences") {
-        let existing = key
-            .get_value::<String, _>("DirectXUserGlobalSettings")
-            .unwrap_or_default();
-        let next = merge_directx_user_pref(&existing, "SwapEffectUpgradeEnable", "1");
-        if next != existing {
-            let _ = key.set_value("DirectXUserGlobalSettings", &next);
-        }
+fn apply_directx_global_directflip(for_good: bool) {
+    const PATH: &str = r"Software\Microsoft\DirectX\UserGpuPreferences";
+    let existing = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(PATH)
+        .and_then(|k| k.get_value::<String, _>("DirectXUserGlobalSettings"))
+        .unwrap_or_default();
+    if read_direct_flip_enabled() {
+        return;
     }
+    let next = merge_directx_user_pref(&existing, "SwapEffectUpgradeEnable", "1");
+    journal::set_value(PATH, "DirectXUserGlobalSettings", RegVal::Text(next), for_good);
 }
 
 /// Paths that must never be pinned to the dedicated GPU: Windows itself
@@ -618,7 +508,7 @@ pub fn repair_gpu_preferences_once() {
 pub fn repair_gpu_preferences_once() {}
 
 #[cfg(target_os = "windows")]
-fn read_direct_flip_enabled() -> bool {
+pub(crate) fn read_direct_flip_enabled() -> bool {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     hkcu.open_subkey(r"Software\Microsoft\DirectX\UserGpuPreferences")
         .ok()
@@ -632,72 +522,69 @@ fn read_direct_flip_enabled() -> bool {
 
 #[cfg(target_os = "windows")]
 fn read_mouse_accel_disabled() -> bool {
-    let mut params = [0i32; 3];
-    let res = unsafe {
-        SystemParametersInfoW(
-            SPI_GETMOUSE,
-            0,
-            Some(params.as_mut_ptr().cast()),
-            Default::default(),
-        )
-    };
-    res.is_ok() && params[2] == 0
-}
-
-#[cfg(target_os = "windows")]
-fn set_mouse_accel_disabled(disable: bool) {
-    let already_disabled = read_mouse_accel_disabled();
-    if already_disabled == disable {
-        return;
-    }
-    let mut params = if disable { [0i32, 0, 0] } else { [6i32, 10, 1] };
-    unsafe {
-        let _ = SystemParametersInfoW(
-            SPI_SETMOUSE,
-            0,
-            Some(params.as_mut_ptr().cast()),
-            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
-        );
-    }
+    journal::mouse_params().is_some_and(|p| p[2] == 0)
 }
 
 /* -------------------------------------------------------------------------
    Process Priority, EcoQoS Containment, CPU Sets & Smart RAM Guard
    ------------------------------------------------------------------------- */
 
+/// Background apps slowed down during a game, with a piece of the path each one
+/// runs from: some games ship a program with the same name (VALORANT has its
+/// own EpicWebHelper.exe), and a game is never touched.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const BACKGROUND_APPS: &[(&str, &str)] = &[
+    ("chrome.exe", r"\chrome"),
+    ("msedge.exe", r"\edge\"),
+    ("firefox.exe", r"\mozilla firefox"),
+    ("opera.exe", r"\opera"),
+    ("opera_gx.exe", r"\opera"),
+    ("brave.exe", r"\brave-browser\"),
+    ("spotify.exe", "spotify"),
+    ("steamwebhelper.exe", r"\bin\cef\"),
+    ("epicwebhelper.exe", r"\epic games\launcher\"),
+    ("epicgameslauncher.exe", r"\epic games\launcher\"),
+    ("eadesktop.exe", r"\ea desktop\"),
+    ("ealauncher.exe", r"\ea desktop\"),
+    ("battle.net.exe", r"\battle.net\"),
+    ("teams.exe", "teams"),
+    ("ms-teams.exe", "teams"),
+    ("onedrive.exe", "onedrive"),
+    ("slack.exe", "slack"),
+    ("wallpaper32.exe", "wallpaper_engine"),
+    ("wallpaper64.exe", "wallpaper_engine"),
+    ("lively.exe", "lively"),
+    ("icue.exe", "corsair"),
+    ("armourycrate.exe", "armoury"),
+    ("lghub_agent.exe", "lghub"),
+    ("nzxt cam.exe", "nzxt"),
+    ("adobe desktop service.exe", "adobe"),
+    ("ccxprocess.exe", "adobe"),
+    ("creative cloud.exe", "adobe"),
+];
+
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn is_throttlable_background_app(proc_name: &str) -> bool {
+    let name = proc_name.trim();
+    BACKGROUND_APPS.iter().any(|(app, _)| app.eq_ignore_ascii_case(name))
+}
+
+/// Same, checked against where the program runs from. Unknown path: no.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn is_background_app_at(proc_name: &str, exe: Option<&Path>) -> bool {
+    let Some(path) = exe.map(|p| p.to_string_lossy().replace('/', "\\").to_ascii_lowercase()) else {
+        return false;
+    };
+    let name = proc_name.trim();
+    BACKGROUND_APPS.iter().any(|(app, folder)| app.eq_ignore_ascii_case(name) && path.contains(folder))
+}
+
+/// Store launchers that start games themselves.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn is_store_launcher(proc_name: &str) -> bool {
     matches!(
         proc_name.trim().to_ascii_lowercase().as_str(),
-        "chrome.exe"
-            | "msedge.exe"
-            | "firefox.exe"
-            | "opera.exe"
-            | "opera_gx.exe"
-            | "brave.exe"
-            | "spotify.exe"
-            | "steamwebhelper.exe"
-            | "epicwebhelper.exe"
-            | "epicgameslauncher.exe"
-            | "eadesktop.exe"
-            | "ealauncher.exe"
-            | "battle.net.exe"
-            | "riotclientux.exe"
-            | "riotclientuxrender.exe"
-            | "teams.exe"
-            | "ms-teams.exe"
-            | "onedrive.exe"
-            | "slack.exe"
-            | "wallpaper32.exe"
-            | "wallpaper64.exe"
-            | "lively.exe"
-            | "icue.exe"
-            | "armourycrate.exe"
-            | "lghub_agent.exe"
-            | "nzxt cam.exe"
-            | "adobe desktop service.exe"
-            | "ccxprocess.exe"
-            | "creative cloud.exe"
+        "steamwebhelper.exe" | "epicwebhelper.exe" | "epicgameslauncher.exe" | "eadesktop.exe" | "ealauncher.exe" | "battle.net.exe"
     )
 }
 
@@ -740,7 +627,9 @@ fn is_sensitive_process(proc_name: &str) -> bool {
     is_protected_process(&lower)
         || [
             "anticheat", "easyanticheat", "battleye", "beservice", "bedaisy", "vanguard", "faceit",
-            "audio", "voicemeeter", "nahimic", "sonic", "rtss", "afterburner", "obs", "streamlabs",
+            // Riot's client starts Valorant / LoL and runs the LoL lobby: never slowed down.
+            "riotclient", "riot client", "leagueclient",
+            "audio", "voicemeeter", "nahimic", "sonic", "rtss", "afterburner", "hwinfo", "capframex", "presentmon", "obs", "streamlabs",
             "teamspeak", "ts3client", "mumble", "medal", "overwolf", "nvcontainer", "nvdisplay",
             "nvidia", "amdrs", "radeon", "igfx", "msedgewebview2", "ctfmon", "dllhost", "conhost",
             "fontdrvhost", "sihost", "taskhostw", "searchhost", "startmenuexperiencehost",
@@ -773,9 +662,6 @@ fn set_process_eco_qos(pid: u32, mode: EcoQosMode) -> bool {
             PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
             PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
         ),
-        // Also keeps the game's timer requests honored when Windows considers it
-        // occluded (second monitor, overlay on top): PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION.
-        EcoQosMode::Disable => (PROCESS_POWER_THROTTLING_EXECUTION_SPEED | 0x4, 0),
         EcoQosMode::Default => (0, 0),
     };
     let state = PROCESS_POWER_THROTTLING_STATE {
@@ -857,22 +743,6 @@ pub fn eco_qos_helper(pid: u32) {
 pub fn eco_qos_helper(_pid: u32) {}
 
 #[cfg(target_os = "windows")]
-fn set_process_cpu_sets(pid: u32, cpu_set_ids: Option<&[u32]>) -> bool {
-    unsafe {
-        let Ok(handle) = OpenProcess(
-            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION,
-            false,
-            pid,
-        ) else {
-            return false;
-        };
-        let ok = SetProcessDefaultCpuSets(handle, cpu_set_ids).as_bool();
-        let _ = CloseHandle(handle);
-        ok
-    }
-}
-
-#[cfg(target_os = "windows")]
 fn trim_background_ram_mb() -> u64 {
     let self_pid = std::process::id();
     let mut sys = sys_monitor_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -880,7 +750,7 @@ fn trim_background_ram_mb() -> u64 {
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::nothing(),
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
     );
     let before_avail = sys.available_memory();
 
@@ -892,7 +762,7 @@ fn trim_background_ram_mb() -> u64 {
         let pname = proc_info.name().to_string_lossy().to_ascii_lowercase();
         // Only known background hogs (browsers, launchers…): emptying the game's
         // or a random app's working set just causes hard page faults, i.e. stutter.
-        if !is_throttlable_background_app(&pname) {
+        if !is_background_app_at(&pname, proc_info.exe()) {
             continue;
         }
         unsafe {
@@ -926,15 +796,9 @@ fn foreground_pid() -> Option<u32> {
 /// Gives a contained process its normal scheduling back.
 #[cfg(target_os = "windows")]
 fn release_contained(rt: &mut OptimizerRuntime, pid: u32) {
-    if rt.throttled_pids.remove(&pid) {
-        let _ = set_pid_priority(pid, NORMAL_PRIORITY_CLASS);
-    }
-    if rt.eco_qos_pids.remove(&pid) {
-        let _ = set_process_eco_qos(pid, EcoQosMode::Default);
-    }
-    // Game processes are in cpu_set_pids too (pinned to P-cores): leave those.
-    if !rt.boosted_pids.contains(&pid) && rt.cpu_set_pids.remove(&pid) {
-        let _ = set_process_cpu_sets(pid, None);
+    let known = [rt.throttled_pids.remove(&pid), rt.eco_qos_pids.remove(&pid), rt.cpu_set_pids.remove(&pid)];
+    if known.contains(&true) {
+        journal::restore_pid(pid);
     }
     rt.pro_balance_caught.remove(&pid);
 }
@@ -973,6 +837,8 @@ fn apply_background_containment(
             .with_exe(UpdateKind::OnlyIfNotSet),
     );
 
+    let mut changes = Vec::new();
+    let mut names = Vec::new();
     for (pid, proc_info) in sys.processes() {
         let raw_pid = pid.as_u32();
         if raw_pid <= 4
@@ -992,66 +858,82 @@ fn apply_background_containment(
             }
         }
 
+        // Store launchers start the game: while it isn't running yet, slowing
+        // them down delays (or breaks) the launch.
+        if game_pids.is_empty() && is_store_launcher(&pname_orig) {
+            continue;
+        }
         let is_known_hog =
-            settings.throttle_background_apps && is_throttlable_background_app(&pname_orig);
+            settings.throttle_background_apps && is_background_app_at(&pname_orig, proc_info.exe());
         let is_cpu_spike =
             settings.pro_balance_dynamic && proc_info.cpu_usage() / logical >= 4.5;
         if !is_known_hog && !is_cpu_spike {
             continue;
         }
 
-        if is_known_hog
-            && !rt.throttled_pids.contains(&raw_pid)
-            && set_pid_priority(raw_pid, BELOW_NORMAL_PRIORITY_CLASS)
-        {
-            rt.throttled_pids.insert(raw_pid);
-            rt.contained_names.insert(pname_orig.clone());
-        }
         if is_cpu_spike && !is_known_hog {
             rt.pro_balance_caught.insert(raw_pid);
         }
-
-        if settings.eco_qos_background
-            && !rt.eco_qos_pids.contains(&raw_pid)
-            && set_process_eco_qos(raw_pid, EcoQosMode::Enable)
-        {
-            rt.eco_qos_pids.insert(raw_pid);
-            rt.contained_names.insert(pname_orig.clone());
+        let slow_down = is_known_hog && !rt.throttled_pids.contains(&raw_pid);
+        let change = journal::Change {
+            pid: raw_pid,
+            parent: proc_info.parent().map(|p| p.as_u32()),
+            priority: slow_down.then_some(BELOW_NORMAL_PRIORITY_CLASS.0),
+            low_memory: slow_down,
+            eco: (settings.eco_qos_background && !rt.eco_qos_pids.contains(&raw_pid))
+                .then_some((PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_EXECUTION_SPEED)),
+            cpu_sets: (settings.cpu_sets_optimization
+                && !topology.bg_cpu_sets.is_empty()
+                && !rt.cpu_set_pids.contains(&raw_pid))
+            .then(|| topology.bg_cpu_sets.clone()),
+        };
+        if change.priority.is_some() || change.eco.is_some() || change.cpu_sets.is_some() {
+            changes.push(change);
+            names.push(pname_orig);
         }
+    }
+    drop(sys);
+    // Parents first: a child's inherited state is told apart from its own.
+    let ids: HashSet<u32> = changes.iter().map(|c| c.pid).collect();
+    let mut order: Vec<usize> = (0..changes.len()).collect();
+    order.sort_by_key(|&i| changes[i].parent.is_some_and(|p| ids.contains(&p)));
+    let changes: Vec<_> = order.iter().map(|&i| changes[i].clone()).collect();
 
-        if settings.cpu_sets_optimization
-            && !topology.bg_cpu_sets.is_empty()
-            && !rt.cpu_set_pids.contains(&raw_pid)
-            && set_process_cpu_sets(raw_pid, Some(&topology.bg_cpu_sets))
-        {
-            rt.cpu_set_pids.insert(raw_pid);
+    for ((change, done), &i) in changes.iter().zip(journal::change(&changes)).zip(&order) {
+        if done.priority {
+            rt.throttled_pids.insert(change.pid);
+        }
+        if done.eco {
+            rt.eco_qos_pids.insert(change.pid);
+        }
+        if done.cpu_sets {
+            rt.cpu_set_pids.insert(change.pid);
+        }
+        if done.priority || done.eco {
+            rt.contained_names.insert(names[i].clone());
         }
     }
 }
 
 #[cfg(target_os = "windows")]
-fn apply_game_mode_tweaks(enable_game_mode: bool, disable_dvr: bool) {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    if enable_game_mode {
-        if let Ok((key, _)) = hkcu.create_subkey(r"Software\Microsoft\GameBar") {
-            let _ = key.set_value("AutoGameModeEnabled", &1u32);
-            let _ = key.set_value("AllowAutoGameMode", &1u32);
-        }
+fn apply_game_mode_tweaks(enable_game_mode: bool, disable_dvr: bool, for_good: bool) {
+    // On by default: only written when it was turned off.
+    if enable_game_mode && !read_windows_gaming_flags().0 {
+        journal::set_value(r"Software\Microsoft\GameBar", "AutoGameModeEnabled", RegVal::Dword(1), for_good);
     }
     if disable_dvr {
-        if let Ok((key, _)) = hkcu.create_subkey(r"System\GameConfigStore") {
-            let _ = key.set_value("GameDVR_Enabled", &0u32);
-        }
-        if let Ok((key, _)) =
-            hkcu.create_subkey(r"Software\Microsoft\Windows\CurrentVersion\GameDVR")
-        {
-            let _ = key.set_value("AppCaptureEnabled", &0u32);
-        }
+        journal::set_value(r"System\GameConfigStore", "GameDVR_Enabled", RegVal::Dword(0), for_good);
+        journal::set_value(
+            r"Software\Microsoft\Windows\CurrentVersion\GameDVR",
+            "AppCaptureEnabled",
+            RegVal::Dword(0),
+            for_good,
+        );
     }
 }
 
 #[cfg(target_os = "windows")]
-fn read_windows_gaming_flags() -> (bool, bool) {
+pub(crate) fn read_windows_gaming_flags() -> (bool, bool) {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let game_mode = hkcu
         .open_subkey(r"Software\Microsoft\GameBar")
@@ -1071,7 +953,7 @@ fn read_windows_gaming_flags() -> (bool, bool) {
     (game_mode, hags)
 }
 
-fn read_system_telemetry() -> (f32, f32, f32, f32) {
+pub(crate) fn read_system_telemetry() -> (f32, f32, f32, f32) {
     let mut sys = sys_monitor_mutex().lock().unwrap_or_else(|e| e.into_inner());
     sys.refresh_cpu_usage();
     sys.refresh_memory();
@@ -1090,68 +972,17 @@ fn read_system_telemetry() -> (f32, f32, f32, f32) {
 }
 
 #[cfg(target_os = "windows")]
-fn compute_optimization_score(
-    game_mode: bool,
-    hags: bool,
-    direct_flip: bool,
-    timer_ms: f32,
-    power_name: &str,
-    ram_available_gb: f32,
-    ram_used_pct: f32,
-    active_boost: bool,
-) -> u32 {
-    let mut score = 0u32;
-    if game_mode {
-        score += 15;
-    }
-    if hags {
-        score += 15;
-    }
-    if direct_flip {
-        score += 15;
-    }
-    if timer_ms <= 1.2 {
-        score += 15;
-    } else if active_boost {
-        score += 8;
-    }
-    let power_l = power_name.to_ascii_lowercase();
-    if power_l.contains("performances") || power_l.contains("performance") || power_l.contains("ultime") {
-        score += 15;
-    } else {
-        score += 6;
-    }
-    if ram_available_gb >= 4.0 || ram_used_pct < 75.0 {
-        score += 15;
-    } else if ram_available_gb >= 2.0 {
-        score += 8;
-    }
-    if active_boost {
-        score += 10;
-    }
-    score.min(100)
-}
-
-#[cfg(target_os = "windows")]
 fn build_status_snapshot(rt: &OptimizerRuntime) -> BoostStatus {
     let (ram_used_pct, ram_available_gb, ram_total_gb, cpu_usage_pct) = read_system_telemetry();
-    let (_, power_plan_name) = get_active_power_scheme();
+    let power_plan_name = if journal::power_mode_changed() {
+        crate::tr!("Meilleures performances", "Best performance")
+    } else {
+        get_active_power_scheme().1
+    };
     let (game_mode_enabled, hags_enabled) = read_windows_gaming_flags();
-    let timer_resolution_ms = query_timer_resolution_ms();
     let direct_flip_enabled = read_direct_flip_enabled();
     let mouse_accel_disabled = read_mouse_accel_disabled();
     let topology = detect_cpu_topology();
-    let optimization_score = compute_optimization_score(
-        game_mode_enabled,
-        hags_enabled,
-        direct_flip_enabled,
-        timer_resolution_ms,
-        &power_plan_name,
-        ram_available_gb,
-        ram_used_pct,
-        rt.active,
-    );
-
     BoostStatus {
         active: rt.active,
         boosted_game: rt.boosted_game.clone(),
@@ -1167,9 +998,6 @@ fn build_status_snapshot(rt: &OptimizerRuntime) -> BoostStatus {
         game_mode_enabled,
         hags_enabled,
         last_boost_summary: rt.last_boost_summary.clone(),
-        optimization_score,
-        timer_resolution_ms,
-        timer_boost_active: rt.timer_boost_active,
         direct_flip_enabled,
         mouse_accel_disabled,
         eco_qos_apps_count: rt.eco_qos_pids.len(),
@@ -1193,13 +1021,13 @@ pub fn preset_to_settings(preset: &str) -> BoostSettings {
             cpu_sets_optimization: true,
             eco_qos_background: true,
             pro_balance_dynamic: false,
-            high_res_timer: false,
             directx_gpu_optimizations: true,
             trim_ram_on_launch: false,
             throttle_background_apps: true,
             enable_windows_game_mode: true,
             disable_game_dvr: false,
             disable_mouse_accel: false,
+            adjust_game: false,
         },
         "extreme" => BoostSettings {
             profile: "extreme".to_string(),
@@ -1210,13 +1038,13 @@ pub fn preset_to_settings(preset: &str) -> BoostSettings {
             cpu_sets_optimization: true,
             eco_qos_background: true,
             pro_balance_dynamic: true,
-            high_res_timer: true,
             directx_gpu_optimizations: true,
             trim_ram_on_launch: true,
             throttle_background_apps: true,
             enable_windows_game_mode: true,
             disable_game_dvr: true,
             disable_mouse_accel: false,
+            adjust_game: false,
         },
         _ => BoostSettings {
             profile: "competitive".to_string(),
@@ -1253,12 +1081,12 @@ pub fn get_boost_status() -> BoostStatus {
 
 #[cfg(target_os = "windows")]
 pub fn apply_windows_baseline_tweaks(settings: &BoostSettings) -> BoostStatus {
-    apply_game_mode_tweaks(settings.enable_windows_game_mode, settings.disable_game_dvr);
+    apply_game_mode_tweaks(settings.enable_windows_game_mode, settings.disable_game_dvr, true);
     if settings.directx_gpu_optimizations {
-        apply_directx_global_directflip();
+        apply_directx_global_directflip(true);
     }
-    if settings.disable_mouse_accel {
-        set_mouse_accel_disabled(true);
+    if settings.disable_mouse_accel && !read_mouse_accel_disabled() {
+        journal::set_mouse_params([0, 0, 0], SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
     }
     let mut guard = runtime_mutex().lock().unwrap_or_else(|e| e.into_inner());
     guard.last_boost_summary =
@@ -1266,77 +1094,56 @@ pub fn apply_windows_baseline_tweaks(settings: &BoostSettings) -> BoostStatus {
     build_status_snapshot(&guard)
 }
 
-/// System-wide part of a game session, applied once: power plan, timer,
+/// System-wide part of a game session, applied once: power mode,
 /// Game Mode / DVR, DirectFlip, mouse acceleration. Undone by `restore_after_game`.
 #[cfg(target_os = "windows")]
 fn apply_session_baseline(rt: &mut OptimizerRuntime, settings: &BoostSettings) {
+    raise_power_mode(settings);
     if rt.realtime_baseline_applied {
         return;
     }
-    if settings.enable_windows_game_mode || settings.disable_game_dvr {
-        apply_game_mode_tweaks(settings.enable_windows_game_mode, settings.disable_game_dvr);
-    }
+    apply_game_mode_tweaks(settings.enable_windows_game_mode, settings.disable_game_dvr, false);
     if settings.directx_gpu_optimizations {
-        apply_directx_global_directflip();
+        apply_directx_global_directflip(false);
     }
-    if settings.disable_mouse_accel && !read_mouse_accel_disabled() {
-        set_mouse_accel_disabled(true);
-        rt.mouse_accel_changed = true;
-    }
-    if settings.high_performance_power {
-        switch_to_high_performance_power(&mut rt.saved_power_guid, &mut rt.saved_power_overlay);
-    }
-    if settings.high_res_timer {
-        rt.timer_boost_active = enable_high_res_timer();
+    if settings.disable_mouse_accel {
+        journal::raw_mouse();
     }
     rt.realtime_baseline_applied = true;
 }
 
-/// Per-process part: the game runs at high priority, on the P-cores of hybrid
-/// Intel CPUs, and is exempt from Windows power throttling.
+/// The game itself is left alone: anti-cheats watch for programs that change
+/// it, and slowing down the rest does most of the work. Only when the user
+/// asked for this game does it get high priority and the P-cores.
 #[cfg(target_os = "windows")]
 fn boost_game_pid(rt: &mut OptimizerRuntime, settings: &BoostSettings, pid: u32) {
-    if rt.boosted_pids.contains(&pid) || rt.protected_pids.contains(&pid) {
-        return;
-    }
-    // Anti-cheats (BattlEye, Vanguard, EAC…) deny any change to the game
-    // process: count it as protected instead of pretending it was boosted.
-    let priority_ok = !settings.high_cpu_priority || set_pid_priority(pid, HIGH_PRIORITY_CLASS);
-    // Always: the game must never be throttled by EcoQoS or timer coalescing.
-    let shield_ok = set_process_eco_qos(pid, EcoQosMode::Disable);
-    if !priority_ok && !shield_ok {
-        rt.protected_pids.insert(pid);
+    rt.game_pids.insert(pid);
+    if !settings.adjust_game || rt.boosted_pids.contains(&pid) || rt.protected_pids.contains(&pid) {
         return;
     }
     let topology = detect_cpu_topology();
-    if settings.cpu_sets_optimization
-        && !topology.game_cpu_sets.is_empty()
-        && set_process_cpu_sets(pid, Some(&topology.game_cpu_sets))
-    {
-        rt.cpu_set_pids.insert(pid);
+    let done = journal::change(&[journal::Change {
+        pid,
+        priority: Some(HIGH_PRIORITY_CLASS.0),
+        // Never slowed down by Windows, even when it thinks the game is hidden.
+        eco: Some((PROCESS_POWER_THROTTLING_EXECUTION_SPEED | 0x4, 0)),
+        cpu_sets: (!topology.game_cpu_sets.is_empty()).then(|| topology.game_cpu_sets.clone()),
+        ..Default::default()
+    }]);
+    if done[0].priority || done[0].eco {
+        rt.boosted_pids.insert(pid);
+    } else {
+        rt.protected_pids.insert(pid);
     }
-    rt.boosted_pids.insert(pid);
 }
 
-/// One RAM trim of background hogs at session start, then only when memory
-/// is really short (under 1.5 GB free, at most every 2 minutes).
+/// Once per session: emptying the memory of running apps again and again
+/// makes them read it back from the disk, which causes stutter.
 #[cfg(target_os = "windows")]
-fn maybe_trim_ram(rt: &mut OptimizerRuntime, settings: &BoostSettings) {
-    if !settings.trim_ram_on_launch {
-        return;
-    }
-    let due = match rt.last_ram_trim_at {
-        None => true,
-        Some(t) if t.elapsed() < Duration::from_secs(120) => false,
-        Some(_) => {
-            let mut sys = sys_monitor_mutex().lock().unwrap_or_else(|e| e.into_inner());
-            sys.refresh_memory();
-            sys.available_memory() / (1024 * 1024) < 1536
-        }
-    };
-    if due {
-        rt.ram_freed_mb = rt.ram_freed_mb.saturating_add(trim_background_ram_mb());
-        rt.last_ram_trim_at = Some(Instant::now());
+fn trim_ram_once(rt: &mut OptimizerRuntime, settings: &BoostSettings) {
+    if settings.trim_ram_on_launch && !rt.ram_trimmed {
+        rt.ram_trimmed = true;
+        rt.ram_freed_mb = trim_background_ram_mb();
     }
 }
 
@@ -1356,7 +1163,7 @@ pub fn activate_boost_for_launch(
     if let Some(dir) = exe_path.and_then(|e| Path::new(e).parent()) {
         guard.game_dir = Some(dir.to_string_lossy().to_string());
     }
-    maybe_trim_ram(&mut guard, settings);
+    trim_ram_once(&mut guard, settings);
     apply_background_containment(&mut guard, settings, &HashSet::new());
 
     guard.active = true;
@@ -1393,64 +1200,33 @@ pub fn maintain_boost_for_running_game(
             .and_then(|e| Path::new(e).parent())
             .map(|d| d.to_string_lossy().to_string());
     }
-    maybe_trim_ram(&mut guard, settings);
+    trim_ram_once(&mut guard, settings);
 
     for &pid in game_pids {
         boost_game_pid(&mut guard, settings, pid);
     }
-    let game_pid_set: HashSet<u32> = game_pids.iter().copied().collect();
+    let game_pid_set = guard.game_pids.clone();
     apply_background_containment(&mut guard, settings, &game_pid_set);
 
     guard.active = true;
     guard.boosted_game = Some(game_name.to_string());
     guard.last_boost_summary = crate::tr!(
-        "{game_name} · {} processus prioritaires · {} app(s) contenues · Timer {:.2}ms", "{game_name} · {} prioritized process(es) · {} app(s) held back · Timer {:.2}ms",
-        guard.boosted_pids.len(),
-        guard.throttled_pids.len().max(guard.eco_qos_pids.len()),
-        query_timer_resolution_ms()
+        "{game_name} · {} app(s) contenues", "{game_name} · {} app(s) held back",
+        guard.throttled_pids.len().max(guard.eco_qos_pids.len())
     );
 }
 
 #[cfg(target_os = "windows")]
 pub fn restore_after_game() -> BoostStatus {
     let mut guard = runtime_mutex().lock().unwrap_or_else(|e| e.into_inner());
-    let had_active = guard.active
-        || guard.saved_power_guid.is_some()
-        || guard.saved_power_overlay.is_some()
-        || guard.timer_boost_active
-        || !guard.throttled_pids.is_empty()
-        || !guard.eco_qos_pids.is_empty()
-        || !guard.cpu_set_pids.is_empty()
-        || !guard.boosted_pids.is_empty();
+    let had_active = guard.active || journal::pending();
+    journal::restore_all();
 
-    if let Some(prev_guid) = guard.saved_power_guid.take() {
-        let _ = set_power_scheme(&prev_guid);
-    }
-    restore_power_overlay(&mut guard.saved_power_overlay);
-    if guard.timer_boost_active {
-        release_high_res_timer();
-        guard.timer_boost_active = false;
-    }
-    if guard.mouse_accel_changed {
-        set_mouse_accel_disabled(false);
-        guard.mouse_accel_changed = false;
-    }
-
-    for pid in guard.throttled_pids.drain().collect::<Vec<_>>() {
-        let _ = set_pid_priority(pid, NORMAL_PRIORITY_CLASS);
-    }
-    for pid in guard.eco_qos_pids.drain().collect::<Vec<_>>() {
-        let _ = set_process_eco_qos(pid, EcoQosMode::Default);
-    }
-    for pid in guard.cpu_set_pids.drain().collect::<Vec<_>>() {
-        let _ = set_process_cpu_sets(pid, None);
-    }
-    // Games usually exit first; the ones still alive (alt-tab) go back to normal.
-    for pid in guard.boosted_pids.drain().collect::<Vec<_>>() {
-        let _ = set_pid_priority(pid, NORMAL_PRIORITY_CLASS);
-        let _ = set_process_eco_qos(pid, EcoQosMode::Default);
-    }
-
+    guard.throttled_pids.clear();
+    guard.eco_qos_pids.clear();
+    guard.cpu_set_pids.clear();
+    guard.boosted_pids.clear();
+    guard.game_pids.clear();
     guard.pro_balance_caught.clear();
     guard.protected_pids.clear();
     guard.contained_names.clear();
@@ -1460,7 +1236,7 @@ pub fn restore_after_game() -> BoostStatus {
     guard.foreground_boosted_app = None;
     guard.realtime_baseline_applied = false;
     guard.ram_freed_mb = 0;
-    guard.last_ram_trim_at = None;
+    guard.ram_trimmed = false;
 
     if had_active {
         guard.last_boost_summary =
@@ -1474,15 +1250,15 @@ pub fn restore_after_game() -> BoostStatus {
    Real-time boost: detects games Kuro did not launch (fullscreen foreground app)
    ------------------------------------------------------------------------- */
 
-/// Foreground window's process, and whether that window covers its whole
-/// monitor (exclusive or borderless fullscreen: how games run).
+/// Foreground window's process, when that window covers its whole monitor
+/// (exclusive or borderless fullscreen: how games run).
 #[cfg(target_os = "windows")]
 fn detect_foreground_pid_and_info() -> Option<(u32, String, Option<String>, bool)> {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GetWindowRect, IsZoomed, GWL_STYLE, WS_THICKFRAME};
 
     let (fg_pid, fullscreen) = unsafe {
         let hwnd = GetForegroundWindow();
@@ -1505,7 +1281,15 @@ fn detect_foreground_pid_and_info() -> Option<(u32, String, Option<String>, bool
             && rect.left <= mi.rcMonitor.left
             && rect.top <= mi.rcMonitor.top
             && rect.right >= mi.rcMonitor.right
-            && rect.bottom >= mi.rcMonitor.bottom;
+            && rect.bottom >= mi.rcMonitor.bottom
+            // With a taskbar that hides itself, any maximized window covers the
+            // screen too. Games run borderless: no resizable frame.
+            && !(IsZoomed(hwnd).as_bool() && GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0);
+        // On the desktop there is nothing more to know: looking the process up
+        // every 2 s is what costs.
+        if !fullscreen {
+            return None;
+        }
         (pid, fullscreen)
     };
 
@@ -1533,6 +1317,20 @@ fn bench_hold() -> bool {
     BENCH_HOLD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// A fullscreen app that looks like a game is in front (not a browser, not a
+/// system window): a game Kuro doesn't know.
+#[cfg(target_os = "windows")]
+pub fn fullscreen_game_in_front() -> bool {
+    detect_foreground_pid_and_info().is_some_and(|(_, name, _, fullscreen)| {
+        fullscreen && !is_sensitive_process(&name) && !is_throttlable_background_app(&name)
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn fullscreen_game_in_front() -> bool {
+    false
+}
+
 /// One pass of the real-time daemon. Does nothing on the desktop: a session
 /// starts when a fullscreen app (not a browser, not a system process) is in
 /// the foreground or the watcher reports a library game, and is fully
@@ -1554,7 +1352,7 @@ fn realtime_boost_tick(settings: &BoostSettings) {
         guard.foreground_boosted_app = None;
         if library_game {
             // Alt-tabbed out of a library game: keep its session, re-check containment.
-            let protected: HashSet<u32> = guard.boosted_pids.iter().copied().collect();
+            let protected = guard.game_pids.clone();
             apply_background_containment(&mut guard, settings, &protected);
         } else if guard.active {
             // Session started by this loop alone, and the game is gone or minimized.
@@ -1578,17 +1376,50 @@ fn realtime_boost_tick(settings: &BoostSettings) {
         guard.foreground_boosted_app = Some(fg_name.clone());
     }
     boost_game_pid(&mut guard, settings, fg_pid);
-    maybe_trim_ram(&mut guard, settings);
-    let protected: HashSet<u32> = guard.boosted_pids.iter().copied().collect();
+    trim_ram_once(&mut guard, settings);
+    let protected = guard.game_pids.clone();
     apply_background_containment(&mut guard, settings, &protected);
     guard.active = true;
 
     let label = guard.boosted_game.clone().unwrap_or(fg_name);
     guard.last_boost_summary = crate::tr!(
-        "Temps réel · {label} · {} app(s) contenues · Timer {:.2}ms", "Real-time · {label} · {} app(s) held back · Timer {:.2}ms",
-        guard.throttled_pids.len().max(guard.eco_qos_pids.len()),
-        query_timer_resolution_ms()
+        "Temps réel · {label} · {} app(s) contenues", "Real-time · {label} · {} app(s) held back",
+        guard.throttled_pids.len().max(guard.eco_qos_pids.len())
     );
+}
+
+/// Puts back what a previous run of Kuro changed and could not undo (crash,
+/// power cut). To call before anything is boosted.
+#[cfg(target_os = "windows")]
+pub fn recover_after_crash(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Ok(dir) = app.path().app_config_dir() else {
+        return;
+    };
+    let _ = fs::create_dir_all(&dir);
+    if journal::open(dir.join("boost_undo.json")) {
+        journal::restore_all();
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn recover_after_crash(_app: &tauri::AppHandle) {}
+
+/// Something could not be put back (on battery, refused by Windows): tried
+/// again every 30 seconds while no game runs.
+#[cfg(target_os = "windows")]
+fn retry_restore() {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+        return;
+    }
+    *last = Some(Instant::now());
+    // Held during the restore: no session may start in between.
+    let guard = runtime_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    if !guard.active && journal::pending() {
+        journal::restore_all();
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -1609,6 +1440,7 @@ pub fn start_realtime_boost_daemon(app: tauri::AppHandle) {
                 let _ = restore_after_game();
             }
         }
+        retry_restore();
         std::thread::sleep(Duration::from_millis(2000));
     });
 }
@@ -1719,9 +1551,6 @@ pub fn get_boost_status() -> BoostStatus {
         game_mode_enabled: false,
         hags_enabled: false,
         last_boost_summary: "Kuro HyperBoost (Windows uniquement)".to_string(),
-        optimization_score: 0,
-        timer_resolution_ms: 1.0,
-        timer_boost_active: false,
         direct_flip_enabled: false,
         mouse_accel_disabled: false,
         eco_qos_apps_count: 0,
@@ -1826,6 +1655,32 @@ mod tests {
     }
 
     #[test]
+    fn a_game_with_an_app_name_is_never_slowed_down() {
+        let at = |name: &str, p: &str| is_background_app_at(name, Some(Path::new(p)));
+        assert!(at("EpicWebHelper.exe", r"C:\Program Files (x86)\Epic Games\Launcher\Engine\Binaries\Win64\EpicWebHelper.exe"));
+        assert!(!at("EpicWebHelper.exe", r"C:\Riot Games\VALORANT\live\Engine\Binaries\Win64\EpicWebHelper.exe"));
+        assert!(at("chrome.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
+        assert!(!is_background_app_at("chrome.exe", None));
+        assert!(is_sensitive_process("HWiNFO64.exe"));
+        assert!(is_sensitive_process("CapFrameX.exe"));
+    }
+
+    #[test]
+    fn two_chiplet_x3d_keeps_balanced_power() {
+        assert!(needs_balanced_power("AMD Ryzen 9 9950X3D 16-Core Processor", 2));
+        assert!(!needs_balanced_power("AMD Ryzen 7 9800X3D 8-Core Processor", 1));
+        assert!(!needs_balanced_power("AMD Ryzen 9 9950X 16-Core Processor", 2));
+    }
+
+    #[test]
+    fn settings_saved_by_an_older_version_still_load() {
+        let old = r#"{"profile":"extreme","high_res_timer":true,"high_cpu_priority":true,"disable_game_dvr":true}"#;
+        let s: BoostSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(s.profile, "extreme");
+        assert!(s.disable_game_dvr && !s.adjust_game);
+    }
+
+    #[test]
     fn test_merge_directflip_registry_value() {
         let merged = merge_directx_user_pref("VRROptimizeEnable=1;", "SwapEffectUpgradeEnable", "1");
         assert!(merged.contains("VRROptimizeEnable=1"));
@@ -1866,12 +1721,12 @@ mod tests {
         let base = BoostSettings::default();
         assert!(resolve_effective_boost_settings(&base, Some("off")).is_none());
         let bal = resolve_effective_boost_settings(&base, Some("balanced")).expect("balanced");
-        assert!(!bal.high_res_timer);
+        assert!(!bal.adjust_game);
         assert!(!bal.realtime_boost);
         assert!(bal.directx_gpu_optimizations);
         let ext = resolve_effective_boost_settings(&base, Some("extreme")).expect("extreme");
         assert!(ext.disable_game_dvr);
-        assert!(ext.high_res_timer);
+        assert!(!ext.adjust_game);
         assert!(ext.realtime_boost);
     }
 

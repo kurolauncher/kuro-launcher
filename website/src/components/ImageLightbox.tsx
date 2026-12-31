@@ -1,6 +1,6 @@
 import { useEffect } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
+import { useI18n } from "../i18n";
 
 export interface LightboxImage {
   src: string;
@@ -14,6 +14,7 @@ interface ImageLightboxProps {
 }
 
 export function ImageLightbox({ image, onClose }: ImageLightboxProps) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!image) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -24,7 +25,7 @@ export function ImageLightbox({ image, onClose }: ImageLightboxProps) {
   }, [image, onClose]);
 
   return (
-    <AnimatePresence>
+    <>
       {image && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-8"
@@ -32,21 +33,13 @@ export function ImageLightbox({ image, onClose }: ImageLightboxProps) {
           aria-modal="true"
           aria-label={image.alt}
         >
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
+          <div
             onClick={onClose}
-            className="fixed inset-0 bg-black/85 backdrop-blur-md"
+            className="kuro-fade fixed inset-0 bg-black/85 backdrop-blur-md"
           />
 
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.96 }}
-            transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-            className="relative z-10 max-w-6xl w-full flex flex-col items-center gap-3"
+          <div
+            className="kuro-pop relative z-10 max-w-6xl w-full flex flex-col items-center gap-3"
           >
             <div className="w-full flex items-center justify-between gap-4 px-1">
               <p className="text-sm font-medium text-zinc-200 truncate">
@@ -55,7 +48,7 @@ export function ImageLightbox({ image, onClose }: ImageLightboxProps) {
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close preview"
+                aria-label={t.lightboxClose}
                 className="w-9 h-9 rounded-full bg-[#2a2a2a] hover:bg-[#3a3a3a] flex items-center justify-center text-white transition-colors shrink-0"
               >
                 <X className="w-4 h-4" />
@@ -67,9 +60,9 @@ export function ImageLightbox({ image, onClose }: ImageLightboxProps) {
               alt={image.alt}
               className="w-full max-h-[82vh] object-contain rounded-[18px] shadow-[0_32px_90px_rgba(0,0,0,0.8)] bg-black"
             />
-          </motion.div>
+          </div>
         </div>
       )}
-    </AnimatePresence>
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link2 } from "lucide-react";
+import { Link2 } from "./icons";
 import { useI18n } from "../lib/i18n";
 
 /** Streamable account for share links (Settings → Captures). */

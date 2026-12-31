@@ -1,3 +1,7 @@
+:root {
+  --accent: 255 255 255;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -15,14 +19,25 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
-/* Hide every scrollbar globally while preserving wheel/trackpad scrolling */
-* {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+/* Slim scrollbars: they show that there is more below, without taking the eye.
+   Rows that scroll sideways and small lists opt out with .no-scrollbar. */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
 }
 
-*::-webkit-scrollbar {
-  display: none;
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.18) content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(255 255 255 / 0.4);
 }
 
 .no-scrollbar::-webkit-scrollbar,
@@ -73,4 +88,44 @@ html.pad-mode [data-pad-card]:focus > div:first-child {
 }
 .kuro-overlay-in {
   animation: kuro-overlay-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Home background: settles from a slight zoom. CSS, so it stays smooth while the page works. */
+@keyframes kuro-hero-in {
+  from {
+    transform: scale(1.04);
+  }
+}
+.kuro-hero-in {
+  animation: kuro-hero-in 900ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Time left on a notification */
+@keyframes kuro-toast-time {
+  to {
+    transform: scaleX(0);
+  }
+}
+.kuro-toast-time {
+  animation: kuro-toast-time linear forwards;
+}
+
+/* Logo glitch: RGB split + jitter, ~650ms */
+@keyframes logo-glitch {
+  0%, 100% { transform: none; filter: none; }
+  15% { transform: translate(-2px, 1px) skewX(-8deg); filter: drop-shadow(2px 0 #4ade80) drop-shadow(-2px 0 #ef4444); }
+  30% { transform: translate(2px, -1px); filter: drop-shadow(-2px 0 #4ade80) drop-shadow(2px 0 #ef4444); clip-path: inset(10% 0 40% 0); }
+  45% { transform: translate(-1px, 0) skewX(6deg); clip-path: inset(50% 0 5% 0); }
+  60% { transform: translate(1px, 1px); filter: drop-shadow(1px 0 #ef4444); clip-path: none; }
+  80% { transform: translate(0, -1px); filter: drop-shadow(-1px 0 #4ade80); }
+}
+.logo-glitch { animation: logo-glitch 650ms steps(6, end) 1; }
+@media (prefers-reduced-motion: reduce) {
+  .logo-glitch { animation: none; outline: 1px solid #4ade80; }
+}
+
+/* Classic design: full-screen pages start right of the left dock
+   (the fullscreen mode, z-80, covers the dock and keeps its whole width). */
+.kuro-classic .fixed.inset-0[data-pad-scope]:not(.z-\[80\]) {
+  padding-left: 84px;
 }

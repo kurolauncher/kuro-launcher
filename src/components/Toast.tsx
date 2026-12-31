@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertCircle, Check, Info } from "lucide-react";
+import { AlertCircle, Check, Info } from "./icons";
 
 export type ToastKind = "success" | "error" | "info";
 
@@ -8,7 +8,12 @@ export interface ToastMessage {
   text: string;
   kind: ToastKind;
   durationMs: number;
+  /** One button, such as "Undo". */
+  action?: { label: string; run: () => void };
 }
+
+/** How long an "Undo" stays on screen. */
+export const UNDO_MS = 7000;
 
 const ERROR_WORDS = ["erreur", "error", "impossible", "couldn't", "could not", "failed", "échec", "introuvable", "not found", "refus", "rejected", "invalid", "fehler", "błąd", "no se pudo", "fallo"];
 const SUCCESS_WORDS = ["saved", "enregistr", "copied", "copié", "added", "ajouté", "updated", "mis à jour", "launched", "lancé", "removed", "supprim", "gespeichert", "guardad", "zapisan", "done", "terminé", "installed", "installé"];
@@ -27,9 +32,9 @@ export function Toast({ toast, onDismiss }: { toast: ToastMessage | null; onDism
     <div className="fixed inset-x-0 bottom-6 z-[90] flex justify-center pointer-events-none">
       <AnimatePresence mode="popLayout">
         {toast && (
-          <motion.button
+          <motion.div
             key={toast.id}
-            type="button"
+            role="status"
             onClick={onDismiss}
             initial={{ opacity: 0, y: 16, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -42,7 +47,7 @@ export function Toast({ toast, onDismiss }: { toast: ToastMessage | null; onDism
                 toast.kind === "error"
                   ? "bg-red-500/15 text-red-300"
                   : toast.kind === "success"
-                    ? "bg-white text-zinc-950"
+                    ? "bg-accent text-zinc-950"
                     : "bg-white/10 text-white/80"
               }`}
             >
@@ -55,16 +60,26 @@ export function Toast({ toast, onDismiss }: { toast: ToastMessage | null; onDism
               )}
             </span>
             <span className="text-sm font-medium text-white leading-snug line-clamp-3">{toast.text}</span>
+            {toast.action && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toast.action?.run();
+                  onDismiss();
+                }}
+                className="ml-1 -mr-2 h-8 px-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-semibold text-white shrink-0 transition"
+              >
+                {toast.action.label}
+              </button>
+            )}
             {/* Time left */}
-            <motion.span
+            <span
               aria-hidden="true"
-              initial={{ scaleX: 1 }}
-              animate={{ scaleX: 0 }}
-              transition={{ duration: toast.durationMs / 1000, ease: "linear" }}
-              style={{ transformOrigin: "left" }}
-              className="absolute left-0 bottom-0 h-0.5 w-full bg-white/25"
+              style={{ animationDuration: `${toast.durationMs}ms` }}
+              className="kuro-toast-time absolute left-0 bottom-0 h-0.5 w-full bg-white/25 origin-left"
             />
-          </motion.button>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>

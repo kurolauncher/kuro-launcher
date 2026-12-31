@@ -1,5 +1,7 @@
+import { formatDate } from "./intl";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import type {
+  RobloxExperience,
   AppSettings,
   BoostSettings,
   BoostStatus,
@@ -17,7 +19,11 @@ import type {
   PlatformInfo,
   PlaytimeAnalytics,
   PluginInfo,
+  UserPluginInfo,
+  UserPluginSource,
+  WineRunner,
   ProfileCustomization,
+  CaptureTest,
   ReplayStatus,
   ShareLinkResult,
   SteamSocialData,
@@ -50,7 +56,104 @@ export interface LauncherDiagnostics {
   };
 }
 
+/** One store's price for a catalog game. price < 0: unknown (open the store). */
+export interface CatalogOffer {
+  store: string;
+  price: number;
+  regular: number;
+  discount: number;
+  currency: string;
+  url: string;
+}
+
+/** A game from the store catalog (any store, owned or not). */
+export interface CatalogItem {
+  id: string;
+  title: string;
+  steam_appid: string | null;
+  image: string;
+  offers: CatalogOffer[];
+  /** "riot", "battlenet", "hoyo", "recomp"; empty for PC stores. */
+  source: string;
+  subtitle: string;
+  note: string;
+}
+
+export interface CatalogHome {
+  free: CatalogItem[];
+  deals: CatalogItem[];
+  top_sellers: CatalogItem[];
+  new_releases: CatalogItem[];
+  specials: CatalogItem[];
+  launchers: CatalogItem[];
+}
+
+/** A download or update in progress in a store. */
+export interface DownloadItem {
+  id: string;
+  appid: string;
+  name: string;
+  source: string;
+  state: "downloading" | "paused" | "queued" | "installing" | "verifying" | "error";
+  is_update: boolean;
+  bytes_done: number;
+  bytes_total: number;
+  error_code: number | null;
+}
+
+/** A Steam library folder and the free space on its drive. */
+export interface SteamLibrary {
+  path: string;
+  free_bytes: number;
+  total_bytes: number;
+}
+
+/** GPU, driver and DLSS 5 availability. */
+export interface GpuDlssStatus {
+  gpu: string | null;
+  driver: string | null;
+  rtx_series: number | null;
+  dlss5_official: boolean;
+  driver_too_old: boolean;
+}
+
+/** DLSS in one game. */
+export interface GameDlssInfo {
+  has_dlss: boolean;
+  dlss_version: string | null;
+  has_frame_gen: boolean;
+  has_ray_reconstruction: boolean;
+  ships_dlss5: boolean;
+  anti_cheat: string | null;
+  dlss5_installed: boolean;
+  target_dir: string | null;
+}
+
 /** Installed version info for the details page. */
+/** One line of "Gaming health" (Windows). */
+export interface HealthItem {
+  id: string;
+  state: "ok" | "warn" | "info";
+  value: string;
+}
+
+/** NVIDIA settings applied while a game runs. */
+export interface GameGpu {
+  fps_limit: number | null;
+  max_power: boolean;
+}
+
+/** Performance settings of one game (Windows). */
+export interface GamePerf {
+  adjust_game: boolean;
+  /** Watches the game: its process is then never touched. */
+  anti_cheat: string | null;
+  /** Null without an NVIDIA card. */
+  gpu: GameGpu | null;
+  screen_hz: number | null;
+  laptop: boolean;
+}
+
 export interface GameInstallInfo {
   build_id: string | null;
   last_updated: number | null;
@@ -59,6 +162,16 @@ export interface GameInstallInfo {
 }
 
 /** ProtonDB rating (Linux). */
+/** Minutes to finish a game, null where unknown. */
+export interface GameTimes {
+  story: number | null;
+  extras: number | null;
+  complete: number | null;
+}
+
+/** Which letters or shapes are printed on the connected pad's buttons. */
+export type PadKind = "xbox" | "playstation" | "nintendo";
+
 export interface ProtonDbSummary {
   tier: string;
   trending_tier: string | null;
@@ -118,31 +231,58 @@ export interface AchievementOverviewGame {
 
 export const api = {
   getPlatformInfo: () => invoke<PlatformInfo>("get_platform_info"),
+  /** Resolves true when Kuro must restart to pick up the new ffmpeg. */
+  installFfmpeg: () => invoke<boolean>("install_ffmpeg"),
+  /** Cached JPEG still of a clip (path on disk), made with ffmpeg. */
+  clipThumbnail: (path: string) => invoke<string>("clip_thumbnail", { path }),
   getSteamPath: () => invoke<string | null>("get_steam_path"),
   getEpicPath: () => invoke<string | null>("get_epic_path"),
   getLauncherDiagnostics: () =>
     invoke<LauncherDiagnostics>("get_launcher_diagnostics"),
   exportLauncherDiagnostics: (path: string) =>
     invoke<void>("export_launcher_diagnostics", { path }),
-  getGames: () => invoke<Game[]>("get_games"),
+  /** `rescan` false: the last scan (up to 30 s old), with the current settings. */
+  getGames: (rescan = true) => invoke<Game[]>("get_games", { rescan }),
   getPlaytimeAnalytics: () =>
     invoke<PlaytimeAnalytics>("get_playtime_analytics"),
   launchGame: (id: string, source: GameSource, exePath: string | null) =>
     invoke<void>("launch_game", { id, source, exePath }),
   getRunningGames: () => invoke<string[]>("get_running_games"),
-  stopGame: (id: string, source: GameSource, exePath: string | null) =>
-    invoke<void>("stop_game", { id, source, exePath }),
+  /** False: still running (asks the player something, or hung). `force` kills it. */
+  stopGame: (id: string, source: GameSource, force: boolean) =>
+    invoke<boolean>("stop_game", { id, source, force }),
+  focusGame: (id: string, source: GameSource) => invoke<void>("focus_game", { id, source }),
+  /** Closes the launch screen, or brings the store's window in front of it. */
+  leaveLaunchScreen: (showLauncher: boolean) => invoke<void>("leave_launch_screen", { showLauncher }),
   getSettings: () => invoke<AppSettings>("get_settings"),
   getPlugins: () => invoke<PluginInfo[]>("get_plugins"),
   getGamepadStatus: () => invoke<boolean>("get_gamepad_status"),
+  getGamepadKind: () => invoke<PadKind | null>("get_gamepad_kind"),
+  steamGridDbGet: <T,>(apiKey: string, path: string) => invoke<T>("steamgriddb_get", { apiKey, path }),
+  setTrayRecent: (games: { id: string; name: string }[]) => invoke<void>("set_tray_recent", { games }),
   saveCollections: (collections: GameCollection[]) =>
     invoke<AppSettings>("save_collections", { collections }),
   updateGamepadSettings: (enabled: boolean, homeShortcut: boolean) =>
     invoke<AppSettings>("update_gamepad_settings", { enabled, homeShortcut }),
   setPluginEnabled: (id: string, enabled: boolean) =>
     invoke<PluginInfo[]>("set_plugin_enabled", { id, enabled }),
+  listUserPlugins: () => invoke<UserPluginInfo[]>("list_user_plugins"),
+  setUserPluginEnabled: (id: string, enabled: boolean) =>
+    invoke<UserPluginInfo[]>("set_user_plugin_enabled", { id, enabled }),
+  readUserPlugin: (id: string) => invoke<UserPluginSource>("read_user_plugin", { id }),
+  openUserPluginsFolder: () => invoke<void>("open_user_plugins_folder"),
+  nativePluginCall: <T = unknown>(id: string, method: string, params?: unknown) =>
+    invoke<T>("native_plugin_call", { id, method, params: params ?? null }),
+  nativePluginStop: (id: string) => invoke<void>("native_plugin_stop", { id }),
+  buildNativePlugin: (id: string) => invoke<string>("build_native_plugin", { id }),
+  listWineRunners: () => invoke<WineRunner[]>("list_wine_runners"),
+  /** `gameId` null sets the default runner. */
+  setWineRunner: (gameId: string | null, runner: string) =>
+    invoke<AppSettings>("set_wine_runner", { gameId, runner }),
   updatePreferences: (preferences: LauncherPreferences) =>
     invoke<AppSettings>("update_preferences", { preferences }),
+  setStatsConsent: (allowed: boolean) => invoke<AppSettings>("set_stats_consent", { allowed }),
+  setTimeToBeat: (enabled: boolean) => invoke<AppSettings>("set_time_to_beat", { enabled }),
   updateProfileCustomization: (profile: ProfileCustomization) =>
     invoke<AppSettings>("update_profile_customization", { profile }),
   updateDiscordSettings: (enabled: boolean, clientId: string, webhookUrl: string) =>
@@ -152,8 +292,33 @@ export const api = {
   getGameInstallInfo: (gameId: string) => invoke<GameInstallInfo>("get_game_install_info", { gameId }),
   getProtonDbSummary: (appid: string) => invoke<ProtonDbSummary | null>("get_protondb_summary", { appid }),
   openLink: (url: string) => invoke<void>("open_link", { url }),
+  getCatalogHome: () => invoke<CatalogHome>("get_catalog_home"),
+  browseCatalog: (filter: string, tag: number | null, page: number) =>
+    invoke<CatalogItem[]>("browse_catalog", { filter, tag, page }),
+  searchCatalog: (query: string) => invoke<CatalogItem[]>("search_catalog", { query }),
+  openStoreUri: (uri: string) => invoke<void>("open_store_uri", { uri }),
+  getGpuDlssStatus: () => invoke<GpuDlssStatus>("get_gpu_dlss_status"),
+  getDownloads: () => invoke<DownloadItem[]>("get_downloads"),
+  openStoreDownloads: (source: string) => invoke<void>("open_store_downloads", { source }),
+  getSteamLibraries: () => invoke<SteamLibrary[]>("get_steam_libraries"),
+  startSteamDownload: (appid: string, name: string, library: string) =>
+    invoke<void>("start_steam_download", { appid, name, library }),
+  resumeSteamDownload: (appid: string) => invoke<void>("resume_steam_download", { appid }),
+  getGameDlssInfo: (gameId: string) => invoke<GameDlssInfo>("get_game_dlss_info", { gameId }),
+  installDlss5: (gameId: string, reshade: string, addon: string, library: string) =>
+    invoke<string | null>("install_dlss5", { gameId, reshade, addon, library }),
+  uninstallDlss5: (gameId: string) => invoke<void>("uninstall_dlss5", { gameId }),
+  setHomeVisibility: (gameId: string, visible: boolean) =>
+    invoke<AppSettings>("set_home_visibility", { gameId, visible }),
+  setDiscordVisibility: (gameId: string, visible: boolean) =>
+    invoke<AppSettings>("set_discord_visibility", { gameId, visible }),
   setCustomCover: (gameId: string, coverUrl: string) =>
     invoke<AppSettings>("set_custom_cover", { gameId, coverUrl }),
+  searchRobloxExperiences: (query: string) => invoke<RobloxExperience[]>("search_roblox_experiences", { query }),
+  addRobloxExperience: (experience: RobloxExperience) => invoke<AppSettings>("add_roblox_experience", { experience }),
+  removeRobloxExperience: (placeId: number) => invoke<AppSettings>("remove_roblox_experience", { placeId }),
+  setCustomLogo: (gameId: string, logoUrl: string) =>
+    invoke<AppSettings>("set_custom_logo", { gameId, logoUrl }),
   getSteamAccounts: () => invoke<SteamAccount[]>("get_steam_accounts"),
   runFpsBenchmark: (secs: number) => invoke<BenchResult>("run_fps_benchmark", { secs }),
   switchSteamAccount: (accountName: string) => invoke<void>("switch_steam_account", { accountName }),
@@ -168,6 +333,11 @@ export const api = {
     invoke<AppSettings>("apply_boost_preset", { preset }),
   setGameBoostConfig: (gameId: string, profile: string, launchArgs: string) =>
     invoke<AppSettings>("set_game_boost_config", { gameId, profile, launchArgs }),
+  getGamingHealth: () => invoke<HealthItem[]>("get_gaming_health"),
+  openHealthPage: (id: string) => invoke<void>("open_health_page", { id }),
+  getGamePerf: (gameId: string) => invoke<GamePerf>("get_game_perf", { gameId }),
+  setGameGpu: (gameId: string, gpu: GameGpu) => invoke<GameGpu>("set_game_gpu", { gameId, gpu }),
+  setGameAdjust: (gameId: string, on: boolean) => invoke<void>("set_game_adjust", { gameId, on }),
   applyWindowsGamingBaseline: () =>
     invoke<BoostStatus>("apply_windows_gaming_baseline"),
   runManualBoost: () => invoke<BoostStatus>("run_manual_boost"),
@@ -177,6 +347,13 @@ export const api = {
   getGameAchievements: (appid: string) =>
     invoke<GameAchievementsSummary | null>("get_game_achievements", { appid }),
   resetCustomHeroes: () => invoke<AppSettings>("reset_custom_heroes"),
+  saveRecapImage: (path: string, png: Uint8Array) =>
+    invoke<void>("save_recap_image", { path, png: Array.from(png) }),
+  exportSettingsBackup: (path: string, kept: Record<string, string>) =>
+    invoke<void>("export_settings_backup", { path, interface: kept }),
+  importSettingsBackup: (path: string) =>
+    invoke<{ interface: Record<string, string> }>("import_settings_backup", { path }),
+  restartApp: () => invoke<void>("restart_app"),
   openAppDataFolder: () => invoke<void>("open_app_data_folder"),
   updateCaptureSettings: (captureSettings: CaptureSettings) =>
     invoke<AppSettings>("update_capture_settings", { captureSettings }),
@@ -199,6 +376,8 @@ export const api = {
   getSteamSocial: () => invoke<SteamSocialData | null>("get_steam_social"),
   getHdBackdrop: (appid: string) =>
     invoke<string | null>("get_hd_backdrop", { appid }),
+  getTimeToBeat: (source: string, appid: string, name: string) =>
+    invoke<GameTimes | null>("get_time_to_beat", { source, appid, name }),
   getGameDetails: (appid: string) =>
     invoke<GameDetails | null>("get_game_details", { appid }),
   setCustomHero: (gameId: string, heroUrl: string) =>
@@ -210,10 +389,17 @@ export const api = {
   listAudioDevices: () => invoke<string[]>("list_audio_devices"),
   getReplayStatus: () => invoke<ReplayStatus>("get_replay_status"),
   startReplayBuffer: () => invoke<ReplayStatus>("start_replay_buffer"),
+  /** Installs ffmpeg if needed, clears cached probes and restarts the replay buffer. */
+  repairCapture: () => invoke<ReplayStatus>("repair_capture"),
+  testCapture: () => invoke<CaptureTest>("test_capture"),
+  updateDevTheme: (theme: string, unlocked: boolean, options: Record<string, boolean>) =>
+    invoke<AppSettings>("update_dev_theme", { theme, unlocked, options }),
   stopReplayBuffer: () => invoke<ReplayStatus>("stop_replay_buffer"),
   saveReplayClip: () => invoke<CaptureItem>("save_replay_clip"),
   trimClip: (path: string, startSec: number, endSec: number) =>
     invoke<CaptureItem>("trim_clip", { path, startSec, endSec }),
+  /** Vertical video of the last session (of `game`, if given); also sent as "capture-created". */
+  createReel: (game?: string) => invoke<CaptureItem>("create_reel", { game }),
   compressForDiscord: (path: string) =>
     invoke<CaptureItem>("compress_for_discord", { path }),
   shareClipLink: (path: string, expireMinutes: number) =>
@@ -333,7 +519,7 @@ export function formatLastPlayed(unixSeconds: number): string {
     );
   }
   const date = new Date(unixSeconds * 1000);
-  return date.toLocaleDateString(LOCALE_BY_LANG[lang], {
+  return formatDate(date, LOCALE_BY_LANG[lang], {
     day: "2-digit",
     month: "short",
     year: "numeric",

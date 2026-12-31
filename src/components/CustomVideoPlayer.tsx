@@ -7,7 +7,7 @@ import {
   Play,
   Volume2,
   VolumeX,
-} from "lucide-react";
+} from "./icons";
 import type { ClipMarker } from "../types";
 import { useI18n } from "../lib/i18n";
 

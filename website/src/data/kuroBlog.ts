@@ -3,6 +3,7 @@ export type BlogCategory = "all" | "launchers" | "performance" | "product";
 export type ArticleId =
   | "all-games-one-launcher"
   | "valorant-auto-clip"
+  | "fortnite-auto-clip"
   | "more-fps-gaming-laptop"
   | "playnite-gog-galaxy-alternative"
   | "record-gameplay-without-fps-loss"
@@ -49,12 +50,12 @@ export const BLOG_ARTICLES: BlogArticle[] = [
     id: "all-games-one-launcher",
     category: "launchers",
     categoryLabel: "Guide · All launchers",
-    title: "How to put all your PC games in one launcher",
+    title: "All-in-one game launcher: every PC game in one library (free)",
     date: "Dec 13, 2026",
     dateIso: "2026-12-13",
     readTime: "5 min read",
     summary:
-      "Steam, Epic, Xbox, Battle.net, Riot, Ubisoft, EA, GOG and your own .exe games in a single library: how to set up Kuro, the free all-in-one game launcher, in a few minutes.",
+      "Steam, Epic, Xbox Game Pass, Battle.net, Riot, Ubisoft, EA, GOG and your own .exe games in one free library on Windows, macOS and Linux. Setup takes 2 minutes.",
     searchKeywords:
       "all games in one launcher all in one game launcher combine steam epic xbox game pass library unified game library pc one launcher for all games",
     mediaType: "screenshot",
@@ -67,7 +68,7 @@ An all-in-one launcher doesn't replace those stores: they still handle purchases
 
 ## Step 1: install Kuro
 
-Download the latest release for Windows, macOS or Linux from the [download page on GitHub](https://github.com/blasteur1916/kuro-launcher/releases/latest). Kuro is free and updates itself silently afterwards.
+Download the latest release for Windows, macOS or Linux from the [download page on GitHub](https://github.com/Kurolauncher/kuro-launcher/releases/latest). Kuro is free and updates itself silently afterwards.
 
 ## Step 2: let it scan your stores
 
@@ -82,6 +83,7 @@ There is nothing to connect and no account to create. On first launch Kuro reads
 | **Riot Games** | VALORANT, League of Legends, TFT, LoR, 2XKO |
 | **Ubisoft Connect, EA App, GOG** | Installed games from each launcher |
 | **Rockstar, RecompLauncher, Prism Launcher** | GTA V, Red Dead Redemption 2, PC recomps, Minecraft instances |
+| **Roblox** | The Roblox player, including Bloxstrap and Fishstrap (Sober on Linux) |
 
 Store-specific details are in the guides for [Steam](/blog/steam/), [Riot Games](/blog/riot/), [Battle.net & Epic](/blog/battlenet-epic/) and [Ubisoft, EA, GOG & Xbox](/blog/multi-store/).
 
@@ -104,6 +106,44 @@ Launching a game from Kuro starts it through its own store, so cloud saves, DRM 
 - **[Automatic clips](/blog/auto-clips/)** of your best moments in VALORANT, CS2, Dota 2 and League of Legends.
 
 > Kuro uses about 45 MB of RAM at idle ([here's why](/blog/tauri-rust/)), so keeping it open next to your other launchers costs almost nothing.`,
+  },
+  {
+    id: "fortnite-auto-clip",
+    category: "product",
+    categoryLabel: "Guide · Fortnite",
+    title: "How to auto clip your Fortnite Victory Royale (free, no hotkey)",
+    date: "Dec 28, 2026",
+    dateIso: "2026-12-28",
+    readTime: "3 min read",
+    summary:
+      "Save every Fortnite Victory Royale on its own: Kuro keeps a GPU replay of your last seconds and clips the win the moment the banner shows up. Free, with no hotkey to press.",
+    searchKeywords:
+      "fortnite auto clip how to clip fortnite victory royale clip fortnite automatically fortnite replay pc fortnite clips without hotkey medal alternative fortnite",
+    mediaType: "emblem",
+    markdown: `## The win you forgot to clip
+
+You finally get the Victory Royale, the screen explodes, and you realize you never pressed your clip key. Kuro fixes that by keeping a replay of your last seconds on the graphics card and saving it on its own when the win happens.
+
+## How Kuro spots the Victory Royale
+
+- Kuro records with your GPU's hardware encoder (NVENC, AMF or Quick Sync), so the replay costs very little FPS. The details are in [GPU instant replay](/blog/replay/).
+- It reads **already recorded** segments with the Windows OCR engine and looks for the **Victory Royale** banner (Victoire Royale in French too).
+- Nothing is injected into Fortnite and nothing touches Easy Anti-Cheat: Kuro only looks at the video it already recorded.
+
+## Setup in 4 steps
+
+1. Fortnite shows up in your Kuro library on its own if it's installed through the **Epic Games Launcher**.
+2. Open **Settings → Captures** and turn on the **instant replay**. The defaults (30 seconds, 60 FPS, H.264) are fine.
+3. Under **Smart Auto-Capture (Medal style)**, enable **Universal Auto-Clip (Windows native OCR)**.
+4. Launch Fortnite and play. Your wins land in the **Clips** gallery, named after the moment.
+
+## Tips
+
+- **Want a clip that isn't a win?** Press **F9** to save the last 30 seconds whenever you want, or **F10** to bookmark a moment.
+- **Clips too short?** Raise the replay length in Settings → Captures.
+- **Share it:** every clip can be sent to a Discord channel in one click.
+
+> Kuro also clips automatically in VALORANT, CS2, Dota 2 and League of Legends. See [how to auto clip your VALORANT kills](/blog/valorant-auto-clip/).`,
   },
   {
     id: "valorant-auto-clip",
@@ -625,13 +665,13 @@ Every clip and screenshot lands in Kuro's clean built-in gallery with a streamli
     id: "wrapped",
     category: "product",
     categoryLabel: "Analytics · Stats",
-    title: "Advanced Stats, Activity Heatmap & Monthly Wrapped",
+    title: "Gaming Wrapped for Steam, Battle.net & Epic: playtime stats",
     date: "Nov 24, 2026",
     dateIso: "2026-11-24",
     readTime: "3 min read",
     summary:
-      "Unify Steam playtime with live-tracked Epic, Riot, Battle.net, and local .exe sessions in an interactive heatmap and animated monthly Wrapped.",
-    searchKeywords: "stats wrapped monthly recap heatmap streaks podium playtime analytics",
+      "A monthly Wrapped for every launcher: Kuro merges Steam playtime with live-tracked Battle.net, Epic, Riot and local .exe sessions into a heatmap, streaks and an animated recap.",
+    searchKeywords: "stats wrapped monthly recap heatmap streaks podium playtime analytics battle.net wrapped steam wrapped epic games wrapped gaming wrapped playtime tracker",
     mediaType: "screenshot",
     screenshotSrc: `${import.meta.env.BASE_URL}screenshots/kuro-wrapped.webp`,
     markdown: `## Complete PC playtime tracking across every store

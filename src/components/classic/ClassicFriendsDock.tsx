@@ -1,0 +1,123 @@
+import { useState } from "react";
+import { ChevronLeft, ChevronRight, User, Users } from "../icons";
+import type { SteamProfile } from "../../types";
+import { personaStateLabel, resolveImageSrc } from "../../lib/tauri";
+import { useI18n } from "../../lib/i18n";
+
+interface FriendsDockProps {
+  friends: SteamProfile[];
+  /** Folded away to a small tab on the screen edge (it covers the page otherwise). */
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
+}
+
+function FriendAvatar({ friend }: { friend: SteamProfile }) {
+  const [failed, setFailed] = useState(false);
+  const src = resolveImageSrc(friend.avatar_url);
+  const inGame = Boolean(friend.game_extra_info);
+  const isOnline = friend.persona_state > 0;
+  const dotClass = inGame
+    ? "bg-emerald-400"
+    : isOnline
+      ? "bg-sky-400"
+      : "bg-zinc-500";
+
+  return (
+    <div className="group relative">
+      <div className="w-10 h-10 rounded-full overflow-hidden bg-zinc-800 group-hover:scale-110 transition-transform">
+        {src && !failed ? (
+          <img
+            src={src}
+            alt={friend.persona_name}
+            onError={() => setFailed(true)}
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-white/60 text-xs font-semibold">
+            {friend.persona_name.slice(0, 2).toUpperCase() || (
+              <User className="w-4 h-4" />
+            )}
+          </div>
+        )}
+      </div>
+      <span
+        className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-zinc-900 ${dotClass}`}
+      />
+
+      {/* Hover Tooltip */}
+      <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-14 top-1/2 -translate-y-1/2 z-50 whitespace-nowrap px-3 py-2 rounded-xl bg-zinc-800 shadow-2xl text-left">
+        <div className="text-xs font-semibold text-white">
+          {friend.persona_name}
+        </div>
+        <div className="flex items-center gap-1.5 text-[11px] text-white/70 mt-0.5">
+          <span className={`w-1.5 h-1.5 rounded-full ${dotClass}`} />
+          <span>
+            {personaStateLabel(friend.persona_state, friend.game_extra_info)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ClassicFriendsDock({ friends, collapsed = false, onToggleCollapsed }: FriendsDockProps) {
+  const { pick } = useI18n();
+  if (friends.length === 0) {
+    return null;
+  }
+
+  if (collapsed) {
+    return (
+      <button
+        type="button"
+        onClick={onToggleCollapsed}
+        title={pick("Afficher les amis", "Show friends", "Mostrar amigos", "Freunde anzeigen")}
+        aria-label={pick("Afficher les amis", "Show friends", "Mostrar amigos", "Freunde anzeigen")}
+        className="fixed right-0 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-1.5 pl-1.5 pr-1 py-3 rounded-l-2xl bg-zinc-900 text-white/70 hover:text-white shadow-[0_8px_24px_rgba(0,0,0,0.5)] transition-colors"
+      >
+        <ChevronLeft className="w-4 h-4" />
+        <Users className="w-4 h-4" />
+        <span className="text-[10px] font-semibold">{friends.length}</span>
+      </button>
+    );
+  }
+
+  // Cap at 7 avatars so the vertical pill never collides with TopBar on 768px-820px heights
+  const visibleFriends = friends.slice(0, 7);
+
+  return (
+    <aside
+      aria-label={pick("Amis Steam", "Steam Friends", "Amigos de Steam", "Steam-Freunde")}
+      className="fixed right-5 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-3 px-2.5 py-3.5 rounded-2xl bg-zinc-900 shadow-[0_10px_30px_rgba(0,0,0,0.5)]"
+    >
+      <div
+        title={`${friends.length} ${pick("ami(s) en ligne", "friend(s) online", "amigo(s) en línea", "Freund(e) online")}`}
+        className="w-10 h-7 flex items-center justify-center text-white/85"
+      >
+        <Users className="w-[18px] h-[18px]" />
+      </div>
+
+      <div className="flex flex-col items-center gap-2.5">
+        {visibleFriends.map((friend) => (
+          <FriendAvatar key={friend.steam_id} friend={friend} />
+        ))}
+        {friends.length > visibleFriends.length && (
+          <span className="text-[11px] font-semibold text-white/60 pt-0.5">
+            +{friends.length - visibleFriends.length}
+          </span>
+        )}
+      </div>
+      {onToggleCollapsed && (
+        <button
+          type="button"
+          onClick={onToggleCollapsed}
+          title={pick("Masquer les amis", "Hide friends", "Ocultar amigos", "Freunde ausblenden")}
+          aria-label={pick("Masquer les amis", "Hide friends", "Ocultar amigos", "Freunde ausblenden")}
+          className="w-8 h-8 flex items-center justify-center rounded-full text-white/50 hover:text-white hover:bg-white/10 transition-colors"
+        >
+          <ChevronRight className="w-4 h-4" />
+        </button>
+      )}
+    </aside>
+  );
+}

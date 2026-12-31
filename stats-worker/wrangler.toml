@@ -1,0 +1,17 @@
+# Kuro usage stats (anonymous). Deploy:
+#   npx wrangler@3 d1 execute kuro-stats --remote --file schema.sql   (when schema.sql changed)
+#   npx wrangler@3 deploy
+name = "kuro-stats"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+routes = [{ pattern = "stats.kurolauncher.xyz", custom_domain = true }]
+
+# Once a day: delete stats older than 13 months (src/retention.js)
+[triggers]
+crons = ["17 4 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kuro-stats"
+database_id = "96a96ab5-149a-4bd3-9d4b-f6896fc54fe2"

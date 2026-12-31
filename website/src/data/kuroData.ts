@@ -23,7 +23,7 @@ export const PALETTES: Record<PaletteId, PaletteConfig> = {
     swatch: "#24aa84",
     primaryHex: "#24aa84",
     primaryHoverHex: "#32c198",
-    primaryTextHex: "#ffffff",
+    primaryTextHex: "#06140e",
     accentHex: "#6ce0b8",
     accentSoftHex: "#96dbb6",
     studioMesh:
@@ -55,7 +55,7 @@ export const PALETTES: Record<PaletteId, PaletteConfig> = {
     swatch: "#2b8fd6",
     primaryHex: "#2b8fd6",
     primaryHoverHex: "#42a3e8",
-    primaryTextHex: "#ffffff",
+    primaryTextHex: "#04101c",
     accentHex: "#84ccf8",
     accentSoftHex: "#9cd3f8",
     studioMesh:
@@ -86,39 +86,29 @@ export const PALETTES: Record<PaletteId, PaletteConfig> = {
 export const KURO_LINKS = {
   discord: "https://discord.gg/mnvFkqQ7j",
   kofi: "https://ko-fi.com/kurolauncher",
-  github: "https://github.com/blasteur1916/kuro-launcher",
-  release: "https://github.com/blasteur1916/kuro-launcher/releases/latest",
+  github: "https://github.com/Kurolauncher/kuro-launcher",
+  release: "https://github.com/Kurolauncher/kuro-launcher/releases/latest",
 } as const;
 
 export const ECOSYSTEM_CARDS = [
   {
     id: "steam" as const,
-    category: "Guide · Steam",
-    title: "VDF detection, global achievements & live friends",
     platform: "steam" as const,
   },
   {
     id: "riot" as const,
-    category: "Guide · Riot Games",
-    title: "VALORANT, LoL, TFT, LoR & 2XKO",
     platform: "riot" as const,
   },
   {
     id: "battlenet-epic" as const,
-    category: "Guide · Battle.net & Epic",
-    title: "Overwatch 2, CoD, Diablo IV & Epic",
     platform: "battlenet" as const,
   },
   {
     id: "multi-store" as const,
-    category: "Guide · Multi-Launchers",
-    title: "Ubisoft, EA, GOG, Xbox & local .exe",
     platform: "xbox" as const,
   },
   {
     id: "tauri-rust" as const,
-    category: "Architecture · Rust",
-    title: "Tauri v2 + Rust · Native & ultra-light",
     platform: "rust" as const,
   },
 ];

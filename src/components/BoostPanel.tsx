@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, Loader2, RotateCcw } from "lucide-react";
+import { ChevronDown, Loader2, RotateCcw } from "./icons";
 import type { BoostPreset, BoostSettings, BoostStatus, CacheCleanResult, PlatformInfo } from "../types";
 import { api } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
-import { CorbelSwitch } from "./SettingsView";
+import { askConfirm } from "./ConfirmDialog";
+import { CorbelSwitch } from "./CorbelSwitch";
+import { HealthCard } from "./HealthCard";
 
 const CALM: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -26,6 +28,7 @@ export function BoostPanel({
   onApplyBoostPreset,
   applyBoostPatch,
   onRefreshBoostStatus,
+  showAdvanced = false,
 }: {
   boostCfg: BoostSettings;
   boostStatus: BoostStatus | null;
@@ -34,13 +37,18 @@ export function BoostPanel({
   onApplyBoostPreset: (preset: BoostPreset) => Promise<void>;
   applyBoostPatch: (patch: Partial<BoostSettings>) => Promise<void>;
   onRefreshBoostStatus?: () => void;
+  /** Opens the advanced settings (the settings search looks for one of them). */
+  showAdvanced?: boolean;
 }) {
   const { pick } = useI18n();
   const [running, setRunning] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [applyingTweaks, setApplyingTweaks] = useState(false);
   const [cleanResult, setCleanResult] = useState<CacheCleanResult | null>(null);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(showAdvanced);
+  useEffect(() => {
+    if (showAdvanced) setAdvancedOpen(true);
+  }, [showAdvanced]);
 
   const active = Boolean(boostStatus?.active);
   const protectedCount = boostStatus?.protected_pids_count ?? 0;
@@ -62,33 +70,33 @@ export function BoostPanel({
       id: "balanced",
       name: pick("Équilibré", "Balanced", "Equilibrado", "Ausgewogen", "Zrównoważony"),
       desc: pick(
-        "Priorité au jeu, apps en retrait. Ne touche pas à l'alimentation : idéal sur batterie.",
-        "Game first, background apps held back. Leaves power settings alone: ideal on battery.",
-        "Prioridad al juego y apps en segundo plano contenidas. No toca la energía: ideal con batería.",
-        "Spiel zuerst, Hintergrund-Apps gebremst. Energie bleibt unverändert: ideal im Akkubetrieb.",
-        "Gra na pierwszym miejscu, aplikacje w tle ograniczone. Bez zmian zasilania: idealne na baterii."
+        "Ralentit seulement les applis connues pour gêner (navigateurs, launchers…).",
+        "Only slows down apps known to get in the way (browsers, launchers…).",
+        "Solo frena las apps que suelen molestar (navegadores, launchers…).",
+        "Bremst nur Apps, die bekanntermaßen stören (Browser, Launcher…).",
+        "Spowalnia tylko aplikacje znane z przeszkadzania (przeglądarki, launchery…)."
       ),
     },
     {
       id: "competitive",
       name: pick("Compétitif", "Competitive", "Competitivo", "Kompetitiv", "Rywalizacja"),
       desc: pick(
-        "Le bon réglage pour la plupart des jeux : performances max, RAM libérée, jeux détectés automatiquement.",
-        "The right pick for most games: max performance, RAM freed, games detected automatically.",
-        "La mejor opción para la mayoría: rendimiento máximo, RAM liberada, juegos detectados solos.",
-        "Die richtige Wahl für die meisten Spiele: maximale Leistung, RAM frei, Spiele automatisch erkannt.",
-        "Najlepszy wybór dla większości gier: maks. wydajność, zwolniona RAM, automatyczne wykrywanie gier."
+        "Le bon réglage pour la plupart des jeux : calme toute appli qui s'emballe, jeux détectés automatiquement.",
+        "The right pick for most games: calms any app that spikes, games detected automatically.",
+        "La mejor opción para la mayoría: calma cualquier app que se dispare, juegos detectados solos.",
+        "Die richtige Wahl für die meisten Spiele: bremst jede ausreißende App, Spiele automatisch erkannt.",
+        "Najlepszy wybór dla większości gier: uspokaja każdą aplikację ze skokami, automatyczne wykrywanie gier."
       ),
     },
     {
       id: "extreme",
       name: pick("Extrême", "Extreme", "Extremo", "Extrem", "Ekstremalny"),
       desc: pick(
-        "Tout activé, y compris la capture Xbox Game Bar coupée. Pour tirer chaque image.",
-        "Everything on, Xbox Game Bar capture turned off too. For every last frame.",
-        "Todo activado, incluida la captura de Xbox Game Bar desactivada. Para cada fotograma.",
-        "Alles an, auch die Xbox-Game-Bar-Aufnahme aus. Für jedes letzte Bild.",
-        "Wszystko włączone, także wyłączone nagrywanie Xbox Game Bar. Dla każdej klatki."
+        "Comme Compétitif, avec l'enregistrement Xbox Game Bar coupé pendant la partie.",
+        "Same as Competitive, with Xbox Game Bar recording off while you play.",
+        "Como Competitivo, con la grabación de Xbox Game Bar desactivada durante la partida.",
+        "Wie Kompetitiv, mit ausgeschalteter Xbox-Game-Bar-Aufnahme beim Spielen.",
+        "Jak Rywalizacja, z nagrywaniem Xbox Game Bar wyłączonym podczas gry."
       ),
     },
   ];
@@ -100,13 +108,15 @@ export function BoostPanel({
       items: [
         {
           key: "high_cpu_priority",
+          // Windows: chosen per game, on its page.
+          show: platform?.os === "linux",
           title: pick("Priorité haute pour le jeu", "High priority for the game", "Prioridad alta para el juego", "Hohe Priorität für das Spiel", "Wysoki priorytet dla gry"),
           desc: pick("Le jeu passe avant les autres programmes quand le processeur est chargé.", "The game goes first when the CPU is busy.", "El juego va primero cuando la CPU está ocupada.", "Das Spiel hat Vorrang, wenn die CPU ausgelastet ist.", "Gra ma pierwszeństwo, gdy procesor jest obciążony."),
         },
         {
           key: "cpu_sets_optimization",
-          title: pick("Cœurs performance pour le jeu", "Performance cores for the game", "Núcleos de rendimiento para el juego", "Leistungskerne für das Spiel", "Rdzenie wydajnościowe dla gry"),
-          desc: pick("Processeurs Intel hybrides : le jeu sur les P-cores, l'arrière-plan sur les E-cores.", "Hybrid Intel CPUs: game on P-cores, background on E-cores.", "CPU Intel híbridas: juego en P-cores, segundo plano en E-cores.", "Hybride Intel-CPUs: Spiel auf P-Kernen, Hintergrund auf E-Kernen.", "Hybrydowe CPU Intel: gra na rdzeniach P, tło na rdzeniach E."),
+          title: pick("Arrière-plan sur les E-cores", "Background on E-cores", "Segundo plano en los E-cores", "Hintergrund auf E-Kerne", "Tło na rdzeniach E"),
+          desc: pick("Processeurs Intel hybrides : les autres applis laissent les cœurs rapides au jeu.", "Hybrid Intel CPUs: other apps leave the fast cores to the game.", "CPU Intel híbridas: las demás apps dejan los núcleos rápidos al juego.", "Hybride Intel-CPUs: andere Apps überlassen dem Spiel die schnellen Kerne.", "Hybrydowe CPU Intel: inne aplikacje zostawiają szybkie rdzenie grze."),
           fallback: true,
         },
         {
@@ -134,22 +144,15 @@ export function BoostPanel({
       items: [
         {
           key: "high_performance_power",
-          title: pick("Alimentation performances max", "Max performance power plan", "Energía de máximo rendimiento", "Höchstleistungs-Energieplan", "Plan zasilania maks. wydajności"),
-          desc: pick("Seulement pendant la partie, ton plan habituel revient ensuite.", "Only while playing, your usual plan comes back after.", "Solo durante la partida, luego vuelve tu plan habitual.", "Nur beim Spielen, danach kommt dein üblicher Plan zurück.", "Tylko podczas gry, potem wraca zwykły plan."),
+          title: pick("Mode « Meilleures performances »", "\"Best performance\" power mode", "Modo «Mejor rendimiento»", "Energiemodus „Beste Leistung“", "Tryb „Najlepsza wydajność”"),
+          desc: pick("Seulement pendant la partie et sur secteur. Jamais sur batterie.", "Only while playing and plugged in. Never on battery.", "Solo durante la partida y enchufado. Nunca con batería.", "Nur beim Spielen und am Netz. Nie im Akkubetrieb.", "Tylko podczas gry i na zasilaniu. Nigdy na baterii."),
           show: platform?.power_profile,
         },
         {
           key: "trim_ram_on_launch",
           title: pick("Libérer la RAM", "Free up RAM", "Liberar RAM", "RAM freigeben", "Zwalnianie RAM"),
-          desc: pick("Récupère la mémoire des navigateurs et launchers au lancement, puis seulement si elle manque.", "Reclaims memory from browsers and launchers at launch, then only when running low.", "Recupera memoria de navegadores y launchers al iniciar, y luego solo si falta.", "Holt Speicher von Browsern und Launchern beim Start zurück, danach nur bei Knappheit.", "Odzyskuje pamięć przeglądarek i launcherów przy starcie, potem tylko gdy brakuje."),
+          desc: pick("Récupère une fois la mémoire des navigateurs et launchers, au début de la partie.", "Reclaims memory from browsers and launchers once, when the game starts.", "Recupera una vez la memoria de navegadores y launchers, al empezar.", "Holt einmal beim Spielstart Speicher von Browsern und Launchern zurück.", "Raz odzyskuje pamięć przeglądarek i launcherów, na początku gry."),
           show: platform?.ram_trim,
-        },
-        {
-          key: "high_res_timer",
-          title: pick("Horloge haute précision", "High-precision timer", "Temporizador de alta precisión", "Hochpräziser Timer", "Zegar wysokiej precyzji"),
-          desc: pick("Minuterie système à 0,5 ms pendant la partie.", "0.5 ms system timer while playing.", "Temporizador de 0,5 ms durante la partida.", "0,5-ms-Systemtimer beim Spielen.", "Zegar systemowy 0,5 ms podczas gry."),
-          show: platform?.timer_resolution,
-          fallback: true,
         },
         {
           key: "enable_windows_game_mode",
@@ -291,6 +294,18 @@ export function BoostPanel({
             type="button"
             disabled={cleaning}
             onClick={async () => {
+              const ok = await askConfirm({
+                title: pick("Vider les caches GPU ?", "Clear GPU caches?", "¿Vaciar las cachés GPU?", "GPU-Caches leeren?", "Wyczyścić cache GPU?"),
+                text: pick(
+                  "Vos jeux saccaderont pendant les premières parties, le temps de les reconstruire. Utile seulement après un changement de pilote ou en cas de bugs d'affichage.",
+                  "Your games will stutter for the first few sessions while they rebuild. Only useful after a driver change or with display glitches.",
+                  "Tus juegos darán tirones en las primeras partidas mientras se regeneran. Solo útil tras cambiar de controlador o con fallos gráficos.",
+                  "Deine Spiele ruckeln in den ersten Runden, bis die Caches neu aufgebaut sind. Nur nach einem Treiberwechsel oder bei Grafikfehlern sinnvoll.",
+                  "Gry będą się zacinać w pierwszych sesjach, aż cache się odbuduje. Przydatne tylko po zmianie sterownika lub przy błędach obrazu."
+                ),
+                action: pick("Vider", "Clear", "Vaciar", "Leeren", "Wyczyść"),
+              });
+              if (!ok) return;
               setCleaning(true);
               try {
                 setCleanResult(await api.cleanShaderAndTempCache());
@@ -338,6 +353,8 @@ export function BoostPanel({
           </div>
         )}
       </div>
+
+      {isWindows && <HealthCard />}
 
       {/* Presets */}
       <div>

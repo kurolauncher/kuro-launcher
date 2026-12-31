@@ -1,9 +1,11 @@
+import { formatDate } from "../lib/intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
   Bookmark,
+  Check,
   Copy,
   FolderOpen,
   Link2,
@@ -15,12 +17,13 @@ import {
   SlidersHorizontal,
   Trash2,
   X,
-} from "lucide-react";
-import type { CaptureItem, ReplayStatus } from "../types";
+} from "./icons";
+import type { CaptureItem, CaptureTest } from "../types";
+import { useReplayStore } from "../stores/replayStore";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
 import { usePlatformInfo } from "../lib/platformInfo";
-import { formatSize, resolveImageSrc } from "../lib/tauri";
+import { api, formatSize, resolveImageSrc } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 import { ClipIcon } from "./BrandLogo";
 import { CustomVideoPlayer } from "./CustomVideoPlayer";
@@ -29,13 +32,14 @@ type CaptureFilter = "all" | "clip" | "auto" | "pinned" | "screenshot";
 
 interface CapturesViewProps {
   captures: CaptureItem[];
-  replayStatus: ReplayStatus;
   togglingReplay: boolean;
   savingClip: boolean;
   takingScreen: boolean;
   hasFriendsDock: boolean;
   hasDiscordWebhook: boolean;
   onToggleReplay: () => Promise<void>;
+  /** Installs missing deps and restarts the replay buffer; rejects with the reason. */
+  onRepairCapture: () => Promise<void>;
   onSaveClip: () => Promise<void>;
   onAddBookmark: () => Promise<void>;
   onTogglePin: (filename: string) => Promise<void>;
@@ -55,7 +59,7 @@ interface CapturesViewProps {
 
 function formatCaptureTime(unixSec: number, locale: string): string {
   if (!unixSec) return "";
-  return new Date(unixSec * 1000).toLocaleTimeString(locale, {
+  return formatDate(new Date(unixSec * 1000), locale, {
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -70,7 +74,9 @@ function friendlyEncoder(raw: string): { name: string; direct: boolean } {
       ? "AMD AMF"
       : u.includes("QSV")
         ? "Intel Quick Sync"
-        : u.includes("X264")
+        : u.includes("VAAPI")
+          ? "GPU (VAAPI)"
+          : u.includes("X264")
           ? "CPU (x264)"
           : raw;
   const codec = u.includes("AV1") ? " AV1" : u.includes("HEVC") ? " HEVC" : "";
@@ -80,8 +86,16 @@ function friendlyEncoder(raw: string): { name: string; direct: boolean } {
 // Thumbnails that already loaded once this session: skip the fade so reopening the view doesn't flash
 const loadedThumbs = new Set<string>();
 
-function Thumb({ src, kind, id }: { src: string; kind: "clip" | "screenshot"; id: string }) {
+// WebKitGTK runs every <video> in its own GStreamer pipeline; a grid of them can
+// kill the web process and blank the UI, so Linux never falls back to <video>.
+const IS_LINUX = typeof navigator !== "undefined" && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+
+function Thumb({ src, path, kind, id }: { src: string; path: string; kind: "clip" | "screenshot"; id: string }) {
   const [ready, setReady] = useState(() => loadedThumbs.has(src));
+  // Clips: a cached JPEG still from the backend. "failed": no still could be made.
+  const [still, setStill] = useState<string | "failed" | null>(null);
+  const [visible, setVisible] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
   const startedAt = useRef(performance.now());
   const done = () => {
     if (!loadedThumbs.has(src)) {
@@ -92,21 +106,72 @@ function Thumb({ src, kind, id }: { src: string; kind: "clip" | "screenshot"; id
     loadedThumbs.add(src);
     setReady(true);
   };
+
+  // Only ask for stills of clips that are on (or near) the screen.
+  useEffect(() => {
+    if (kind !== "clip" || visible) return;
+    const el = box.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: "300px" }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [kind, visible]);
+
+  useEffect(() => {
+    if (kind !== "clip" || !visible) return;
+    let alive = true;
+    api
+      .clipThumbnail(path)
+      .then((p) => alive && setStill(resolveImageSrc(p)))
+      .catch((err) => {
+        dlog("captures", `clip still FAILED ${id}`, { err: String(err) });
+        if (alive) setStill("failed");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [kind, visible, path, id]);
+
   const cls = `w-full h-full object-cover transition-[opacity,transform] duration-300 group-hover:scale-[1.04] ${
     ready ? "opacity-100" : "opacity-0"
   }`;
-  return kind === "screenshot" ? (
-    <img src={src} alt={id} loading="lazy" decoding="async" onLoad={done} onError={() => dlog("captures", `thumb FAILED ${id}`, { src })} className={cls} />
-  ) : (
-    <video
-      // #t=0.1 makes the engine decode and paint a real frame instead of a black box
-      src={`${src}#t=0.1`}
-      preload="metadata"
-      muted
-      onLoadedData={done}
-      onError={() => dlog("captures", `thumb FAILED ${id}`, { src })}
-      className={cls}
-    />
+  if (kind === "screenshot") {
+    return (
+      <img src={src} alt={id} loading="lazy" decoding="async" onLoad={done} onError={() => dlog("captures", `thumb FAILED ${id}`, { src })} className={cls} />
+    );
+  }
+  if (still && still !== "failed") {
+    return <img src={still} alt={id} decoding="async" onLoad={done} className={cls} />;
+  }
+  if (still === "failed" && !IS_LINUX) {
+    return (
+      <video
+        // #t=0.1 makes the engine decode and paint a real frame instead of a black box
+        src={`${src}#t=0.1`}
+        preload="metadata"
+        muted
+        onLoadedData={done}
+        onError={() => dlog("captures", `thumb FAILED ${id}`, { src })}
+        className={cls}
+      />
+    );
+  }
+  // Loading, or no still on Linux: a neutral tile instead of a <video>.
+  return (
+    <div ref={box} className="w-full h-full flex items-center justify-center bg-white/[0.04]">
+      <ClipIcon className="w-7 h-7 text-white/25" />
+    </div>
   );
 }
 
@@ -122,14 +187,77 @@ function Kbd({ children, dark = false }: { children: React.ReactNode; dark?: boo
   );
 }
 
+/** What "Test my clips" found, one line per part of the clip. */
+function TestResult({ test }: { test: CaptureTest | { error: string } }) {
+  const { pick } = useI18n();
+  const lines: { good: boolean; text: string }[] = [];
+  if ("error" in test) {
+    lines.push({ good: false, text: test.error });
+  } else {
+    lines.push(
+      test.video === "ok"
+        ? { good: true, text: pick("L'image marche", "Picture works", "La imagen funciona", "Bild funktioniert", "Obraz działa") }
+        : {
+            good: false,
+            text: pick("L'image est noire", "The picture is black", "La imagen está en negro", "Das Bild ist schwarz", "Obraz jest czarny"),
+          }
+    );
+    if (test.sound === "ok") {
+      lines.push({ good: true, text: test.game_sound
+          ? pick("Le son du jeu marche", "Game sound works", "El sonido del juego funciona", "Spielton funktioniert", "Dźwięk gry działa")
+          : pick("Le son du PC marche", "PC sound works", "El sonido del PC funciona", "PC-Ton funktioniert", "Dźwięk komputera działa") });
+    } else if (test.sound === "silent") {
+      lines.push({
+        good: false,
+        text: test.game_sound ? pick(
+          "Le jeu n'a fait aucun bruit pendant le test",
+          "The game made no sound during the test",
+          "El juego no hizo ruido durante la prueba",
+          "Das Spiel war während des Tests stumm",
+          "Gra nie wydała dźwięku podczas testu"
+        ) : pick(
+          "Aucun son entendu : monte le volume du PC ou choisis une autre source dans les réglages",
+          "No sound heard: turn the PC's volume up or pick another source in the settings",
+          "No se oye nada: sube el volumen del PC o elige otra fuente en los ajustes",
+          "Kein Ton gehört: PC lauter stellen oder in den Einstellungen eine andere Quelle wählen",
+          "Nie słychać dźwięku: zwiększ głośność komputera lub wybierz inne źródło w ustawieniach"
+        ),
+      });
+    } else if (test.sound === "missing") {
+      lines.push({
+        good: false,
+        text: pick("Le son n'est pas enregistré", "Sound isn't recorded", "El sonido no se graba", "Der Ton wird nicht aufgenommen", "Dźwięk nie jest nagrywany"),
+      });
+    }
+    if (test.mic === "ok") {
+      lines.push({ good: true, text: pick("Micro enregistré", "Mic recorded", "Micrófono grabado", "Mikrofon wird aufgenommen", "Mikrofon nagrywany") });
+    } else if (test.mic === "missing") {
+      lines.push({
+        good: false,
+        text: pick("Le micro ne répond pas", "The mic doesn't respond", "El micrófono no responde", "Das Mikrofon reagiert nicht", "Mikrofon nie odpowiada"),
+      });
+    }
+  }
+  return (
+    <div role="status" className="w-full flex flex-wrap gap-x-6 gap-y-1.5 border-t border-white/10 pt-4 text-sm">
+      {lines.map((line) => (
+        <span key={line.text} className={`inline-flex items-center gap-2 ${line.good ? "text-white/80" : "text-amber-300"}`}>
+          {line.good ? <Check className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+          {line.text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export function CapturesView({
   captures,
-  replayStatus,
   togglingReplay,
   savingClip,
   takingScreen,
   hasDiscordWebhook,
   onToggleReplay,
+  onRepairCapture,
   onSaveClip,
   onAddBookmark,
   onTogglePin,
@@ -147,10 +275,52 @@ export function CapturesView({
     return () => dlog("mount", "CapturesView unmounted");
   }, []);
   const { pick, locale } = useI18n();
+  const replayStatus = useReplayStore((s) => s.status);
   const platform = usePlatformInfo();
+  const [repair, setRepair] = useState<"idle" | "busy" | { error: string }>("idle");
+  const [test, setTest] = useState<"busy" | CaptureTest | { error: string } | null>(null);
+  const runTest = async () => {
+    setTest("busy");
+    try {
+      setTest(await api.testCapture());
+    } catch (err) {
+      setTest({ error: String(err) });
+    }
+  };
+  // Nothing wrong: it just waits for the next game.
+  const waiting = !replayStatus.active && replayStatus.clips_enabled && replayStatus.ffmpeg_available && !replayStatus.last_error;
+
+  const runRepair = async () => {
+    setRepair("busy");
+    try {
+      await onRepairCapture();
+      setRepair("idle");
+    } catch (e) {
+      setRepair({ error: String(e) });
+    }
+  };
+  const repairLabel =
+    repair === "busy"
+      ? pick("Réparation…", "Repairing…", "Reparando…", "Repariere…", "Naprawianie…")
+      : pick("Installer et réparer", "Install & repair", "Instalar y reparar", "Installieren & reparieren", "Zainstaluj i napraw");
   const [filter, setFilter] = useState<CaptureFilter>("all");
   const [gameFilter, setGameFilter] = useState<string>("ALL");
   const [previewItem, setPreviewItem] = useState<CaptureItem | null>(null);
+  const [reel, setReel] = useState<"idle" | "busy" | { error: string }>("idle");
+  const canReel = useMemo(
+    () => captures.some((c) => c.footage_start && (gameFilter === "ALL" || c.game_name?.toLowerCase() === gameFilter.toLowerCase())),
+    [captures, gameFilter]
+  );
+  const makeReel = async () => {
+    setReel("busy");
+    try {
+      const item = await api.createReel(gameFilter === "ALL" ? undefined : gameFilter);
+      setReel("idle");
+      setPreviewItem(item);
+    } catch (err) {
+      setReel({ error: String(err) });
+    }
+  };
   const [sendingPath, setSendingPath] = useState<string | null>(null);
   const [trimMode, setTrimMode] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -183,16 +353,17 @@ export function CapturesView({
   }, [previewItem]);
 
   const gameNames = useMemo(() => {
-    const set = new Set<string>();
+    // "Valorant" and "VALORANT" are the same game.
+    const names = new Map<string, string>();
     for (const c of captures) {
-      if (c.game_name) set.add(c.game_name);
+      if (c.game_name && !names.has(c.game_name.toLowerCase())) names.set(c.game_name.toLowerCase(), c.game_name);
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
+    return Array.from(names.values()).sort((a, b) => a.localeCompare(b));
   }, [captures]);
 
   const filtered = useMemo(() => {
     return captures.filter((c) => {
-      if (gameFilter !== "ALL" && c.game_name !== gameFilter) return false;
+      if (gameFilter !== "ALL" && c.game_name?.toLowerCase() !== gameFilter.toLowerCase()) return false;
       if (filter === "auto") return c.auto_captured;
       if (filter === "pinned") return c.pinned;
       if (filter === "clip" || filter === "screenshot") return c.kind === filter;
@@ -221,7 +392,7 @@ export function CapturesView({
           ? pick("Aujourd'hui", "Today", "Hoy", "Heute", "Dzisiaj")
           : k === yesterday
             ? pick("Hier", "Yesterday", "Ayer", "Gestern", "Wczoraj")
-            : new Date(k).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" }),
+            : formatDate(new Date(k), locale, { weekday: "long", day: "numeric", month: "long" }),
       items,
     }));
   }, [filtered, locale, pick]);
@@ -239,7 +410,7 @@ export function CapturesView({
 
   const chip = (active: boolean) =>
     `h-8 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition shrink-0 ${
-      active ? "bg-white text-zinc-950" : "bg-black/50 text-white/70 hover:text-white hover:bg-black/70"
+      active ? "bg-accent text-zinc-950" : "bg-black/50 text-white/70 hover:text-white hover:bg-black/70"
     }`;
   const totalSize = captures.reduce((s, c) => s + c.size_bytes, 0);
   const bufferPct = replayStatus.replay_duration > 0
@@ -258,7 +429,7 @@ export function CapturesView({
       }`}
     >
       <div className="relative flex flex-col flex-1 min-h-0">
-        <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-[4vw] pb-10">
+        <div className="flex-1 min-h-0 overflow-y-auto px-[4vw] pb-10">
           {/* Page title */}
           <div className="pt-[4vh] pb-6">
             <h2 className="text-[2.6rem] font-extrabold leading-none tracking-tight text-white">
@@ -269,8 +440,64 @@ export function CapturesView({
             </p>
           </div>
 
-          {/* Replay is always on: the bar only shows up when it stopped */}
-          {platform?.replay_capture && !replayStatus.active && (
+          {/* Recording needs ffmpeg: offer to install it */}
+          {platform && !platform.ffmpeg && platform.os !== "macos" && (
+            <div className="mb-6 rounded-2xl bg-zinc-900 px-6 py-5 flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white">
+                  {pick("FFmpeg manquant", "FFmpeg is missing", "Falta FFmpeg", "FFmpeg fehlt", "Brak FFmpeg")}
+                </p>
+                <p className="mt-1 text-xs text-white/50 leading-relaxed">
+                  {typeof repair === "object"
+                    ? repair.error
+                    : pick(
+                          "Kuro en a besoin pour enregistrer des clips et des captures.",
+                          "Kuro needs it to record clips and screenshots.",
+                          "Kuro lo necesita para grabar clips y capturas.",
+                          "Kuro braucht es für Clips und Screenshots.",
+                          "Kuro potrzebuje go do nagrywania klipów i zrzutów.",
+                        )}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={repair === "busy"}
+                onClick={() => void runRepair()}
+                className="h-10 px-5 rounded-full bg-white text-zinc-950 text-sm font-semibold disabled:opacity-60"
+              >
+                {repairLabel}
+              </button>
+            </div>
+          )}
+
+          {platform && (platform.ffmpeg || platform.os === "macos") && !platform.replay_capture && (
+            <div className="rounded-2xl bg-zinc-900 px-6 py-5">
+              <h2 className="text-[17px] font-semibold text-white">
+                {pick("Pas de clips ici", "No clips here", "Aquí no hay clips", "Keine Clips hier", "Brak klipów tutaj")}
+              </h2>
+              <p className="mt-1 text-sm text-white/50 max-w-2xl">
+                {platform.os === "macos"
+                  ? pick(
+                      "Sur Mac, Kuro fait des captures d'écran. Les clips ne sont pas encore disponibles.",
+                      "On Mac, Kuro takes screenshots. Clips aren't available yet.",
+                      "En Mac, Kuro hace capturas de pantalla. Los clips aún no están disponibles.",
+                      "Auf dem Mac macht Kuro Screenshots. Clips sind noch nicht verfügbar.",
+                      "Na Macu Kuro robi zrzuty ekranu. Klipy nie są jeszcze dostępne.",
+                    )
+                  : pick(
+                      "Votre session Wayland ne laisse pas Kuro filmer l'écran. Choisissez une session X11 à la connexion pour enregistrer des clips.",
+                      "Your Wayland session doesn't let Kuro film the screen. Pick an X11 session at login to record clips.",
+                      "Tu sesión Wayland no deja que Kuro grabe la pantalla. Elige una sesión X11 al iniciar sesión para grabar clips.",
+                      "Deine Wayland-Sitzung lässt Kuro den Bildschirm nicht aufnehmen. Wähle bei der Anmeldung eine X11-Sitzung für Clips.",
+                      "Twoja sesja Wayland nie pozwala Kuro nagrywać ekranu. Wybierz sesję X11 przy logowaniu, aby nagrywać klipy.",
+                    )}
+              </p>
+            </div>
+          )}
+
+          {/* In a game with everything fine, nothing to say: no bar */}
+          {platform?.replay_capture &&
+            (!replayStatus.active || replayStatus.audio_missing || replayStatus.manual || test !== null) && (
             <div className="rounded-2xl bg-zinc-900 px-6 py-5 flex flex-wrap items-center gap-x-8 gap-y-4">
               <div className="flex items-center gap-4 min-w-0">
                 <div className="relative w-11 h-11 shrink-0">
@@ -306,7 +533,9 @@ export function CapturesView({
                           `Replay aktiv · ${replayStatus.buffered_secs ?? 0} / ${replayStatus.replay_duration} s`,
                           `Replay włączony · ${replayStatus.buffered_secs ?? 0} / ${replayStatus.replay_duration} s`
                         )
-                      : pick("Replay désactivé", "Replay off", "Replay desactivado", "Replay aus", "Replay wyłączony")}
+                      : waiting
+                        ? pick("Prêt pour ton prochain jeu", "Ready for your next game", "Listo para tu próximo juego", "Bereit für dein nächstes Spiel", "Gotowe na następną grę")
+                        : pick("Replay désactivé", "Replay off", "Replay desactivado", "Replay aus", "Replay wyłączony")}
                   </div>
                   <div className="mt-0.5 text-xs text-white/45 truncate">
                     {replayStatus.active
@@ -321,7 +550,15 @@ export function CapturesView({
                         ]
                           .filter(Boolean)
                           .join(" · ")
-                      : replayStatus.ffmpeg_available
+                      : waiting
+                        ? pick(
+                            "L'enregistrement démarre et s'arrête avec le jeu.",
+                            "Recording starts and stops with the game.",
+                            "La grabación empieza y termina con el juego.",
+                            "Die Aufnahme startet und endet mit dem Spiel.",
+                            "Nagrywanie zaczyna się i kończy razem z grą."
+                          )
+                        : replayStatus.ffmpeg_available
                         ? pick(
                             `Garde les ${replayStatus.replay_duration} dernières secondes prêtes à clipper.`,
                             `Keeps the last ${replayStatus.replay_duration} seconds ready to clip.`,
@@ -331,16 +568,52 @@ export function CapturesView({
                           )
                         : pick("FFmpeg est requis pour le replay.", "FFmpeg is required for replay.", "Se requiere FFmpeg.", "FFmpeg wird benötigt.", "Wymagany jest FFmpeg.")}
                   </div>
-                  {replayStatus.last_error && (
+                  {replayStatus.audio_missing && (
+                    <div className="mt-1 flex items-center gap-1.5 text-xs text-amber-300">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {pick(
+                          "Les clips sont enregistrés sans son.",
+                          "Clips are being recorded without sound.",
+                          "Los clips se graban sin sonido.",
+                          "Clips werden ohne Ton aufgenommen.",
+                          "Klipy nagrywają się bez dźwięku."
+                        )}
+                      </span>
+                    </div>
+                  )}
+                  {(typeof repair === "object" || replayStatus.last_error) && (
                     <div className="mt-1 flex items-center gap-1.5 text-xs text-white/55">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{replayStatus.last_error}</span>
+                      <span className="truncate">{typeof repair === "object" ? repair.error : replayStatus.last_error}</span>
                     </div>
                   )}
                 </div>
               </div>
 
               <div className="ml-auto flex flex-wrap items-center gap-2">
+                {replayStatus.ffmpeg_available && replayStatus.clips_enabled && (
+                  <button
+                    type="button"
+                    disabled={test === "busy" || togglingReplay}
+                    onClick={() => void runTest()}
+                    className="h-9 px-4 rounded-full text-sm font-semibold text-white bg-white/[0.08] hover:bg-white/[0.14] transition disabled:opacity-40"
+                  >
+                    {test === "busy"
+                      ? pick("Test en cours…", "Testing…", "Probando…", "Test läuft…", "Testowanie…")
+                      : pick("Tester mes clips", "Test my clips", "Probar mis clips", "Clips testen", "Przetestuj klipy")}
+                  </button>
+                )}
+                {replayStatus.active && replayStatus.manual && !replayStatus.active_game && (
+                  <button
+                    type="button"
+                    disabled={togglingReplay || test === "busy"}
+                    onClick={() => void onToggleReplay()}
+                    className="h-9 px-4 rounded-full text-sm font-semibold text-white bg-white/[0.08] hover:bg-white/[0.14] transition disabled:opacity-40"
+                  >
+                    {pick("Arrêter", "Stop", "Detener", "Stoppen", "Zatrzymaj")}
+                  </button>
+                )}
                 {replayStatus.active && (
                   <button
                     onClick={() => void onAddBookmark()}
@@ -360,6 +633,16 @@ export function CapturesView({
                     {replayStatus.screenshot_hotkey && <Kbd>{replayStatus.screenshot_hotkey}</Kbd>}
                   </button>
                 )}
+                {!replayStatus.active && (replayStatus.last_error || !replayStatus.ffmpeg_available) && (
+                  <button
+                    type="button"
+                    disabled={repair === "busy" || togglingReplay}
+                    onClick={() => void runRepair()}
+                    className="h-9 px-4 rounded-full text-sm font-semibold text-white bg-white/[0.08] hover:bg-white/[0.14] transition disabled:opacity-40"
+                  >
+                    {repairLabel}
+                  </button>
+                )}
                 {!replayStatus.active && (
                   <button
                     type="button"
@@ -367,7 +650,11 @@ export function CapturesView({
                     onClick={() => void onToggleReplay()}
                     className="h-9 px-4 rounded-full bg-white text-zinc-950 text-sm font-semibold hover:bg-zinc-200 transition disabled:opacity-40"
                   >
-                    {pick("Relancer", "Restart", "Reiniciar", "Neu starten", "Uruchom ponownie")}
+                    {waiting
+                      ? pick("Enregistrer maintenant", "Record now", "Grabar ahora", "Jetzt aufnehmen", "Nagrywaj teraz")
+                      : replayStatus.clips_enabled
+                        ? pick("Relancer", "Restart", "Reiniciar", "Neu starten", "Uruchom ponownie")
+                        : pick("Activer les clips", "Turn clips on", "Activar los clips", "Clips einschalten", "Włącz klipy")}
                   </button>
                 )}
                 {replayStatus.active && (
@@ -381,6 +668,8 @@ export function CapturesView({
                   </button>
                 )}
               </div>
+
+              {test !== null && test !== "busy" && <TestResult test={test} />}
             </div>
           )}
 
@@ -402,6 +691,24 @@ export function CapturesView({
                 ))}
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              {canReel && (
+                <button
+                  type="button"
+                  disabled={reel === "busy"}
+                  onClick={() => void makeReel()}
+                  title={pick(
+                    "Une vidéo verticale des meilleurs moments de ta dernière session",
+                    "A vertical video of your last session's best moments",
+                    "Un vídeo vertical con lo mejor de tu última sesión",
+                    "Ein Hochkant-Video mit den besten Momenten deiner letzten Session",
+                    "Pionowy film z najlepszymi momentami ostatniej sesji"
+                  )}
+                  className="h-9 px-4 rounded-full bg-white text-zinc-950 inline-flex items-center gap-2 text-sm font-semibold hover:bg-zinc-200 transition disabled:opacity-60"
+                >
+                  {reel === "busy" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                  {reel === "busy" ? pick("Montage…", "Editing…", "Montando…", "Schnitt läuft…", "Montowanie…") : "Kuro Reel"}
+                </button>
+              )}
               <button
                 onClick={onOpenCaptureSettings}
                 title={pick("Paramètres de capture", "Capture settings", "Ajustes de captura", "Aufnahme-Einstellungen", "Ustawienia nagrywania")}
@@ -419,6 +726,13 @@ export function CapturesView({
             </div>
           </div>
 
+          {typeof reel === "object" && (
+            <p role="alert" className="flex items-center gap-2 text-sm text-amber-300">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {reel.error}
+            </p>
+          )}
+
           <div className="pt-4">
           {filtered.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center gap-3">
@@ -429,12 +743,19 @@ export function CapturesView({
                 {pick("Aucune capture ici pour l'instant", "Nothing here yet", "Aún no hay nada aquí", "Noch nichts hier", "Jeszcze nic tu nie ma")}
               </p>
               <p className="text-xs text-white/45 max-w-md leading-relaxed">
-                <Kbd>{replayStatus.clip_hotkey || "F9"}</Kbd>{" "}
-                {pick("clip", "clip", "clip", "Clip", "klip")} ·{" "}
+                {platform?.replay_capture !== false && (
+                  <>
+                    <Kbd>{replayStatus.clip_hotkey || "F9"}</Kbd> {pick("clip", "clip", "clip", "Clip", "klip")} ·{" "}
+                  </>
+                )}
                 <Kbd>{replayStatus.screenshot_hotkey || "F8"}</Kbd>{" "}
-                {pick("screenshot", "screenshot", "captura", "Screenshot", "zrzut")} ·{" "}
-                <Kbd>{replayStatus.bookmark_hotkey || "F10"}</Kbd>{" "}
-                {pick("marqueur", "bookmark", "marcador", "Markierung", "znacznik")}
+                {pick("screenshot", "screenshot", "captura", "Screenshot", "zrzut")}
+                {platform?.replay_capture !== false && (
+                  <>
+                    {" "}· <Kbd>{replayStatus.bookmark_hotkey || "F10"}</Kbd>{" "}
+                    {pick("marqueur", "bookmark", "marcador", "Markierung", "znacznik")}
+                  </>
+                )}
               </p>
             </div>
           ) : (
@@ -508,7 +829,7 @@ export function CapturesView({
                         onClick={() => setTrimMode((t) => !t)}
                         title={pick("Découper le clip", "Trim the clip", "Recortar el clip", "Clip zuschneiden", "Przytnij klip")}
                         className={`h-10 px-3.5 rounded-full inline-flex items-center gap-1.5 text-xs font-medium transition ${
-                          trimMode ? "bg-white text-zinc-950" : "bg-white/[0.08] hover:bg-white/[0.16] text-white/85 hover:text-white"
+                          trimMode ? "bg-accent text-zinc-950" : "bg-white/[0.08] hover:bg-white/[0.16] text-white/85 hover:text-white"
                         }`}
                       >
                         <Scissors className="w-4 h-4" strokeWidth={1.85} />
@@ -646,7 +967,7 @@ function CaptureCard({
   return (
     <div onClick={onOpen} className="group cursor-pointer flex flex-col">
       <div className="relative aspect-video rounded-2xl overflow-hidden bg-zinc-900 ring-1 ring-white/[0.06] group-hover:ring-white/20 transition">
-        <Thumb src={resolveImageSrc(item.path)} kind={isShot ? "screenshot" : "clip"} id={item.filename} />
+        <Thumb src={resolveImageSrc(item.path)} path={item.path} kind={isShot ? "screenshot" : "clip"} id={item.filename} />
         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20 opacity-70 group-hover:opacity-100 transition-opacity" />
 
         {/* Type badge */}
