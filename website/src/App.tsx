@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
-import { MotionConfig } from "framer-motion";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { PALETTES, type PaletteId } from "./data/kuroData";
 import type { ArticleId } from "./data/kuroBlog";
 import type { TagId } from "./data/blogTags";
@@ -8,8 +7,10 @@ import {
   getBlogHref,
   getHomeHref,
   getPageSeo,
+  getPrivacySeo,
   getTagHref,
   parseRoutePath,
+  type PageSeo,
   type RouteView,
 } from "./data/seo";
 import { Navbar } from "./components/Navbar";
@@ -21,14 +22,28 @@ import { DownloadModal } from "./components/DownloadModal";
 import { ImageLightbox, type LightboxImage } from "./components/ImageLightbox";
 import { BlogPage } from "./components/BlogPage";
 import { ArticlePage } from "./components/ArticlePage";
+import { I18nContext, type Messages } from "./i18n";
+import { en } from "./i18n/en";
+import type { Locale } from "./i18n/locales";
 import { FaqSection } from "./components/FaqSection";
+import { PrivacyPage } from "./components/PrivacyPage";
+import { LanguageLinks } from "./components/LanguageLinks";
+import type { PrivacyText } from "./privacy";
+import { ConsentBanner, PrivacyLinks } from "./components/ConsentBanner";
 import { DownloadHelp } from "./components/DownloadHelp";
 
 type AppView =
-  | { kind: "home" }
+  | { kind: "home"; locale: Locale }
+  | { kind: "privacy"; locale: Locale }
   | { kind: "blog" }
   | { kind: "tag"; tag: TagId }
   | { kind: "article"; id: ArticleId; from: "home" | "blog" };
+
+function applySeo(seo: PageSeo) {
+  document.title = seo.title;
+  document.querySelector('meta[name="description"]')?.setAttribute("content", seo.description);
+  document.querySelector('link[rel="canonical"]')?.setAttribute("href", seo.canonical);
+}
 
 function routeToAppView(route: RouteView): AppView {
   if (route.kind === "article") {
@@ -37,7 +52,14 @@ function routeToAppView(route: RouteView): AppView {
   return route;
 }
 
-export default function App({ initialPath }: { initialPath?: string }) {
+interface AppProps {
+  initialPath?: string;
+  messages?: Messages;
+  /** Loaded only when the visit starts on the privacy page (its links are full page loads) */
+  privacy?: PrivacyText;
+}
+
+export default function App({ initialPath, messages = en, privacy }: AppProps) {
   const [paletteId, setPaletteId] = useState<PaletteId>("sage");
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<LightboxImage | null>(null);
@@ -50,19 +72,32 @@ export default function App({ initialPath }: { initialPath?: string }) {
 
   const palette = PALETTES[paletteId];
 
+  // The home and privacy pages are translated; the blog is English
+  const locale: Locale = "locale" in view ? view.locale : "en";
+  const onPrivacyPage = view.kind === "privacy";
+  const i18n = useMemo(() => ({ locale, t: messages, onPrivacyPage }), [locale, messages, onPrivacyPage]);
+  /** The blog is in English: from a translated home page, load it afresh instead of keeping that language's menus. */
+  const leaveLocale = useCallback(
+    (href: string) => {
+      if (locale === "en") return false;
+      window.location.assign(href);
+      return true;
+    },
+    [locale]
+  );
+
   // Sync document head metadata on client route transitions
   useEffect(() => {
+    if (view.kind === "privacy") {
+      if (privacy) applySeo(getPrivacySeo(view.locale, privacy));
+      return;
+    }
     const seo = getPageSeo(
-      view.kind === "article" ? { kind: "article", id: view.id } : view
+      view.kind === "article" ? { kind: "article", id: view.id } : view,
+      messages
     );
-    document.title = seo.title;
-
-    const metaDesc = document.querySelector('meta[name="description"]');
-    if (metaDesc) metaDesc.setAttribute("content", seo.description);
-
-    const canonical = document.querySelector('link[rel="canonical"]');
-    if (canonical) canonical.setAttribute("href", seo.canonical);
-  }, [view]);
+    applySeo(seo);
+  }, [view, messages, privacy]);
 
   // Support browser back/forward navigation
   useEffect(() => {
@@ -74,11 +109,11 @@ export default function App({ initialPath }: { initialPath?: string }) {
   }, []);
 
   const navigateToHome = useCallback((anchor?: string) => {
-    const url = getHomeHref(anchor && anchor !== "#top" ? anchor : undefined);
+    const url = getHomeHref(anchor && anchor !== "#top" ? anchor : undefined, locale);
     if (typeof window !== "undefined") {
       window.history.pushState({}, "", url);
     }
-    setView({ kind: "home" });
+    setView({ kind: "home", locale });
     if (!anchor || anchor === "#top") {
       window.setTimeout(() => {
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -89,14 +124,15 @@ export default function App({ initialPath }: { initialPath?: string }) {
       const target = document.querySelector(anchor);
       if (target) target.scrollIntoView({ behavior: "smooth" });
     }, 40);
-  }, []);
+  }, [locale]);
 
   const navigateToBlog = useCallback(() => {
+    if (leaveLocale(getBlogHref())) return;
     if (typeof window !== "undefined") {
       window.history.pushState({}, "", getBlogHref());
     }
     setView({ kind: "blog" });
-  }, []);
+  }, [leaveLocale]);
 
   const navigateToTag = useCallback((tag: TagId) => {
     if (typeof window !== "undefined") {
@@ -106,11 +142,12 @@ export default function App({ initialPath }: { initialPath?: string }) {
   }, []);
 
   const navigateToArticle = useCallback((id: ArticleId, from: "home" | "blog") => {
+    if (leaveLocale(getArticleHref(id))) return;
     if (typeof window !== "undefined") {
       window.history.pushState({}, "", getArticleHref(id));
     }
     setView({ kind: "article", id, from });
-  }, []);
+  }, [leaveLocale]);
 
   const handleBackFromArticle = () => {
     if (view.kind === "article" && view.from === "blog") {
@@ -121,11 +158,11 @@ export default function App({ initialPath }: { initialPath?: string }) {
   };
 
   return (
-    <MotionConfig reducedMotion="user">
+    <I18nContext.Provider value={i18n}>
       <div className="min-h-[100dvh] w-full bg-[#1f1f1f] text-[#f5f5f5] relative">
         <Navbar
           palette={palette}
-          isBlogActive={view.kind !== "home"}
+          isBlogActive={view.kind !== "home" && view.kind !== "privacy"}
           onOpenDownload={() => setDownloadOpen(true)}
           onOpenBlog={navigateToBlog}
           onNavigateHome={navigateToHome}
@@ -187,6 +224,18 @@ export default function App({ initialPath }: { initialPath?: string }) {
           </main>
         )}
 
+        {view.kind === "privacy" && privacy && <PrivacyPage text={privacy} palette={palette} />}
+
+        {/* The home page has its own footer */}
+        {view.kind !== "home" && (
+          <footer className="w-full max-w-[1280px] mx-auto px-5 sm:px-10 lg:px-14 pb-12 flex flex-wrap items-center justify-between gap-x-6 gap-y-4 text-[14px] text-[#b4b4b4]">
+            <PrivacyLinks current={onPrivacyPage} />
+            {onPrivacyPage && (
+              <LanguageLinks className="flex flex-wrap gap-x-6 gap-y-3" linkClassName="hover:text-white transition-colors" />
+            )}
+          </footer>
+        )}
+
         <DownloadModal
           open={downloadOpen}
           onClose={() => setDownloadOpen(false)}
@@ -195,11 +244,13 @@ export default function App({ initialPath }: { initialPath?: string }) {
 
         <DownloadHelp palette={palette} />
 
+        <ConsentBanner />
+
         <ImageLightbox
           image={lightboxImage}
           onClose={() => setLightboxImage(null)}
         />
       </div>
-    </MotionConfig>
+    </I18nContext.Provider>
   );
 }

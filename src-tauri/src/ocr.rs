@@ -328,7 +328,8 @@ pub fn elimination_victims(text: &str) -> Vec<String> {
             if let Some(name) = tokens.get(i + 2).filter(|n| n.chars().count() >= 2 && !n.starts_with("elimin")) {
                 out.push(name.clone());
             }
-        } else if t.starts_with("elimin") {
+        // "28 eliminations" is a score, not a pop-up.
+        } else if t.starts_with("elimin") && !t.starts_with("eliminations") {
             // The next word is the eliminated player. "Eliminated BY x" / "éliminé
             // PAR x" is the player's own death, never a kill.
             const NOT_A_NAME: &[&str] = &["by", "par", "you", "vous", "de", "the", "le", "la"];
@@ -341,6 +342,84 @@ pub fn elimination_victims(text: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Overwatch: the strip at the top of the screen during someone's Play of the
+/// Game, and on the end of match screens. What shows then is not the player's.
+pub const OVERWATCH_TOP: (f32, f32, f32, f32) = (0.0, 0.0, 1.0, 0.10);
+/// Overwatch: where the plates naming the player's eliminations show.
+pub const OVERWATCH_PLATES: (f32, f32, f32, f32) = (0.33, 0.66, 0.34, 0.19);
+
+pub fn overwatch_not_playing(top_text: &str) -> bool {
+    let norm = normalize_for_match(top_text);
+    // "Press F10 to return to the queue": the same key in every language.
+    if ["f10", "fio", "f1o", "f 10"].iter().any(|k| has_whole_phrase(&norm, k)) {
+        return true;
+    }
+    let packed: String = norm.chars().filter(|c| c.is_alphanumeric()).collect();
+    [
+        "actiondelapartie", "playofthegame", "quitterlapartie", "leavegame", "leavematch", "delapartie",
+        "gametime", "matchtime", "spielverlassen", "abandonarpartida",
+    ]
+    .iter()
+    .any(|k| packed.contains(k))
+}
+
+/// The names on Overwatch's elimination plates: one word alone on a line, on a
+/// flat bright colour. The banner above ("TRIPLE KILL") has a font OCR can't read.
+pub fn overwatch_plates(img: &crate::screen_probe::Bgra) -> Vec<String> {
+    use crate::screen_probe::{contrast_gray, upscale};
+    let factor = if img.h < 260 { 2 } else { 1 };
+    let gray = contrast_gray(img, false);
+    let words = ocr_gray_words(&if factor > 1 { upscale(&gray, factor) } else { gray });
+    let f = factor as f32;
+    let mut out: Vec<String> = Vec::new();
+    for w in &words {
+        let name: String = w.text.chars().filter(|c| c.is_alphanumeric()).collect();
+        if name.chars().count() < 3 || name.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        // "4 characters stunned by…" is on a plate too: a name is alone on its line.
+        let mid = w.y + w.h / 2.0;
+        let alone = !words.iter().any(|o| {
+            (o.x, o.y) != (w.x, w.y) && (o.y + o.h / 2.0 - mid).abs() < w.h && o.text.chars().filter(|c| c.is_alphanumeric()).count() >= 3
+        });
+        let (x, y, ww, h) = (w.x / f, w.y / f, w.w / f, w.h / f);
+        if alone && on_flat_colour(img, x, y, ww, h) {
+            out.push(name.to_lowercase());
+        }
+    }
+    out
+}
+
+/// The edge around a word is one saturated colour on its four sides.
+fn on_flat_colour(img: &crate::screen_probe::Bgra, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let at = |px: f32, py: f32| -> Option<[i32; 3]> {
+        if px < 0.0 || py < 0.0 || px >= img.w as f32 || py >= img.h as f32 {
+            return None;
+        }
+        let i = ((py as u32 * img.w + px as u32) * 4) as usize;
+        Some([i32::from(img.px[i]), i32::from(img.px[i + 1]), i32::from(img.px[i + 2])])
+    };
+    let mut seen: Vec<[i32; 3]> = Vec::new();
+    for k in 0..=6 {
+        let px = x + w * k as f32 / 6.0;
+        seen.extend(at(px, y - h * 0.22));
+        seen.extend(at(px, y + h * 1.22));
+    }
+    seen.extend(at(x + w + h * 0.25, y + h / 2.0));
+    if seen.len() < 12 {
+        return false;
+    }
+    let mut mid = [0i32; 3];
+    for (c, m) in mid.iter_mut().enumerate() {
+        let mut v: Vec<i32> = seen.iter().map(|p| p[c]).collect();
+        v.sort_unstable();
+        *m = v[v.len() / 2];
+    }
+    let (lo, hi) = (*mid.iter().min().unwrap_or(&0), *mid.iter().max().unwrap_or(&0));
+    let close = seen.iter().filter(|p| (0..3).all(|c| (p[c] - mid[c]).abs() < 45)).count();
+    hi >= 110 && (hi - lo) * 2 >= hi && close * 10 >= seen.len() * 8
 }
 
 /// Checks word boundaries around `needle` inside `haystack` so short tokens like
@@ -569,6 +648,22 @@ mod tests {
     }
 
     #[test]
+    fn overwatch_replays_and_end_screens_are_not_the_player() {
+        // As read by OCR on real recordings.
+        for text in [
+            "\"PUYEZ POUR CAPTIJRER LXTON DE LA PAnE APPUYER SUR F10 POUR RETOURNER DANS LA FILE D'ATTENTE",
+            "\"puyEz WR F9 POUR CAPWRER DE PARTE APPUYER SUR FIO POUR RETOURNER DANS LA D'ATTENTE",
+            "VICTOIRE FIN DE LA PARTIE DANS : DUREEDELAPARTIE: 20:28 10 QUITTER LA PARTIE",
+            "PRESS F10 TO RETURN TO QUEUE",
+        ] {
+            assert!(overwatch_not_playing(text), "{text}");
+        }
+        assert!(!overwatch_not_playing("2 ESCORTEZ LE CONVOI 98.56m"));
+        assert!(!overwatch_not_playing(""));
+        assert!(elimination_victims("[PSICOPW 28 ELIMINATIONS ELIMINATIONS VOTER JOUEURS").is_empty());
+    }
+
+    #[test]
     fn test_rejects_false_positives_and_deaths() {
         // "ace" substring inside words must NEVER trigger
         assert_eq!(match_highlight_keyword("Valorant", "interface utilisateur"), None);
@@ -610,6 +705,34 @@ mod bench {
         }
         println!("SCAN {} hud + {} feed images; extract {:?}, OCR {:?}", frames.hud.len(), frames.feed.iter().flatten().count(), extract, t.elapsed());
         let _ = std::fs::remove_dir_all(out);
+    }
+
+    /// What Kuro reads on an Overwatch recording:
+    /// `KURO_OW_CLIP=<clip.mp4> cargo test -- --ignored overwatch_clip --nocapture`
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore]
+    fn overwatch_clip() {
+        use crate::screen_probe::{contrast_gray, Bgra};
+        let Ok(clip) = std::env::var("KURO_OW_CLIP") else { return };
+        for (name, (x, y, w, h)) in [("top", super::OVERWATCH_TOP), ("plates", super::OVERWATCH_PLATES)] {
+            let (x, y) = ((x * 1920.0) as u32, (y * 1080.0) as u32);
+            let (w, h) = ((w * 1920.0) as u32 & !1, (h * 1080.0) as u32 & !1);
+            let out = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-i", &clip, "-vf", &format!("fps=2,crop={w}:{h}:{x}:{y}"), "-f", "rawvideo", "-pix_fmt", "bgra", "-"])
+                .output()
+                .unwrap();
+            for (i, px) in out.stdout.chunks_exact((w * h * 4) as usize).enumerate() {
+                let t = std::time::Instant::now();
+                let img = Bgra { w, h, px: px.to_vec() };
+                let seen = if name == "top" {
+                    super::overwatch_not_playing(&super::ocr_gray_text(&contrast_gray(&img, true)).unwrap_or_default()).to_string()
+                } else {
+                    format!("{:?} / {:?}", super::overwatch_plates(&img), super::ocr_gray_text(&contrast_gray(&img, false)))
+                };
+                println!("{name} {:>4}s {:>3}ms | {seen}", i as f32 / 2.0, t.elapsed().as_millis());
+            }
+        }
     }
 
     /// The in-memory Gray8 path reads the same words as the file path:

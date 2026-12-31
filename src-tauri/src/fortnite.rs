@@ -15,6 +15,27 @@ pub struct FortniteKill {
     pub knocked: bool,
     pub gun: u8,
     pub distance_m: f32,
+    pub victim: String,
+}
+
+/// A downed player can last this long before the elimination counts.
+const BLEED_OUT_MS: u32 = 60_000;
+
+/// The shot behind each elimination: (elimination, shot). A player knocked
+/// first may bleed out much later, with the shooter far away doing something
+/// else: the knock is what there is to see, and the real distance.
+pub fn shots(m: &FortniteMatch) -> Vec<(&FortniteKill, &FortniteKill)> {
+    m.kills
+        .iter()
+        .filter(|k| !k.knocked)
+        .map(|e| {
+            let knock = m
+                .kills
+                .iter()
+                .rfind(|k| k.knocked && k.victim == e.victim && k.at_ms <= e.at_ms && e.at_ms - k.at_ms <= BLEED_OUT_MS);
+            (e, knock.unwrap_or(e))
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -161,7 +182,7 @@ pub fn parse_replay(bytes: &[u8], me: &str) -> Option<FortniteMatch> {
                     let plain = if encrypted { decrypt(&key, data) } else { Some(data.to_vec()) };
                     if let Some((victim, killer, gun, knocked, distance_m)) = plain.as_deref().and_then(parse_elim) {
                         if killer == me && victim != me {
-                            out.kills.push(FortniteKill { at_ms: t0, knocked, gun, distance_m });
+                            out.kills.push(FortniteKill { at_ms: t0, knocked, gun, distance_m, victim });
                         } else if victim == me && !knocked {
                             out.deaths.push(t0);
                         }
@@ -176,7 +197,7 @@ pub fn parse_replay(bytes: &[u8], me: &str) -> Option<FortniteMatch> {
 }
 
 /// Eliminations further apart than this are separate fights.
-const FIGHT_GAP_MS: u32 = 12_000;
+const FIGHT_GAP_MS: u32 = 15_000;
 pub const LONG_SHOT_M: f32 = 100.0;
 pub const LUDICROUS_SHOT_M: f32 = 200.0;
 
@@ -184,24 +205,19 @@ pub const LUDICROUS_SHOT_M: f32 = 200.0;
 /// fight) and long shots. Single close-range eliminations are skipped
 /// unless `single_kills` is on.
 pub fn highlights(m: &FortniteMatch, single_kills: bool) -> Vec<Highlight> {
-    let elims: Vec<&FortniteKill> = m.kills.iter().filter(|k| !k.knocked).collect();
+    let elims = shots(m);
     let mut out = Vec::new();
     let mut i = 0;
     while i < elims.len() {
         let mut j = i;
-        while j + 1 < elims.len() && elims[j + 1].at_ms - elims[j].at_ms <= FIGHT_GAP_MS {
+        while j + 1 < elims.len() && elims[j + 1].0.at_ms - elims[j].0.at_ms <= FIGHT_GAP_MS {
             j += 1;
         }
         let fight = &elims[i..=j];
-        // The fight starts at the first knock that led to it.
-        let first = m
-            .kills
-            .iter()
-            .filter(|k| k.knocked && k.at_ms <= fight[0].at_ms && fight[0].at_ms - k.at_ms <= FIGHT_GAP_MS)
-            .map(|k| k.at_ms)
-            .min()
-            .unwrap_or(fight[0].at_ms);
-        let longest = fight.iter().map(|k| k.distance_m).fold(0.0_f32, f32::max);
+        // From the first shot that led to it.
+        let first = fight.iter().map(|(_, shot)| shot.at_ms).min().unwrap_or_default();
+        let last = if fight.len() == 1 { first } else { fight[fight.len() - 1].0.at_ms };
+        let longest = fight.iter().map(|(_, shot)| shot.distance_m).fold(0.0_f32, f32::max);
         let label = match fight.len() {
             1 if longest >= LUDICROUS_SHOT_M => format!("Ludicrous Shot ({longest:.0} m)"),
             1 if longest >= LONG_SHOT_M => format!("Long Distance Shot ({longest:.0} m)"),
@@ -212,7 +228,7 @@ pub fn highlights(m: &FortniteMatch, single_kills: bool) -> Vec<Highlight> {
             n => format!("Multi Kill ({n})"),
         };
         if !label.is_empty() {
-            out.push(Highlight { label, first_ms: first, last_ms: fight[fight.len() - 1].at_ms });
+            out.push(Highlight { label, first_ms: first, last_ms: last });
         }
         i = j + 1;
     }
@@ -238,7 +254,7 @@ mod tests {
     use super::*;
 
     fn kill(at_s: u32, knocked: bool, d: f32) -> FortniteKill {
-        FortniteKill { at_ms: at_s * 1000, knocked, gun: 3, distance_m: d }
+        FortniteKill { at_ms: at_s * 1000, knocked, gun: 3, distance_m: d, victim: if at_s < 75 { "a".into() } else { at_s.to_string() } }
     }
 
     #[test]
@@ -248,7 +264,9 @@ mod tests {
                 kill(70, true, 30.0),
                 kill(73, false, 30.0),
                 kill(80, false, 5.0), // double kill 73-80, started by the knock at 70
-                kill(200, false, 5.0), // lone close kill: skipped
+                kill(150, false, 5.0), // lone close kill: skipped
+                kill(200, false, 5.0),
+                kill(214, false, 5.0), // 14 s later: same fight
                 kill(400, false, 152.0), // long shot
                 kill(500, false, 3.0),
                 kill(505, false, 3.0),
@@ -261,11 +279,22 @@ mod tests {
             h,
             vec![
                 Highlight { label: "Double Kill".into(), first_ms: 70_000, last_ms: 80_000 },
+                Highlight { label: "Double Kill".into(), first_ms: 200_000, last_ms: 214_000 },
                 Highlight { label: "Long Distance Shot (152 m)".into(), first_ms: 400_000, last_ms: 400_000 },
                 Highlight { label: "Triple Kill".into(), first_ms: 500_000, last_ms: 510_000 },
             ]
         );
-        assert_eq!(highlights(&m, true).len(), 4);
+        assert_eq!(highlights(&m, true).len(), 5);
+    }
+
+    #[test]
+    fn a_player_bleeding_out_is_not_a_long_shot() {
+        // Real match: knocked at 30 m, dead 28 s later with the shooter 107 m away.
+        let down = |at_s, knocked, d| FortniteKill { victim: "v".into(), ..kill(at_s, knocked, d) };
+        let m = FortniteMatch { kills: vec![down(861, true, 30.0), down(889, false, 107.0)], ..Default::default() };
+        assert!(highlights(&m, false).is_empty());
+        assert_eq!(shots(&m)[0].1.at_ms, 861_000);
+        assert_eq!(highlights(&m, true)[0].last_ms, 861_000);
     }
 
     #[test]
@@ -281,8 +310,9 @@ mod tests {
         let dir = demos_dir().unwrap();
         let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
         files.sort();
-        for f in files.iter().rev().take(4) {
-            let m = parse_replay(&std::fs::read(f).unwrap(), &me).unwrap();
+        for f in files.iter().rev().take(12) {
+            let Some(m) = parse_replay(&std::fs::read(f).unwrap(), &me) else { continue };
+            println!("  {:?}", m.kills.iter().map(|k| format!("{}{:.1}s g{} {:.0}m", if k.knocked { "K" } else { "E" }, k.at_ms as f32 / 1000.0, k.gun, k.distance_m)).collect::<Vec<_>>());
             println!(
                 "FN {} | {} kills ({} knocks) | highlights {:?}",
                 f.file_name().unwrap().to_string_lossy(),

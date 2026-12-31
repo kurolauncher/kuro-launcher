@@ -21,6 +21,11 @@ CREATE TABLE IF NOT EXISTS events (
   game TEXT,
   value INTEGER
 );
+-- All-time counts of the rows deleted after 13 months: no install, game, country or date.
+CREATE TABLE IF NOT EXISTS totals (
+  name TEXT PRIMARY KEY,
+  value INTEGER NOT NULL
+);
 CREATE INDEX IF NOT EXISTS events_day ON events (day);
 CREATE INDEX IF NOT EXISTS events_type_day ON events (type, day);
 CREATE INDEX IF NOT EXISTS installs_last ON installs (last_day);

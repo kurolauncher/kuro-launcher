@@ -117,8 +117,8 @@ and examples: [docs/plugins](docs/plugins/README.md).
 | --- | :---: | :---: | :---: |
 | Library and launching | All stores above | Steam, Epic and GOG (Heroic / Legendary), Roblox (Sober), local games | Steam, Epic, Roblox, local games |
 | Optional plugins | ✓ | Minecraft, emulators | Minecraft, emulators |
-| Replay and clips | ✓ | ✓ on X11 / XWayland (`ffmpeg`) | Screenshots only |
-| Auto-clips by screen reading | ✓ (Windows OCR) | with `tesseract` | with `tesseract` |
+| Replay and clips | ✓ | ✓ on X11 (`ffmpeg`), not on Wayland | Screenshots only |
+| Auto-clips by screen reading | ✓ (Windows OCR) | with `tesseract` | — |
 | Boost | ✓ | Performance power profile | — |
 | Stats, achievements, Discord | ✓ | ✓ | ✓ |
 
@@ -154,7 +154,7 @@ Kuro then updates itself. Clips need **FFmpeg** on your `PATH`.
 - **macOS:** Xcode command-line tools.
 
 ### Optional Linux tools (features turn off cleanly without them)
-- **Recording:** `ffmpeg` for replay and clips (X11 / XWayland), `pactl` for audio.
+- **Recording:** `ffmpeg` for replay and clips (X11 session), `pactl` for audio.
 - **Screenshots and clipboard:** `grim`, `spectacle` or `gnome-screenshot` for screenshots; `wl-copy` or `xclip` for the clipboard.
 - **Auto-clips:** `tesseract` (OCR), and `xdotool` or `xprop` to find the game in front.
 - **Boost:** `powerprofilesctl`.

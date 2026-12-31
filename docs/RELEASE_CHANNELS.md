@@ -14,9 +14,6 @@ Settings → **Updates** → **Update channel** → **Dev**. Kuro then installs 
 build of the `dev` branch automatically. Switching back to **Stable** installs
 the latest published release.
 
-Auto-clips only run on the Dev channel for now (`auto_clips_allowed` in
-`src-tauri/src/watcher.rs`).
-
 ## 🔴 Internal: on `dev`, but not for testers yet
 
 Two tools, use one or both:

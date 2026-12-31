@@ -25,6 +25,17 @@ pub fn add_game_pids(pids: impl IntoIterator<Item = u32>) {
     GAME_PIDS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).extend(pids);
 }
 
+/// Those still running.
+#[cfg(target_os = "windows")]
+pub fn game_pids() -> HashSet<u32> {
+    let mut pids = GAME_PIDS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    if !pids.is_empty() {
+        let running = crate::proc_scan::processes();
+        pids.retain(|pid| running.iter().any(|p| p.pid == *pid));
+    }
+    pids
+}
+
 /// No game running any more: nothing to follow.
 pub fn clear() {
     *GAME_PIDS.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -35,6 +46,28 @@ pub fn clear() {
 #[cfg(target_os = "windows")]
 pub fn front_pid() -> Option<u32> {
     foreground_pid()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn front_pid() -> Option<u32> {
+    None
+}
+
+/// The game's window, when it is the one in front: (handle, width, height).
+/// Not a splash screen or a small launcher.
+#[cfg(target_os = "windows")]
+pub fn game_window() -> Option<(isize, u32, u32)> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow};
+    let front = foreground_pid().filter(|pid| game_pids().contains(pid))?;
+    // Minecraft Java draws with OpenGL: Windows can freeze on its first picture.
+    if crate::proc_scan::processes().iter().any(|p| p.pid == front && p.name.starts_with("java")) {
+        return None;
+    }
+    let hwnd = unsafe { GetForegroundWindow() };
+    let mut r = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut r) }.ok()?;
+    (r.right >= 960 && r.bottom >= 540).then_some((hwnd.0 as isize, r.right as u32, r.bottom as u32))
 }
 
 #[cfg(target_os = "windows")]

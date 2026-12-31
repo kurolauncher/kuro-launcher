@@ -1,12 +1,13 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { motion } from "framer-motion";
-import { Check, ChevronDown, Download, Gamepad2, LayoutGrid, List, MoreHorizontal, Play, Plus, RotateCw, Square, Star, type Icon } from "./icons";
+import { Check, ChevronDown, Dices, Download, Gamepad2, LayoutGrid, List, MoreHorizontal, Play, Plus, RotateCw, Square, Star, type Icon } from "./icons";
 import type { Game, GameCollection, GameSource, LibrarySortMode } from "../types";
 import { formatLastPlayed, formatPlaytime, formatSize, resolveImageSrc } from "../lib/tauri";
 import { PLATFORM_LABELS, PLATFORM_ORDER } from "../lib/platforms";
 import { CollectionMenu } from "./CollectionMenu";
 import { CollectionSidebar } from "./CollectionSidebar";
 import { GameCover } from "./GameCover";
+import { GamePicker } from "./GamePicker";
 import { dlog } from "../lib/debug";
 import { fallbackArt } from "../lib/fallbackArt";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
@@ -541,6 +542,7 @@ export function LibraryGrid({
   };
   useEffect(() => () => window.clearTimeout(scrollEnd.current), []);
 
+  const [picking, setPicking] = useState(false);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState<"sort" | "more" | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -674,6 +676,7 @@ export function LibraryGrid({
                   </div>
                 )}
               </div>
+              {toolButton(pick("On joue à quoi ?", "What do we play?", "¿A qué jugamos?", "Was spielen wir?", "W co gramy?"), Dices, false, () => setPicking(true))}
               {toolButton(pick("Grille", "Grid", "Cuadrícula", "Raster", "Siatka"), LayoutGrid, displayMode === "grid", () => handleSetDisplayMode("grid"))}
               {toolButton(pick("Liste", "List", "Lista", "Liste", "Lista"), List, displayMode === "list", () => handleSetDisplayMode("list"))}
               <div className="relative">
@@ -971,6 +974,7 @@ export function LibraryGrid({
           </div>
         </div>
       </div>
+      {picking && <GamePicker games={games} onPlay={onPlayGame} onOpenDetails={openGame} onClose={() => setPicking(false)} />}
     </motion.section>
   );
 }

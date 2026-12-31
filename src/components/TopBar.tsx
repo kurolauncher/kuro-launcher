@@ -7,6 +7,7 @@ import { PLATFORM_LABELS } from "../lib/platforms";
 import { fallbackArt } from "../lib/fallbackArt";
 import { useI18n } from "../lib/i18n";
 import { ESCAPE_LAYER, useEscape } from "../lib/escape";
+import { useDownloadStore } from "../stores/liveStores";
 import { usePluginRegistry } from "../plugins/host";
 
 interface TopBarProps {
@@ -18,7 +19,6 @@ interface TopBarProps {
   onOpenDownloads?: () => void;
   downloadsOpen?: boolean;
   /** Downloads in progress; null when nothing is. */
-  download?: DownloadProgress | null;
   /** Shown first, left of the search (the classic design's quick games). */
   leading?: React.ReactNode;
   /** The profile menu. */
@@ -42,7 +42,6 @@ export function TopBar({
   onEnterBigScreen,
   onOpenDownloads,
   downloadsOpen = false,
-  download = null,
   leading,
   children,
 }: TopBarProps) {
@@ -99,6 +98,7 @@ export function TopBar({
       .slice(0, 10);
   }, [allGames, searchQuery]);
 
+  const download = useDownloadStore((s) => s.download);
   const downloadsLabel = download
     ? pick(
         `Téléchargements : ${download.count} en cours, ${Math.round(download.percent)} %`,

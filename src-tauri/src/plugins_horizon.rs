@@ -240,7 +240,7 @@ pub fn launch_horizon(game: &Game) -> Result<(), String> {
         ])
         .to_string()
     })?;
-    Command::new(exe)
+    crate::platform::host_env(&mut Command::new(exe))
         .args(["play", "--instance", &id])
         .spawn()
         .map(|_| ())

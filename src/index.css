@@ -100,6 +100,16 @@ html.pad-mode [data-pad-card]:focus > div:first-child {
   animation: kuro-hero-in 900ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Time left on a notification */
+@keyframes kuro-toast-time {
+  to {
+    transform: scaleX(0);
+  }
+}
+.kuro-toast-time {
+  animation: kuro-toast-time linear forwards;
+}
+
 /* Logo glitch: RGB split + jitter, ~650ms */
 @keyframes logo-glitch {
   0%, 100% { transform: none; filter: none; }

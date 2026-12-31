@@ -1,8 +1,8 @@
-//! Follows a Riot game after PLAY. Kuro asks the Riot Client to start the game,
-//! and the client can drop that request without a word: it hangs in the tray,
-//! or waits for a sign-in in a window nobody sees. So Kuro looks for the game
-//! itself, brings the client's window up, asks once more, and says so when
-//! nothing came of it.
+//! Follows a Riot or Battle.net game after PLAY. Kuro asks the client to start
+//! the game, and the client can drop that request without a word: it hangs in
+//! the tray, or waits for a sign-in in a window nobody sees. So Kuro looks for
+//! the game itself, brings the client's window up, asks Riot once more, and
+//! says so when nothing came of it.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter};
 
-use crate::launchers_local::{known_external_process_names, launch_external_launcher_game};
+use crate::launchers_local::{known_external_process_names, launch_riot_through_client};
 
 const CHECK_EVERY: Duration = Duration::from_secs(3);
 /// Without the game by then, the client needs a look.
@@ -39,24 +39,31 @@ fn step(elapsed: u64, client_checked: bool) -> Step {
     }
 }
 
-/// The Riot Client's own processes ("Riot Client.exe" draws its window).
-fn is_client(name: &str) -> bool {
-    matches!(
-        name,
-        "riotclientservices.exe" | "riot client.exe" | "riotclientux.exe" | "riotclientuxrender.exe"
-    )
+/// The client's own processes ("Riot Client.exe" draws Riot's window).
+fn is_client(source: &str, name: &str) -> bool {
+    match source {
+        "battlenet" => name == "battle.net.exe",
+        _ => matches!(
+            name,
+            "riotclientservices.exe" | "riot client.exe" | "riotclientux.exe" | "riotclientuxrender.exe"
+        ),
+    }
 }
 
-fn show_client_window() -> bool {
+fn show_client_window(source: &str) -> bool {
     let pids: HashSet<u32> = crate::proc_scan::processes()
         .iter()
-        .filter(|p| is_client(&p.name))
+        .filter(|p| is_client(source, &p.name))
         .map(|p| p.pid)
         .collect();
-    !pids.is_empty() && crate::window_focus::focus(&pids, None)
+    if pids.is_empty() {
+        return false;
+    }
+    crate::launch_stage::give_way();
+    crate::window_focus::focus(&pids, None)
 }
 
-pub fn follow(app: AppHandle, id: String, name: String, exe: Option<String>) {
+pub fn follow(app: AppHandle, id: String, name: String, source: String, exe: Option<String>) {
     let game = known_external_process_names(&id, &name);
     if game.is_empty() {
         return;
@@ -77,15 +84,19 @@ pub fn follow(app: AppHandle, id: String, name: String, exe: Option<String>) {
                 Step::Wait => {}
                 Step::CheckClient => {
                     client_checked = true;
+                    // The first request went straight to the game: older
+                    // clients only know the way through their page.
+                    if source == "riot" {
+                        let _ = launch_riot_through_client(&id, exe.as_deref());
+                    }
                     // A window in front explains itself: sign-in, update, queue.
-                    if show_client_window() {
+                    if show_client_window(&source) {
                         return;
                     }
-                    let _ = launch_external_launcher_game(&id, "riot", exe.as_deref(), None);
                 }
                 Step::GiveUp => {
-                    if !show_client_window() {
-                        let _ = app.emit("launch-problem", problem(&name));
+                    if !show_client_window(&source) {
+                        let _ = app.emit("launch-problem", problem(&source, &name));
                     }
                     return;
                 }
@@ -94,7 +105,8 @@ pub fn follow(app: AppHandle, id: String, name: String, exe: Option<String>) {
     });
 }
 
-fn problem(name: &str) -> String {
+fn problem(source: &str, name: &str) -> String {
+    let client = if source == "battlenet" { "Battle.net" } else { "Riot Client" };
     crate::i18n::pick([
         "Erreur : {} n'a pas démarré. Quittez le Riot Client (icône près de l'horloge), rouvrez-le, vérifiez que vous êtes connecté, puis relancez le jeu.",
         "Error: {} did not start. Quit the Riot Client (icon next to the clock), open it again, check that you are signed in, then press Play.",
@@ -103,6 +115,7 @@ fn problem(name: &str) -> String {
         "Błąd: {} się nie uruchomiło. Zamknij Riot Client (ikona obok zegara), otwórz go ponownie, sprawdź, czy jesteś zalogowany, i uruchom grę jeszcze raz.",
     ])
     .replace("{}", name)
+    .replace("Riot Client", client)
 }
 
 #[cfg(test)]
@@ -119,7 +132,8 @@ mod tests {
 
     #[test]
     fn message_names_the_game_and_every_riot_game_is_followed() {
-        assert!(problem("VALORANT").contains("VALORANT"));
+        assert!(problem("riot", "VALORANT").contains("VALORANT"));
+        assert!(!problem("battlenet", "Diablo IV").contains("Riot"));
         for id in ["riot_valorant", "riot_league_of_legends", "riot_bacon", "riot_lion"] {
             assert!(!known_external_process_names(id, "").is_empty(), "{id}");
         }

@@ -52,6 +52,7 @@ import type {
   SteamProfile,
   VideoCodec,
 } from "../types";
+import { CorbelSwitch } from "./CorbelSwitch";
 import { api } from "../lib/tauri";
 import { dlog } from "../lib/debug";
 import { OVERLAY_FADE } from "../lib/overlayMotion";
@@ -64,6 +65,8 @@ import { usePluginRegistry } from "../plugins/host";
 import { ActivityHeatmap } from "./ActivityHeatmap";
 import { PluginsPanel } from "./PluginsPanel";
 import { GamepadSettingsCard } from "./GamepadSettingsCard";
+import { WeekRecapCard } from "./WeekRecapCard";
+import { SettingsBackupRow } from "./SettingsBackupRow";
 import { UpdaterSettingsCard } from "./UpdaterSettingsCard";
 import { BoostPanel } from "./BoostPanel";
 import { AchievementsPanel } from "./AchievementsPanel";
@@ -111,7 +114,6 @@ const DEFAULT_BOOST_SETTINGS: BoostSettings = {
   cpu_sets_optimization: true,
   eco_qos_background: true,
   pro_balance_dynamic: true,
-  high_res_timer: true,
   directx_gpu_optimizations: true,
   trim_ram_on_launch: true,
   throttle_background_apps: true,
@@ -157,38 +159,19 @@ const PALETTES: { id: AccentPalette; label: string; sw: string[] }[] = [
 ];
 
 
-export function CorbelSwitch({
-  on,
-  onChange,
-  label,
-}: {
-  on: boolean;
-  onChange: (next: boolean) => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-      className={`relative inline-flex h-7 w-12 flex-none items-center rounded-full p-[3px] transition-colors duration-300 ${
-        on ? "bg-white" : "bg-white/20"
-      }`}
-    >
-      <motion.span
-        aria-hidden="true"
-        className={`block h-[22px] w-[22px] rounded-full shadow-sm ${
-          on ? "bg-zinc-950" : "bg-white"
-        }`}
-        initial={false}
-        animate={{ x: on ? 20 : 0 }}
-        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-      />
-    </button>
-  );
-}
+/** Stores the backend can close (launcher_close.rs). */
+const CLOSABLE_STORES: [string, string][] = [
+  ["steam", "Steam"],
+  ["epic", "Epic Games"],
+  ["riot", "Riot"],
+  ["battlenet", "Battle.net"],
+  ["ubisoft", "Ubisoft"],
+  ["ea", "EA App"],
+  ["rockstar", "Rockstar"],
+  ["gog", "GOG Galaxy"],
+  ["xbox", "Xbox"],
+  ["hoyo", "HoYoPlay"],
+];
 
 function formatKeyEventToShortcut(e: KeyboardEvent): string | null {
   const ignored = new Set(["Control", "Shift", "Alt", "Meta", "OS"]);
@@ -220,6 +203,10 @@ function HotkeyRecorder({
 }) {
   const { pick } = useI18n();
   const [listening, setListening] = useState(false);
+  const mouse = usePlatformInfo()?.os === "windows";
+  const label3 = pick("Molette", "Middle click", "Rueda", "Mausrad", "Rolka");
+  const button = pick("Souris", "Mouse", "Ratón", "Maus", "Mysz");
+  const shown = value.replace("Mouse3", label3).replace(/Mouse([45])/, `${button} $1`);
 
   useEffect(() => {
     if (!listening) return;
@@ -236,9 +223,22 @@ function HotkeyRecorder({
         onChange(shortcut);
       }
     };
+    // Middle and side buttons (Windows): they work while a game runs.
+    const onMouseDown = (e: MouseEvent) => {
+      if (!mouse || ![1, 3, 4].includes(e.button)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+      setListening(false);
+      onChange([...mods, `Mouse${e.button === 1 ? 3 : e.button + 1}`].join("+"));
+    };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [listening, onChange]);
+    window.addEventListener("mousedown", onMouseDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("mousedown", onMouseDown, true);
+    };
+  }, [listening, onChange, mouse]);
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-4">
@@ -258,7 +258,13 @@ function HotkeyRecorder({
           }`}
         >
           <Keyboard className="w-3.5 h-3.5" strokeWidth={1.75} />
-          <span>{listening ? "..." : value || "—"}</span>
+          <span>
+            {listening
+              ? mouse
+                ? pick("Touche ou bouton de souris…", "Key or mouse button…", "Tecla o botón del ratón…", "Taste oder Maustaste…", "Klawisz lub przycisk myszy…")
+                : "..."
+              : shown || "—"}
+          </span>
         </button>
 
         {value && !listening && (
@@ -507,6 +513,17 @@ export function SettingsView({
       await applyCapturePatch({ custom_captures_dir: selected });
     }
   };
+  const handleBrowseReelMusic = async () => {
+    const title = pick("Musique du Reel", "Reel music", "Música del Reel", "Reel-Musik", "Muzyka Reela");
+    const selected = await open({
+      multiple: false,
+      title,
+      filters: [{ name: title, extensions: ["mp3", "wav", "m4a", "aac", "ogg", "opus", "flac"] }],
+    });
+    if (typeof selected === "string" && selected) {
+      await applyCapturePatch({ reel_music: selected });
+    }
+  };
   const [gameName, setGameName] = useState("");
   const [exePath, setExePath] = useState("");
   const [heroUrl, setHeroUrl] = useState("");
@@ -518,19 +535,25 @@ export function SettingsView({
   const handleBrowseExe = async () => {
     const selected = await open({
       multiple: false,
-      title: pick("Sélectionner l'exécutable (.exe)", "Select the executable (.exe)", "Seleccionar el ejecutable (.exe)", "Ausführbare Datei (.exe) wählen", "Wybierz plik wykonywalny (.exe)"),
-      filters: [
-        {
-          name: pick("Exécutable Windows", "Windows executable", "Ejecutable de Windows", "Windows-Programm", "Plik wykonywalny Windows"),
-          extensions: ["exe"],
-        },
-      ],
+      title: pick("Sélectionner le jeu", "Select the game", "Seleccionar el juego", "Spiel wählen", "Wybierz grę"),
+      // Linux: a game can be any file (.exe for Wine, .sh, .x86_64, or no extension).
+      filters:
+        platform?.os === "linux"
+          ? undefined
+          : platform?.os === "macos"
+            ? [{ name: "Application", extensions: ["app"] }]
+            : [
+                {
+                  name: pick("Exécutable Windows", "Windows executable", "Ejecutable de Windows", "Windows-Programm", "Plik wykonywalny Windows"),
+                  extensions: ["exe"],
+                },
+              ],
     });
     if (typeof selected === "string" && selected) {
       setExePath(selected);
       if (!gameName.trim()) {
         const base = selected.split(/[/\\]/).pop() ?? "";
-        setGameName(base.replace(/\.exe$/i, ""));
+        setGameName(base.replace(/\.(exe|app|sh|x86_64)$/i, ""));
       }
     }
   };
@@ -767,6 +790,12 @@ export function SettingsView({
                   />
                 </div>
 
+                <WeekRecapCard
+                  games={activityGames}
+                  analytics={analytics}
+                  palette={settings.accent_palette ?? "mono"}
+                />
+
                 {/* Monthly Wrapped Recap Card */}
                 <MonthlyWrappedCard
                   games={activityGames}
@@ -915,6 +944,28 @@ export function SettingsView({
                       }
                     />
                   </div>
+                </div>
+
+                <div className="rounded-2xl bg-white/[0.05] p-5 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      {pick("Enregistrer aussi sans jeu", "Record without a game too", "Grabar también sin juego", "Auch ohne Spiel aufnehmen", "Nagrywaj też bez gry")}
+                    </div>
+                    <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                      {pick(
+                        "Désactivé, Kuro n'enregistre que pendant tes jeux, et ton PC reste au repos le reste du temps.",
+                        "When off, Kuro only records while you play, and your PC rests the remaining time.",
+                        "Desactivado, Kuro solo graba mientras juegas y el PC descansa el resto del tiempo.",
+                        "Wenn aus, nimmt Kuro nur beim Spielen auf, und dein PC hat sonst Ruhe.",
+                        "Gdy wyłączone, Kuro nagrywa tylko podczas gry, a przez resztę czasu komputer odpoczywa."
+                      )}
+                    </div>
+                  </div>
+                  <CorbelSwitch
+                    on={settings.capture.record_without_game ?? false}
+                    label={pick("Enregistrer aussi sans jeu", "Record without a game too", "Grabar también sin juego", "Auch ohne Spiel aufnehmen", "Nagrywaj też bez gry")}
+                    onChange={(v) => void applyCapturePatch({ record_without_game: v })}
+                  />
                 </div>
 
                 {platform?.os === "windows" && (
@@ -1387,6 +1438,30 @@ export function SettingsView({
                     </div>
                   </div>
 
+                  {platform?.os === "windows" && settings.capture.audio_device !== "none" && (
+                    <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-semibold text-white">
+                          {pick("Son du jeu seul", "Game sound only", "Solo el sonido del juego", "Nur Spielton", "Tylko dźwięk gry")}
+                        </div>
+                        <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                          {pick(
+                            "Discord, la musique et les notifications ne sont plus dans vos clips. Si le jeu ne le permet pas, tout le PC est enregistré comme avant.",
+                            "Discord, music and notifications stay out of your clips. If the game doesn't allow it, the whole PC is recorded as before.",
+                            "Discord, la música y las notificaciones quedan fuera de tus clips. Si el juego no lo permite, se graba todo el PC como antes.",
+                            "Discord, Musik und Benachrichtigungen bleiben aus deinen Clips. Lässt das Spiel es nicht zu, wird wie bisher der ganze PC aufgenommen.",
+                            "Discord, muzyka i powiadomienia nie trafią do klipów. Jeśli gra na to nie pozwala, nagrywany jest cały komputer jak dotąd."
+                          )}
+                        </div>
+                      </div>
+                      <CorbelSwitch
+                        on={settings.capture.game_sound_only ?? false}
+                        label={pick("Son du jeu seul", "Game sound only", "Solo el sonido del juego", "Nur Spielton", "Tylko dźwięk gry")}
+                        onChange={(v) => void applyCapturePatch({ game_sound_only: v })}
+                      />
+                    </div>
+                  )}
+
                   {(settings.capture.mic_device ?? "none") !== "none" && (
                     <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
                       <div>
@@ -1418,6 +1493,30 @@ export function SettingsView({
                         onChange={(v) =>
                           void applyCapturePatch({ mic_noise_suppression: v })
                         }
+                      />
+                    </div>
+                  )}
+
+                  {(settings.capture.mic_device ?? "none") !== "none" && settings.capture.audio_device !== "none" && (
+                    <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-sm font-semibold text-white">
+                          {pick("Jeu et micro sur des pistes séparées", "Game and mic on separate tracks", "Juego y micro en pistas separadas", "Spiel und Mikro auf eigenen Spuren", "Gra i mikrofon na osobnych ścieżkach")}
+                        </div>
+                        <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                          {pick(
+                            "Pour régler leur volume à part dans un logiciel de montage. Le clip se lit et se partage comme avant, et pèse un peu plus lourd.",
+                            "To set their volumes apart in editing software. The clip plays and shares as before, and is a little larger.",
+                            "Para ajustar su volumen por separado al editar. El clip se ve y comparte como antes y pesa un poco más.",
+                            "Um ihre Lautstärke beim Schneiden getrennt einzustellen. Der Clip läuft und teilt sich wie bisher und ist etwas größer.",
+                            "Aby osobno ustawić głośność podczas montażu. Klip działa jak dotąd i jest nieco większy."
+                          )}
+                        </div>
+                      </div>
+                      <CorbelSwitch
+                        on={settings.capture.separate_audio ?? false}
+                        label={pick("Pistes séparées", "Separate tracks", "Pistas separadas", "Eigene Spuren", "Osobne ścieżki")}
+                        onChange={(v) => void applyCapturePatch({ separate_audio: v })}
                       />
                     </div>
                   )}
@@ -1543,18 +1642,6 @@ export function SettingsView({
                       "Intelligente Auto-Aufnahme (Medal-Stil)"
                     )}
                   </div>
-                  {(settings.update_channel ?? "stable") !== "dev" && (
-                    <div className="rounded-xl bg-amber-400/10 px-4 py-3 text-xs text-amber-200/90">
-                      {pick(
-                        "Les auto-clips sont en test : ils ne fonctionnent que sur le canal Dev (Paramètres → Mises à jour). Le replay et les clips manuels marchent partout.",
-                        "Auto-clips are being tested: they only run on the Dev channel (Settings → Updates). Replay and manual clips work everywhere.",
-                        "Los auto-clips están en pruebas: solo funcionan en el canal Dev (Ajustes → Actualizaciones). La repetición y los clips manuales funcionan siempre.",
-                        "Auto-Clips sind in der Testphase: nur im Dev-Kanal aktiv (Einstellungen → Updates). Replay und manuelle Clips funktionieren immer.",
-                        "Auto-klipy są w fazie testów: działają tylko na kanale Dev (Ustawienia → Aktualizacje). Replay i ręczne klipy działają zawsze."
-                      )}
-                    </div>
-                  )}
-
 
                   <div className="flex items-center justify-between gap-4">
                     <div>
@@ -1798,6 +1885,75 @@ export function SettingsView({
                       on={settings.capture.auto_clip_fortnite ?? true}
                       label="Auto-Clip Fortnite"
                       onChange={(v) => void applyCapturePatch({ auto_clip_fortnite: v })}
+                    />
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick("Kuro Reel après chaque session", "Kuro Reel after each session", "Kuro Reel tras cada sesión", "Kuro Reel nach jeder Session", "Kuro Reel po każdej sesji")}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5 max-w-xl">
+                        {pick(
+                          "Quand tu fermes ton jeu, Kuro monte tes meilleurs moments en une vidéo verticale, prête à poster. Tout se fait sur ton PC.",
+                          "When you close your game, Kuro cuts your best moments into a vertical video, ready to post. It all happens on your PC.",
+                          "Al cerrar el juego, Kuro monta tus mejores momentos en un vídeo vertical, listo para publicar. Todo en tu PC.",
+                          "Wenn du dein Spiel schließt, schneidet Kuro deine besten Momente zu einem Hochkant-Video, bereit zum Posten. Alles auf deinem PC.",
+                          "Gdy zamkniesz grę, Kuro zmontuje najlepsze momenty w pionowy film gotowy do publikacji. Wszystko na twoim komputerze."
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.capture.reel_auto ?? true}
+                      label="Kuro Reel"
+                      onChange={(v) => void applyCapturePatch({ reel_auto: v })}
+                    />
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-white">
+                        {pick("Musique du Reel", "Reel music", "Música del Reel", "Reel-Musik", "Muzyka Reela")}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5 max-w-xl truncate">
+                        {settings.capture.reel_music?.split(/[/\\]/).pop() ||
+                          pick(
+                            "Aucune. Choisis un fichier : les coupes suivront le rythme.",
+                            "None. Pick a file: the cuts will follow the beat.",
+                            "Ninguna. Elige un archivo: los cortes seguirán el ritmo.",
+                            "Keine. Wähle eine Datei: Die Schnitte folgen dem Takt.",
+                            "Brak. Wybierz plik: cięcia będą w rytmie."
+                          )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {settings.capture.reel_music && (
+                        <button
+                          type="button"
+                          onClick={() => void applyCapturePatch({ reel_music: "" })}
+                          className="h-9 px-4 rounded-full text-sm font-medium text-white/70 hover:text-white hover:bg-white/[0.07] transition"
+                        >
+                          {pick("Retirer", "Remove", "Quitar", "Entfernen", "Usuń")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleBrowseReelMusic()}
+                        className="h-9 px-4 rounded-full text-sm font-semibold text-white bg-white/[0.08] hover:bg-white/[0.14] transition"
+                      >
+                        {pick("Choisir", "Choose", "Elegir", "Wählen", "Wybierz")}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="text-sm font-semibold text-white">
+                      {pick("Logo Kuro sur le Reel", "Kuro logo on the Reel", "Logo de Kuro en el Reel", "Kuro-Logo im Reel", "Logo Kuro na Reelu")}
+                    </div>
+                    <CorbelSwitch
+                      on={settings.capture.reel_logo ?? true}
+                      label={pick("Logo Kuro sur le Reel", "Kuro logo on the Reel", "Logo de Kuro en el Reel", "Kuro-Logo im Reel", "Logo Kuro na Reelu")}
+                      onChange={(v) => void applyCapturePatch({ reel_logo: v })}
                     />
                   </div>
 
@@ -2086,7 +2242,7 @@ export function SettingsView({
                 onRefreshBoostStatus={onRefreshBoostStatus}
                 showAdvanced={jump?.advanced ?? false}
               />
-              <FpsTestCard />
+              {platform?.os === "windows" && <FpsTestCard />}
               <Dlss5Card />
               </>
             )}
@@ -2172,6 +2328,34 @@ export function SettingsView({
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {pick(
+                          "Écran de lancement",
+                          "Launch screen",
+                          "Pantalla de inicio del juego",
+                          "Startbildschirm für Spiele",
+                          "Ekran uruchamiania"
+                        )}
+                      </div>
+                      <div className="text-xs text-white/50 mt-0.5">
+                        {pick(
+                          "Kuro reste devant, en plein écran, jusqu'à ce que le jeu s'ouvre. Steam et les autres se chargent derrière.",
+                          "Kuro stays in front, full screen, until the game opens. Steam and the others load behind it.",
+                          "Kuro se queda delante, a pantalla completa, hasta que se abre el juego. Steam y los demás se cargan detrás.",
+                          "Kuro bleibt im Vollbild vorne, bis das Spiel da ist. Steam und die anderen laden dahinter.",
+                          "Kuro pozostaje na wierzchu, na pełnym ekranie, aż gra się otworzy. Steam i inne ładują się w tle."
+                        )}
+                      </div>
+                    </div>
+                    <CorbelSwitch
+                      on={settings.launch_screen ?? true}
+                      label={pick("Écran de lancement", "Launch screen", "Pantalla de inicio del juego", "Startbildschirm für Spiele", "Ekran uruchamiania")}
+                      onChange={(next) => void onUpdatePreferences({ launch_screen: next })}
+                    />
+                  </div>
+
+                  <div className="border-t border-white/10 pt-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-white">
+                        {pick(
                           "Réduire le launcher au lancement d'un jeu",
                           "Minimize launcher on game launch",
                           "Minimizar el launcher al iniciar un juego",
@@ -2201,24 +2385,26 @@ export function SettingsView({
                     />
                   </div>
 
+                  {/* The stores Kuro knows how to close are Windows programs. */}
+                  {platform?.os === "windows" && (
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-white">
                         {pick(
-                          "Fermer le launcher une fois le jeu lancé",
-                          "Close the launcher once the game is running",
-                          "Cerrar el launcher cuando el juego esté abierto",
-                          "Launcher schließen, sobald das Spiel läuft",
-                          "Zamknij launcher po uruchomieniu gry"
+                          "Fermer les launchers ouverts par Kuro",
+                          "Close launchers opened by Kuro",
+                          "Cerrar los launchers abiertos por Kuro",
+                          "Von Kuro geöffnete Launcher schließen",
+                          "Zamykaj launchery otwarte przez Kuro"
                         )}
                       </div>
                       <div className="text-xs text-white/50 mt-0.5 max-w-xl">
                         {pick(
-                          "Libère de la mémoire pendant la partie : Battle.net, GOG Galaxy, HoYoPlay et l'appli Xbox sont fermés 45 s après le lancement. Steam, Epic, EA, Ubisoft, Rockstar et Riot restent ouverts : leurs jeux en ont besoin (DRM, anti-triche, succès, sauvegardes cloud).",
-                          "Frees memory while you play: Battle.net, GOG Galaxy, HoYoPlay and the Xbox app close 45 s after the game starts. Steam, Epic, EA, Ubisoft, Rockstar and Riot stay open: their games need them (DRM, anti-cheat, achievements, cloud saves).",
-                          "Libera memoria: Battle.net, GOG Galaxy, HoYoPlay y la app de Xbox se cierran 45 s después. Steam, Epic, EA, Ubisoft, Rockstar y Riot siguen abiertos.",
-                          "Gibt Speicher frei: Battle.net, GOG Galaxy, HoYoPlay und die Xbox-App schließen 45 s nach dem Start. Steam, Epic, EA, Ubisoft, Rockstar und Riot bleiben offen.",
-                          "Zwalnia pamięć: Battle.net, GOG Galaxy, HoYoPlay i aplikacja Xbox zamykają się 45 s po starcie. Steam, Epic, EA, Ubisoft, Rockstar i Riot zostają otwarte."
+                          "Seulement s'il s'est ouvert avec le jeu, et sans jamais le forcer. Battle.net, HoYoPlay et Xbox se ferment pendant la partie, les autres 1 min après, une fois la sauvegarde cloud envoyée.",
+                          "Only if it opened with the game, and never by force. Battle.net, HoYoPlay and Xbox close while you play, the others 1 min after, once cloud saves are sent.",
+                          "Solo si se abrió con el juego y sin forzarlo nunca. Battle.net, HoYoPlay y Xbox se cierran durante la partida; los demás 1 min después, con la partida ya guardada en la nube.",
+                          "Nur wenn er mit dem Spiel geöffnet wurde, nie mit Gewalt. Battle.net, HoYoPlay und Xbox schließen während des Spiels, die anderen 1 Min. danach, wenn Cloud-Speicherstände übertragen sind.",
+                          "Tylko jeśli otworzył się razem z grą i nigdy na siłę. Battle.net, HoYoPlay i Xbox zamykają się podczas gry, pozostałe 1 min po niej, gdy zapisy trafią do chmury."
                         )}
                       </div>
                     </div>
@@ -2227,7 +2413,33 @@ export function SettingsView({
                       label={pick("Fermer le launcher", "Close launcher", "Cerrar launcher", "Launcher schließen", "Zamknij launcher")}
                       onChange={(next) => void onUpdatePreferences({ close_launcher_after_launch: next })}
                     />
+                    {settings.close_launcher_after_launch && (
+                      <div className="w-full flex flex-wrap gap-1.5">
+                        {CLOSABLE_STORES.map(([key, label]) => {
+                          const kept = settings.launchers_kept_open ?? [];
+                          const closes = !kept.includes(key);
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              aria-pressed={closes}
+                              onClick={() =>
+                                void onUpdatePreferences({
+                                  launchers_kept_open: closes ? [...kept, key] : kept.filter((k) => k !== key),
+                                })
+                              }
+                              className={`h-8 px-3 rounded-full text-xs font-semibold transition ${
+                                closes ? "bg-white text-zinc-950" : "bg-white/[0.06] text-white/50 hover:text-white"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
+                  )}
 
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
@@ -2351,10 +2563,11 @@ export function SettingsView({
                 >
                   <div className="text-xs font-semibold text-white/70">
                     {pick(
-                      "Ajouter un exécutable (.exe)",
-                      "Add an executable (.exe)",
-                      "Añadir un ejecutable (.exe)",
-                      "Ausführbare Datei (.exe) hinzufügen"
+                      "Ajouter un jeu à la main",
+                      "Add a game by hand",
+                      "Añadir un juego a mano",
+                      "Spiel von Hand hinzufügen",
+                      "Dodaj grę ręcznie"
                     )}
                   </div>
 
@@ -2373,10 +2586,11 @@ export function SettingsView({
                         value={exePath}
                         onChange={(e) => setExePath(e.target.value)}
                         placeholder={pick(
-                          "Chemin vers le .exe",
-                          "Path to .exe",
-                          "Ruta al .exe",
-                          "Pfad zur .exe"
+                          "Chemin du jeu",
+                          "Path to the game",
+                          "Ruta del juego",
+                          "Pfad zum Spiel",
+                          "Ścieżka do gry"
                         )}
                         className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white/[0.06] text-xs text-white placeholder:text-white/35 focus:outline-none focus:bg-white/[0.1]"
                       />
@@ -3082,6 +3296,8 @@ export function SettingsView({
                       <span>{pick("Réinitialiser", "Reset", "Restablecer", "Zurücksetzen")}</span>
                     </button>
                   </div>
+
+                  <SettingsBackupRow />
 
                   <div className="border-t border-white/10 pt-4 flex flex-wrap items-center justify-between gap-4">
                     <div>

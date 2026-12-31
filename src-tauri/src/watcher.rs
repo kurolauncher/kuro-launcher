@@ -6,13 +6,13 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[cfg(target_os = "windows")]
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 #[cfg(not(target_os = "windows"))]
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::HWND;
 #[cfg(target_os = "windows")]
@@ -364,12 +364,6 @@ fn emit_auto_clip(
 
 /// Saves an auto-clip covering `from..until` (None: the usual clip length up
 /// to now) and announces it. Returns the saved clip.
-/// Auto-clips are still being tuned: only for testers on the Dev update
-/// channel. Stable keeps the replay, manual clips and bookmarks.
-pub fn auto_clips_allowed(settings: &crate::models::AppSettings) -> bool {
-    settings.update_channel == "dev"
-}
-
 fn save_auto_clip_now(
     app: &AppHandle,
     game_name: String,
@@ -378,9 +372,6 @@ fn save_auto_clip_now(
     until: Option<SystemTime>,
 ) -> Option<crate::models::CaptureItem> {
     let settings = load_settings(app);
-    if !auto_clips_allowed(&settings) {
-        return None;
-    }
     let sound = settings.capture.sound_feedback;
     match save_replay_clip_with_meta(app, Some(game_name.clone()), true, Some(trigger_label.clone()), from, until) {
         Ok(item) => {
@@ -442,7 +433,7 @@ fn request_auto_clip(
     event_at: SystemTime,
 ) {
     let settings = load_settings(app);
-    if !settings.capture.clips_enabled || !auto_clips_allowed(&settings) {
+    if !settings.capture.clips_enabled {
         return;
     }
     // The marker goes where the event happened (not at a fixed spot near the
@@ -545,6 +536,7 @@ fn start_cs2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
         let Ok(listener) = TcpListener::bind("127.0.0.1:47892") else {
             return;
         };
+        prepare_gsi(&app);
         let mut round = Cs2Round::default();
 
         for stream in listener.incoming().flatten() {
@@ -564,6 +556,9 @@ fn start_cs2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
             let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else {
                 continue;
             };
+            if !gsi_allowed(&json) {
+                continue;
+            }
             let min_kills = settings.capture.valorant_min_kills.max(2);
             let kills_before = round.kill_times.len();
             let clip = round.update(&json, SystemTime::now(), min_kills);
@@ -717,6 +712,7 @@ fn start_dota2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
         let mut prev_kills: Option<u64> = None;
         let mut recent_kill_times: Vec<Instant> = Vec::new();
         let mut last_streak: u64 = 0;
+        prepare_gsi(&app);
 
         for stream in listener.incoming().flatten() {
             let mut stream = stream;
@@ -737,6 +733,9 @@ fn start_dota2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
             let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else {
                 continue;
             };
+            if !gsi_allowed(&json) {
+                continue;
+            }
 
             let provider_id = json
                 .get("provider")
@@ -819,6 +818,7 @@ fn start_dota2_gsi_listener(app: AppHandle, cooldown_guard: CooldownGuard) {
 /// At startup: CS2 auto-clips on (once, like Medal), and Kuro's GSI config
 /// kept up to date in the game folder (official Valve integration, VAC-safe).
 pub fn ensure_cs2_gsi(app: &AppHandle) {
+    prepare_gsi(app);
     let edit = lock_settings();
     let mut settings = load_settings(app);
     if !settings.capture.cs2_auto_enabled_once {
@@ -829,6 +829,57 @@ pub fn ensure_cs2_gsi(app: &AppHandle) {
     drop(edit);
     if settings.capture.auto_clip_cs2_gsi {
         let _ = install_cs2_gsi_config();
+    }
+}
+
+/// Secret written in the games' config files and sent back with every event:
+/// a web page or another program can't make up kills.
+static GSI_TOKEN: OnceLock<String> = OnceLock::new();
+/// A config file just got its token: a game already open still sends none.
+static GSI_JUST_UPDATED: AtomicBool = AtomicBool::new(false);
+
+fn gsi_token() -> &'static str {
+    GSI_TOKEN.get_or_init(|| uuid::Uuid::new_v4().simple().to_string())
+}
+
+/// Reads the token (or makes it), then gives it to configs from older versions.
+/// Once: the callers wait for the first one.
+fn prepare_gsi(app: &AppHandle) {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| load_gsi_token(app));
+}
+
+fn load_gsi_token(app: &AppHandle) {
+    if let Ok(path) = app.path().app_config_dir().map(|d| d.join("gsi_token")) {
+        match fs::read_to_string(&path).ok().filter(|t| t.len() == 32) {
+            Some(token) => {
+                let _ = GSI_TOKEN.set(token);
+            }
+            None => {
+                let _ = fs::write(&path, gsi_token());
+            }
+        }
+    }
+    for (appid, folder, install) in [
+        ("730", "game/csgo/cfg", install_cs2_gsi_config as fn() -> Result<String, String>),
+        ("570", "game/dota/cfg/gamestate_integration", install_dota2_gsi_config),
+    ] {
+        let config = scan_steam_games()
+            .into_iter()
+            .find(|g| g.id == appid)
+            .and_then(|g| g.install_dir)
+            .map(|d| PathBuf::from(d).join(folder).join("gamestate_integration_steamlauncher.cfg"));
+        if config.and_then(|p| fs::read_to_string(p).ok()).is_some_and(|raw| !raw.contains(gsi_token())) {
+            GSI_JUST_UPDATED.store(true, Ordering::Relaxed);
+            let _ = install();
+        }
+    }
+}
+
+fn gsi_allowed(json: &serde_json::Value) -> bool {
+    match json["auth"]["token"].as_str() {
+        Some(token) => token == gsi_token(),
+        None => GSI_JUST_UPDATED.load(Ordering::Relaxed),
     }
 }
 
@@ -848,6 +899,10 @@ pub fn install_cs2_gsi_config() -> Result<String, String> {
     let content = r#""SteamLauncher Auto-Clip"
 {
     "uri" "http://127.0.0.1:47892"
+    "auth"
+    {
+        "token" "KURO_TOKEN"
+    }
     "timeout" "5.0"
     "buffer" "0.05"
     "throttle" "0.05"
@@ -864,7 +919,7 @@ pub fn install_cs2_gsi_config() -> Result<String, String> {
     }
 }
 "#;
-    fs::write(&cfg_path, content)
+    fs::write(&cfg_path, content.replace("KURO_TOKEN", gsi_token()))
         .map_err(|e| crate::tr!("Impossible d'écrire la config GSI: {e}", "Couldn't write the GSI config: {e}"))?;
     Ok(cfg_path.to_string_lossy().to_string())
 }
@@ -888,6 +943,10 @@ pub fn install_dota2_gsi_config() -> Result<String, String> {
     let content = r#""SteamLauncher Dota 2 Auto-Clip"
 {
     "uri" "http://127.0.0.1:47893"
+    "auth"
+    {
+        "token" "KURO_TOKEN"
+    }
     "timeout" "5.0"
     "buffer" "0.1"
     "throttle" "0.5"
@@ -900,7 +959,7 @@ pub fn install_dota2_gsi_config() -> Result<String, String> {
     }
 }
 "#;
-    fs::write(&cfg_path, content)
+    fs::write(&cfg_path, content.replace("KURO_TOKEN", gsi_token()))
         .map_err(|e| crate::tr!("Impossible d'écrire la config GSI Dota 2: {e}", "Couldn't write the Dota 2 GSI config: {e}"))?;
     Ok(cfg_path.to_string_lossy().to_string())
 }
@@ -1153,6 +1212,7 @@ fn reconcile_valorant_match(app: &AppHandle) {
 
     let clips = std::mem::take(&mut *VALORANT_LIVE_CLIPS.lock().unwrap_or_else(|e| e.into_inner()));
     let (mut removed, mut renamed, mut added) = (0, 0, 0);
+    let mut checked: Vec<String> = Vec::new();
     let mut kept: Vec<(String, SystemTime, SystemTime)> = Vec::new();
     for (path, from, until) in clips {
         let real = kills.iter().any(|k| *k + Duration::from_secs(2) >= from && *k <= until + Duration::from_secs(2));
@@ -1175,6 +1235,7 @@ fn reconcile_valorant_match(app: &AppHandle) {
                 crate::capture::set_clip_label(app, path, &label);
                 let exact: Vec<SystemTime> = kills.iter().filter(|k| **k >= first && **k <= last).copied().collect();
                 crate::capture::set_event_markers(app, path, "Kill", &exact);
+                checked.push(path.clone());
                 renamed += 1;
                 continue;
             }
@@ -1192,6 +1253,14 @@ fn reconcile_valorant_match(app: &AppHandle) {
                     removed += 1;
                 }
             }
+        }
+    }
+    // Clips with fewer kills than were read live: only the real ones stay marked.
+    for (path, from, until) in kept.iter().filter(|(p, _, _)| !checked.contains(p)) {
+        let exact: Vec<SystemTime> = kills.iter().filter(|k| *k >= from && *k <= until).copied().collect();
+        if !exact.is_empty() {
+            crate::capture::set_clip_label(app, path, &kill_chain_label(exact.len() as u64));
+            crate::capture::set_event_markers(app, path, "Kill", &exact);
         }
     }
     let line = format!(
@@ -1239,6 +1308,9 @@ fn follow_valorant_log(tail: &mut crate::valorant::LogTail) {
         }
     }
 }
+
+/// How long the replay stays on once no game runs.
+const REPLAY_AFTER_GAME: Duration = Duration::from_secs(180);
 
 /// Replay buffer length wanted by the game being played (0 = the usual).
 fn ensure_buffer_override(app: &AppHandle, secs: u32, current: &mut u32) {
@@ -1299,6 +1371,8 @@ struct Seen {
     game: String,
     /// When it was on screen.
     at: SystemTime,
+    /// Overwatch: the players named on the elimination plates.
+    hud_victims: Vec<String>,
     /// VALORANT kill feed: the player's victims (None when not read).
     feed_victims: Option<Vec<String>>,
     hud_texts: Vec<String>,
@@ -1347,7 +1421,7 @@ impl Detector {
     fn process(&mut self, app: &AppHandle, cooldown_guard: &CooldownGuard, seen: Seen) -> (u32, Option<String>) {
         let is_overwatch = ocr::has_elimination_popups(&seen.game);
         let mut trigger: Option<String> = None;
-        let mut hud_victims: Vec<String> = Vec::new();
+        let mut hud_victims: Vec<String> = seen.hud_victims.clone();
         for txt in &seen.hud_texts {
             if is_overwatch {
                 hud_victims.extend(ocr::elimination_victims(txt));
@@ -1420,6 +1494,8 @@ impl Detector {
                 crate::capture::add_event_marker(app, "Elimination", seen.at);
             }
             self.popup_game = seen.game.clone();
+            // Assists count as eliminations there: kills far apart are not one feat.
+            self.ow_streak.gap = seen.game.to_ascii_lowercase().contains("overwatch").then_some(Duration::from_secs(12));
             self.ow_streak.add_kills(new, seen.at, now);
             match trigger.as_deref() {
                 // Play of the Game, a won match: their own clip.
@@ -1453,6 +1529,8 @@ struct ProbeState {
     player: Option<(String, Option<String>, Instant)>,
     prev_feed: Option<crate::screen_probe::Gray>,
     last_hud: Option<Instant>,
+    /// Overwatch: a replay or an end screen shows, nothing on it is the player's.
+    not_playing_until: Option<Instant>,
 }
 
 impl ProbeState {
@@ -1517,6 +1595,40 @@ impl ProbeState {
             }
         }
 
+        // Overwatch: the plates naming the player's eliminations, unless the
+        // screen shows a Play of the Game (often someone else's) or the end of the match.
+        if game.to_ascii_lowercase().contains("overwatch") {
+            if self.last_hud.is_some_and(|t| t.elapsed() < Duration::from_millis(700)) {
+                return None;
+            }
+            self.last_hud = Some(Instant::now());
+            let roi = |(x, y, w, h): (f32, f32, f32, f32)| crate::screen_probe::Roi { x, y, w, h };
+            let mut plates = Vec::new();
+            if let Ok(Some(top)) = probe.read(roi(ocr::OVERWATCH_TOP)) {
+                self.last_frame = Some(Instant::now());
+                let text = ocr::ocr_gray_text(&contrast_gray(&top, true)).unwrap_or_default();
+                if ocr::overwatch_not_playing(&text) {
+                    // Held a little: one unreadable picture must not let a kill in.
+                    self.not_playing_until = Some(Instant::now() + Duration::from_secs(4));
+                }
+            }
+            if self.not_playing_until.is_none_or(|t| Instant::now() >= t) {
+                if let Ok(Some(img)) = probe.read(roi(ocr::OVERWATCH_PLATES)) {
+                    plates = ocr::overwatch_plates(&img);
+                }
+            }
+            PROBE_HEALTHY.store(self.last_frame.is_some_and(|t| t.elapsed() < Duration::from_secs(5)), Ordering::SeqCst);
+            return (!plates.is_empty()).then(|| Seen {
+                game: game.to_string(),
+                at: now_sys,
+                feed_victims,
+                hud_texts: Vec::new(),
+                hud_victims: plates,
+                cooldown_secs,
+                feed_text,
+            });
+        }
+
         // Banners and pop-ups: often enough to catch a 2-3 s banner, at half size.
         let hud_every = if ocr::has_elimination_popups(game) { 700 } else { 1500 };
         let mut hud_texts = Vec::new();
@@ -1533,7 +1645,7 @@ impl ProbeState {
         if feed_victims.is_none() && hud_texts.is_empty() {
             return None;
         }
-        Some(Seen { game: game.to_string(), at: now_sys, feed_victims, hud_texts, cooldown_secs, feed_text })
+        Some(Seen { game: game.to_string(), at: now_sys, feed_victims, hud_texts, hud_victims: Vec::new(), cooldown_secs, feed_text })
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -1622,6 +1734,7 @@ fn spawn_ocr_worker(app: AppHandle, cooldown_guard: CooldownGuard) -> SyncSender
                 at: job.segment_time,
                 feed_victims,
                 hud_texts,
+                hud_victims: Vec::new(),
                 cooldown_secs: job.cooldown_secs,
                 feed_text: String::new(),
             };
@@ -1652,12 +1765,39 @@ struct FortniteWatcher {
     processed: HashSet<PathBuf>,
 }
 
+/// Once the game is closed, its last clips are still being saved (Fortnite:
+/// from the replay file it closes on the way out).
+const REEL_DELAY: Duration = Duration::from_secs(40);
+
+/// Waits for the end of a gaming session to make its reel.
+#[derive(Default)]
+struct ReelWatcher {
+    since: Option<SystemTime>,
+    ended_at: Option<Instant>,
+}
+
+impl ReelWatcher {
+    fn tick(&mut self, app: &AppHandle, enabled: bool, running: bool) {
+        if running {
+            self.since.get_or_insert_with(SystemTime::now);
+            self.ended_at = None;
+        } else if let Some(since) = self.since {
+            if self.ended_at.get_or_insert_with(Instant::now).elapsed() >= REEL_DELAY {
+                *self = Self::default();
+                if enabled {
+                    crate::reel::create_after_session(app, since);
+                }
+            }
+        }
+    }
+}
+
 const FORTNITE_BUFFER_SECS: u32 = 30 * 60;
 
 impl FortniteWatcher {
     fn tick(&mut self, app: &AppHandle, running: bool) {
         let settings = load_settings(app);
-        let enabled = settings.capture.auto_clip_fortnite && auto_clips_allowed(&settings);
+        let enabled = settings.capture.auto_clip_fortnite;
         if running && enabled && self.session_start.is_none() {
             self.session_start = Some(SystemTime::now());
             self.ended_at = None;
@@ -1702,10 +1842,18 @@ impl FortniteWatcher {
             if m.live {
                 continue;
             }
-            let match_start = modified - Duration::from_millis(m.length_ms as u64);
-            for k in &m.kills {
-                let label = if k.knocked { "Knock" } else { "Elimination" };
-                crate::capture::add_event_marker(app, label, match_start + Duration::from_millis(k.at_ms as u64));
+            // The file is created when the match starts, but closed up to 40 s
+            // after the last recorded moment: counting back from its end put
+            // the clips that much too late.
+            let match_start = e
+                .metadata()
+                .and_then(|m| m.created())
+                .ok()
+                .filter(|t| *t < modified)
+                .unwrap_or(modified - Duration::from_millis(m.length_ms as u64));
+            // At the shot, not when a downed player bleeds out.
+            for (_, shot) in crate::fortnite::shots(&m) {
+                crate::capture::add_event_marker(app, "Elimination", match_start + Duration::from_millis(shot.at_ms as u64));
             }
             for h in crate::fortnite::highlights(&m, single) {
                 let from = match_start + Duration::from_millis(h.first_ms as u64) - Duration::from_secs(10);
@@ -1713,40 +1861,6 @@ impl FortniteWatcher {
                 save_auto_clip_now(app, "Fortnite".to_string(), h.label, Some(from), Some(until));
             }
         }
-    }
-}
-
-/// Launchers that can be closed once their game runs without harming it:
-/// Blizzard offers it itself, GOG games are DRM-free, HoYoverse games and Game
-/// Pass titles (Gaming Services) run on their own. Steam, Epic (cloud saves
-/// after the game), EA, Ubisoft, Rockstar and Riot (DRM, anti-cheat) never.
-const CLOSABLE_LAUNCHERS: &[(&str, &str, &[&str])] = &[
-    ("battlenet", "Battle.net", &["battle.net.exe"]),
-    ("gog", "GOG Galaxy", &["galaxyclient.exe"]),
-    ("hoyo", "HoYoPlay", &["hyp.exe", "hoyoplay.exe"]),
-    ("xbox", "Xbox", &["xboxpcapp.exe"]),
-];
-
-/// Closes the launcher of `source` (its own processes only, never the game's).
-fn close_launcher_of(source: &str, game_pids: &[u32]) {
-    let Some((_, label, names)) = CLOSABLE_LAUNCHERS.iter().find(|(s, _, _)| *s == source) else { return };
-    let targets: Vec<u32> = crate::proc_scan::processes()
-        .iter()
-        .filter(|p| names.contains(&p.name.as_str()) && !game_pids.contains(&p.pid))
-        .map(|p| p.pid)
-        .collect();
-    if targets.is_empty() {
-        return;
-    }
-    let pids: Vec<sysinfo::Pid> = targets.iter().map(|p| sysinfo::Pid::from_u32(*p)).collect();
-    let mut sys = System::new();
-    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, ProcessRefreshKind::nothing());
-    let closed = pids.iter().filter(|pid| sys.process(**pid).is_some_and(|p| p.kill())).count();
-    if closed > 0 {
-        record_engine_event(crate::tr!(
-            "{label} fermé pendant la partie (mémoire libérée)",
-            "{label} closed while you play (memory freed)"
-        ));
     }
 }
 
@@ -1763,7 +1877,7 @@ impl MinecraftWatcher {
     fn tick(&mut self, app: &AppHandle, cooldown_guard: &CooldownGuard, cooldown_secs: u64, game_running: bool) {
         let settings = load_settings(app);
         let capture = settings.capture.clone();
-        if !game_running || !capture.auto_clip_achievements || !auto_clips_allowed(&settings) {
+        if !game_running || !capture.auto_clip_achievements {
             self.log = None;
             return;
         }
@@ -1903,6 +2017,11 @@ struct ActiveGame<'a> {
     on_status: bool,
 }
 
+/// Something else than tools runs. Not in the library: a game.
+fn a_game_runs(running_ids: &[String], games: &[Game]) -> bool {
+    running_ids.iter().any(|id| !games.iter().any(|g| &g.id == id && crate::discord_rpc::is_tool(g)))
+}
+
 /// Picks the active game: the last one started that isn't hidden from the
 /// Discord status, so a crosshair tool opened first never stands for the game.
 fn pick_active_game<'a>(
@@ -1967,10 +2086,9 @@ pub fn start_background_watcher(app: AppHandle) {
     let ocr_tx = spawn_ocr_worker(app.clone(), Arc::clone(&cooldown_guard));
 
     std::thread::spawn(move || {
-        let mut active_secs: HashMap<String, u64> = HashMap::new();
+        let mut active_ms: HashMap<String, u64> = HashMap::new();
         let mut game_started_at: HashMap<String, Instant> = HashMap::new();
         // Games whose launcher was already closed (or left alone) this session.
-        let mut launcher_checked: HashSet<String> = HashSet::new();
         let mut active_non_steam_sessions: HashMap<String, (u64, String, String, String)> =
             HashMap::new();
         let mut stat_mtimes: HashMap<String, SystemTime> = HashMap::new();
@@ -1994,10 +2112,20 @@ pub fn start_background_watcher(app: AppHandle) {
         let mut minecraft = MinecraftWatcher::default();
         let mut valorant_log: Option<crate::valorant::LogTail> = None;
         let mut buffer_override = 0u32;
+        let mut reel = ReelWatcher::default();
         let mut replay_retry_at: Option<Instant> = None;
+        let mut last_playing: Option<Instant> = None;
+        let mut sound_alerted = false;
+        let mut last_turn = Instant::now();
+        #[cfg_attr(not(target_os = "windows"), allow(unused_assignments, unused_variables, unused_mut))]
+        let mut admin_alerted = false;
 
         loop {
             std::thread::sleep(Duration::from_secs(5));
+            // The time since the last turn, not always 5 s: a turn's own work adds
+            // up. Capped: a PC back from sleep wasn't playing meanwhile.
+            let turn_ms = last_turn.elapsed().min(Duration::from_secs(30)).as_millis() as u64;
+            last_turn = Instant::now();
             loops += 1;
 
             // A game installed or removed while Kuro is open: refresh the library.
@@ -2011,7 +2139,17 @@ pub fn start_background_watcher(app: AppHandle) {
 
             let (running_ids, running_pids) = collect_running_games_and_pids(&app);
             let external_game = detect_active_external_game();
-            let any_game_running = !running_ids.is_empty() || external_game.is_some();
+            if !running_ids.is_empty() {
+                // Refresh cached games at most every 60s
+                let cache_stale = cached_games_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
+                if cache_stale || cached_games.is_empty() {
+                    cached_games = get_games_cached(&app);
+                    cached_games_at = Some(Instant::now());
+                }
+            }
+            // A crosshair or a wallpaper left open all day isn't a game being
+            // played: its time counts, but no boost and no recording.
+            let any_game_running = external_game.is_some() || a_game_runs(&running_ids, &cached_games);
             let fortnite_running = external_game.as_deref().is_some_and(|n| n.to_ascii_lowercase().contains("fortnite"))
                 || running_ids
                     .iter()
@@ -2037,7 +2175,7 @@ pub fn start_background_watcher(app: AppHandle) {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .take_if(|t| t.elapsed() >= Duration::from_secs(20));
-            if due.is_some() && auto_clips_allowed(&load_settings(&app)) {
+            if due.is_some() {
                 let app = app.clone();
                 std::thread::spawn(move || reconcile_valorant_match(&app));
             }
@@ -2045,7 +2183,7 @@ pub fn start_background_watcher(app: AppHandle) {
             // whole round fits (a round's ACE is one clip, like Medal's).
             let wanted_buffer = if fortnite.wants_long_buffer() {
                 FORTNITE_BUFFER_SECS
-            } else if valorant_running && auto_clips_allowed(&load_settings(&app)) {
+            } else if valorant_running {
                 // The whole match: Riot's record cuts the rounds live detection missed.
                 2400
             } else if running_ids.iter().any(|id| id == "730") {
@@ -2059,16 +2197,28 @@ pub fn start_background_watcher(app: AppHandle) {
             let cooldown_secs = settings.capture.auto_clip_cooldown_secs.max(10) as u64;
             minecraft.tick(&app, &cooldown_guard, cooldown_secs, any_game_running);
 
-            // 1. Replay (unless turned off): make sure it runs, with sound, while a game does.
+            // 1. Replay (unless turned off): runs, with sound, while a game does.
+            let playing = any_game_running || (settings.capture.clips_enabled && optimizer::fullscreen_game_in_front());
+            if playing {
+                last_playing = Some(Instant::now());
+            }
+            #[cfg(target_os = "windows")]
+            crate::game_keys::set_playing(&app, playing);
             if settings.capture.clips_enabled {
-                let status = get_replay_status(&app);
-                // Started on a silent desktop, the replay falls back to video only
-                // (loopback audio sends nothing until something plays). A game
-                // always has an audio stream: restart once it runs to get its sound.
+                let mut status = get_replay_status(&app);
+                let on_desktop = settings.capture.record_without_game || crate::capture::wanted_without_game();
+                // Kept a while after the game: its last moments can still be
+                // clipped, and a game that restarts finds it running.
+                let keep = on_desktop
+                    || wanted_buffer > 0
+                    || last_playing.is_some_and(|t| t.elapsed() < REPLAY_AFTER_GAME);
+                if status.active && !keep {
+                    status = crate::capture::stop_replay_buffer(&app);
+                    let _ = app.emit("replay-status-changed", status.clone());
+                }
+                // The sound could not be opened: try again while the game runs.
                 if any_game_running
-                    && status.active
-                    && !status.audio_active
-                    && !settings.capture.audio_device.eq_ignore_ascii_case("none")
+                    && status.audio_missing
                     && audio_retries < 3
                     && last_audio_retry.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
                 {
@@ -2078,7 +2228,33 @@ pub fn start_background_watcher(app: AppHandle) {
                     let _ = start_replay_buffer(&app);
                     let _ = app.emit("replay-status-changed", get_replay_status(&app));
                 }
-                if any_game_running && !status.active && replay_retry_at.is_none_or(|t| Instant::now() >= t) {
+                #[cfg(target_os = "windows")]
+                if any_game_running {
+                    if !admin_alerted && crate::game_keys::blocked_by_admin_game() {
+                        admin_alerted = true;
+                        crate::overlay::show_overlay_notification(
+                            &app,
+                            "warning",
+                            crate::tr!("Raccourcis bloqués", "Shortcuts blocked"),
+                            crate::tr!(
+                                "Ce jeu tourne en administrateur : Windows lui réserve le clavier",
+                                "This game runs as administrator: Windows keeps the keyboard to it"
+                            ),
+                        );
+                    }
+                }
+                #[cfg(target_os = "windows")]
+                crate::capture::follow_game_window(&app, any_game_running, on_desktop);
+                if any_game_running && status.audio_missing && audio_retries >= 3 && !sound_alerted {
+                    sound_alerted = true;
+                    crate::overlay::show_overlay_notification(
+                        &app,
+                        "warning",
+                        crate::tr!("Clips sans son", "Clips without sound"),
+                        crate::tr!("Ouvre la page Clips pour tester", "Open the Clips page to test"),
+                    );
+                }
+                if (playing || on_desktop) && !status.active && replay_retry_at.is_none_or(|t| Instant::now() >= t) {
                     if start_replay_buffer(&app).is_ok() {
                         replay_failures = 0;
                         replay_retry_at = None;
@@ -2094,6 +2270,16 @@ pub fn start_background_watcher(app: AppHandle) {
                 }
             }
 
+            // Before the turn is cut short below: these wait for the game to end.
+            reel.tick(&app, settings.capture.clips_enabled && settings.capture.reel_auto, any_game_running);
+            #[cfg(target_os = "windows")]
+            crate::nvidia::tick(any_game_running);
+            crate::launcher_close::tick(
+                settings.close_launcher_after_launch,
+                &settings.launchers_kept_open,
+                any_game_running,
+            );
+
             if !any_game_running {
                 if was_game_running {
                     // The real-time loop re-boosts on its own if another fullscreen game is up.
@@ -2107,6 +2293,14 @@ pub fn start_background_watcher(app: AppHandle) {
                     }
                     valorant_state = None;
                     audio_retries = 0;
+                    sound_alerted = false;
+                    admin_alerted = false;
+                }
+            }
+            if !any_game_running && running_ids.is_empty() {
+                // Only tools were left.
+                if let Some(s) = session.take() {
+                    end_session(&app, s, false);
                 }
                 set_active_game_telemetry(None);
                 crate::focus_log::clear();
@@ -2116,7 +2310,7 @@ pub fn start_background_watcher(app: AppHandle) {
                     crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
                     None,
                 );
-                active_secs.clear();
+                active_ms.clear();
                 game_started_at.clear();
                 active_non_steam_sessions.clear();
                 stat_mtimes.clear();
@@ -2125,20 +2319,11 @@ pub fn start_background_watcher(app: AppHandle) {
                 lol_active_player = None;
                 continue;
             }
-            if !was_game_running {
+            if any_game_running && !was_game_running {
                 optimizer::set_launcher_in_background(true);
                 crate::webview_mem::set_low_memory(&app, true);
             }
-            was_game_running = true;
-
-            // Refresh cached games at most every 60s
-            let cache_stale = cached_games_at
-                .map(|t| t.elapsed() >= Duration::from_secs(60))
-                .unwrap_or(true);
-            if cache_stale || cached_games.is_empty() {
-                cached_games = get_games_cached(&app);
-                cached_games_at = Some(Instant::now());
-            }
+            was_game_running = any_game_running;
 
             let active = pick_active_game(&running_ids, &cached_games, external_game.as_deref(), &game_started_at, &settings);
             let active_on_status = active.on_status;
@@ -2187,15 +2372,17 @@ pub fn start_background_watcher(app: AppHandle) {
                 }
             }
 
-            set_active_game_telemetry(active_game_name.clone());
+            set_active_game_telemetry(active_game_name.clone().filter(|_| any_game_running));
             crate::discord_rpc::sync_discord_presence(
                 settings.discord_rpc_enabled,
                 crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID,
                 active_game_name.as_deref().filter(|_| active_on_status),
             );
-            if let Some(effective_boost) =
-                optimizer::resolve_effective_boost_settings(&settings.boost, active_override)
+            if let Some(mut effective_boost) =
+                optimizer::resolve_effective_boost_settings(&settings.boost, active_override).filter(|_| any_game_running)
             {
+                effective_boost.adjust_game =
+                    active_game_obj.is_some_and(|g| settings.adjusted_games.contains(&g.id));
                 if let Some(ref gname) = active_game_name {
                     optimizer::maintain_boost_for_running_game(
                         &effective_boost,
@@ -2231,10 +2418,10 @@ pub fn start_background_watcher(app: AppHandle) {
                         .insert(id.clone(), (now_secs, gname, loc_date, loc_hhmm));
                 }
 
-                let entry = active_secs.entry(id.clone()).or_insert(0);
-                *entry += 5;
-                if *entry >= 60 {
-                    *entry -= 60;
+                let entry = active_ms.entry(id.clone()).or_insert(0);
+                *entry += turn_ms;
+                if *entry >= 60_000 {
+                    *entry -= 60_000;
                     let today = today_ymd();
                     let day_map = settings
                         .game_daily_playtime
@@ -2290,22 +2477,9 @@ pub fn start_background_watcher(app: AppHandle) {
             if dirty {
                 let _ = app.emit("playtime-updated", ());
             }
-            active_secs.retain(|id, _| running_ids.contains(id));
+            active_ms.retain(|id, _| running_ids.contains(id));
             game_started_at.retain(|id, _| running_ids.contains(id));
 
-            // "Close the launcher once the game is running": 45 s in, when it
-            // can't hurt the game (see CLOSABLE_LAUNCHERS).
-            launcher_checked.retain(|id| running_ids.contains(id));
-            if settings.close_launcher_after_launch {
-                for id in &running_ids {
-                    if launcher_checked.contains(id) || game_started_at.get(id).is_none_or(|t| t.elapsed() < Duration::from_secs(45)) {
-                        continue;
-                    }
-                    launcher_checked.insert(id.clone());
-                    let source = cached_games.iter().find(|g| &g.id == id).map(|g| g.source.clone()).unwrap_or_default();
-                    close_launcher_of(&source, &running_pids);
-                }
-            }
             active_non_steam_sessions.retain(|id, _| running_ids.contains(id));
 
             let replay_active = get_replay_status(&app).active;
@@ -2416,14 +2590,13 @@ pub fn start_background_watcher(app: AppHandle) {
             // 5. Out-of-Band WinRT OCR Highlight Scanner queued to dedicated worker thread
             // Native screen probe (5 reads per second) while the game is focused
             // and in a match; recorded segments only when it can't read the screen.
-            let auto_clips = auto_clips_allowed(&settings);
-            let probe_target = if settings.capture.auto_clip_ocr && auto_clips && game_focused && in_match {
+            let probe_target = if settings.capture.auto_clip_ocr && game_focused && in_match {
                 active_game_name.clone().map(|g| (g, cooldown_secs))
             } else {
                 None
             };
             *PROBE_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = probe_target;
-            if settings.capture.auto_clip_ocr && auto_clips && game_focused && in_match && !PROBE_HEALTHY.load(Ordering::SeqCst) {
+            if settings.capture.auto_clip_ocr && game_focused && in_match && !PROBE_HEALTHY.load(Ordering::SeqCst) {
                 if let (Some(gname), Ok(buf_dir)) = (active_game_name.clone(), buffer_dir(&app)) {
                     let ocr_tmp_dir = buf_dir.join(".ocr");
                     if let Ok(entries) = fs::read_dir(&buf_dir) {
@@ -2516,6 +2689,9 @@ mod tests {
         assert_eq!(pick(&["20", "10"], None, &settings), named("Real Game", true));
         // Only the tool: still tracked, not on the status.
         assert_eq!(pick(&["1366800"], None, &settings), named("Crosshair X", false));
+        // No boost and no recording for it.
+        assert!(!a_game_runs(&ids(&["1366800"]), &games) && !a_game_runs(&[], &games));
+        assert!(a_game_runs(&ids(&["1366800", "10"]), &games) && a_game_runs(&ids(&["unknown"]), &games));
         // A game known by its process only wins over the tool.
         assert_eq!(pick(&["1366800"], Some("Overwatch 2"), &settings), named("Overwatch 2", true));
         assert_eq!(pick(&[], None, &settings), (None, false));

@@ -13,6 +13,7 @@ import type {
   LauncherPreferences,
   PlaytimeAnalytics,
   ProfileCustomization,
+  LaunchStage,
   ReplayStatus,
   SteamSocialData,
   ViewMode,
@@ -25,6 +26,8 @@ import { useAppHistory } from "./lib/appHistory";
 import { ESCAPE_LAYER, useEscape } from "./lib/escape";
 import { installSmoothWheelScroll } from "./lib/smoothScroll";
 import { HeroBackdrop } from "./components/HeroBackdrop";
+import { KuroLoader } from "./components/KuroLoader";
+import { LaunchScreen } from "./components/LaunchScreen";
 import { HeroDetails } from "./components/HeroDetails";
 import { HomeShelf } from "./components/HomeShelf";
 import { isHiddenFromHome, sortForHome, type HomeSort } from "./lib/homeVisibility";
@@ -35,11 +38,16 @@ import { ClassicLeftDock } from "./components/classic/ClassicLeftDock";
 import { ClassicQuickGames } from "./components/classic/ClassicQuickGames";
 import { ClassicFriendsDock } from "./components/classic/ClassicFriendsDock";
 import { loadUiDesign, saveUiDesign, type UiDesign } from "./lib/uiDesign";
-import { TopBar, type DownloadProgress } from "./components/TopBar";
+import { TopBar } from "./components/TopBar";
 import type { SettingsTab } from "./components/SettingsView";
-import { BrandLogo } from "./components/BrandLogo";
 import { Download, X } from "./components/icons";
-import { Toast, toastKind, UNDO_MS, type ToastMessage } from "./components/Toast";
+import { UNDO_MS } from "./components/Toast";
+import { ToastHost } from "./stores/ToastHost";
+import { useToastStore } from "./stores/toastStore";
+import { useReplayStore } from "./stores/replayStore";
+import { useDownloadStore } from "./stores/liveStores";
+import { WithDownload } from "./stores/connectors";
+import { memoStable } from "./stores/memoStable";
 import { dlog, watchFrames } from "./lib/debug";
 import { refreshPlatformInfo } from "./lib/platformInfo";
 import { DevThemeProvider, useDevThemeController } from "./themes/DevThemeContext";
@@ -51,6 +59,9 @@ import { PluginTabView } from "./plugins/PluginTabView";
 
 /** `--accent` (r g b) per palette: the colour of selected pills, tabs and chips. */
 /** Polled data that didn't change keeps its old object: no re-render. */
+// The same empty list each time: a new one would re-render the library.
+const NO_COLLECTIONS: GameCollection[] = [];
+const NO_GAMES: Game[] = [];
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 const ACCENT_RGB: Record<string, string> = {
@@ -76,11 +87,11 @@ const EMPTY_IMAGES: Record<string, string> = {};
 const loadSettingsView = () => import("./components/SettingsView");
 const loadCapturesView = () => import("./components/CapturesView");
 const SettingsView = lazy(() => loadSettingsView().then((m) => ({ default: m.SettingsView })));
-const CapturesView = lazy(() => loadCapturesView().then((m) => ({ default: m.CapturesView })));
+const CapturesView = lazy(() => loadCapturesView().then((m) => ({ default: memoStable(m.CapturesView) })));
 // Library and game pages: not needed for the first frame either.
 const loadLibraryGrid = () => import("./components/LibraryGrid");
 const loadGameDetails = () => import("./components/GameDetailsView");
-const LibraryGrid = lazy(() => loadLibraryGrid().then((m) => ({ default: m.LibraryGrid })));
+const LibraryGrid = lazy(() => loadLibraryGrid().then((m) => ({ default: memoStable(m.LibraryGrid) })));
 const GameDetailsView = lazy(() => loadGameDetails().then((m) => ({ default: m.GameDetailsView })));
 const ClassicHome = lazy(() => import("./components/classic/ClassicHome").then((m) => ({ default: m.ClassicHome })));
 const CatalogView = lazy(() => import("./components/CatalogView").then((m) => ({ default: m.CatalogView })));
@@ -93,9 +104,7 @@ export default function App() {
   const [bigScreen, setBigScreen] = useState(false);
   const [detailsGameId, setDetailsGameIdNow] = useState<string | null>(null);
   const setDetailsGameId = useCallback((next: React.SetStateAction<typeof detailsGameId>) => startTransition(() => setDetailsGameIdNow(next)), []);
-  const [download, setDownload] = useState<DownloadProgress | null>(null);
-  const activeDownloads = download?.count ?? 0;
-  const downloading = download !== null;
+  const downloading = useDownloadStore((s) => s.download !== null);
   // Ring on the downloads button: a light check while Kuro is visible, more
   // often once something is downloading.
   useEffect(() => {
@@ -108,7 +117,7 @@ export default function App() {
           const total = busy.reduce((n, d) => n + d.bytes_total, 0);
           const done = busy.reduce((n, d) => n + Math.min(d.bytes_done, d.bytes_total), 0);
           const next = busy.length > 0 ? { count: busy.length, percent: total > 0 ? (done / total) * 100 : 0 } : null;
-          setDownload((prev) => (sameJson(prev, next) ? prev : next));
+          useDownloadStore.getState().set(next);
         })
         .catch(() => {});
     };
@@ -184,8 +193,7 @@ export default function App() {
       quality: "medium",
       resolution: "native",
       include_cursor: true,
-      auto_start_replay: false,
-      auto_record_on_game: true,
+      record_without_game: false,
       auto_clip_achievements: true,
       auto_clip_cs2_gsi: false,
       auto_clip_dota2_gsi: false,
@@ -243,28 +251,12 @@ export default function App() {
   const [launching, setLaunching] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [justLaunched, setJustLaunched] = useState(false);
+  const [launchStage, setLaunchStage] = useState<LaunchStage | null>(null);
   const [themeLaunch, setThemeLaunch] = useState<ThemeLaunch | null>(null);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [bootMessage, setBootMessage] = useState("");
   const [captures, setCaptures] = useState<CaptureItem[]>([]);
-  const [replayStatus, setReplayStatus] = useState<ReplayStatus>({
-    active: false,
-    encoder: "",
-    ffmpeg_available: true,
-    replay_duration: 30,
-    fps: 60,
-    clip_hotkey: "F9",
-    screenshot_hotkey: "F8",
-    bookmark_hotkey: "F10",
-    buffered_secs: 0,
-    audio_active: false,
-    mic_active: false,
-    audio_device: "",
-    active_game: null,
-    last_error: null,
-    last_event: null,
-  });
+  const setReplayStatus = useReplayStore((s) => s.set);
   const [togglingReplay, setTogglingReplay] = useState(false);
   const [savingClip, setSavingClip] = useState(false);
   const [takingScreen, setTakingScreen] = useState(false);
@@ -300,16 +292,7 @@ export default function App() {
     [lang]
   );
 
-  const showToast = useCallback((message: string, action?: ToastMessage["action"]) => {
-    const kind = toastKind(message);
-    // Errors stay a bit longer: they usually need reading.
-    const durationMs = action ? UNDO_MS : kind === "error" ? Math.max(5500, message.length * 60) : Math.min(6000, 2800 + message.length * 25);
-    const id = Date.now() + Math.random();
-    setToast({ id, text: message, kind, durationMs, action });
-    setTimeout(() => {
-      setToast((prev) => (prev?.id === id ? null : prev));
-    }, durationMs);
-  }, []);
+  const showToast = useToastStore((s) => s.show);
 
   // Changes to the settings go through here: shown at once, sent one after the
   // other, and only the answer to the last one is kept. Otherwise two quick
@@ -537,6 +520,9 @@ export default function App() {
     });
 
     // A game that Kuro asked a launcher to start never showed up.
+    const unlistenLaunchStage = listen<LaunchStage>("launch-stage", (event) =>
+      setLaunchStage(event.payload.phase === "done" ? null : event.payload)
+    );
     const unlistenLaunchProblem = listen<string>("launch-problem", (event) => showToast(event.payload));
 
     // Clipping toggled from the tray menu.
@@ -583,6 +569,7 @@ export default function App() {
       void unlistenReplay.then((fn) => fn());
       void unlistenCaptureSettings.then((fn) => fn());
       void unlistenThumbs.then((fn) => fn());
+      void unlistenLaunchStage.then((fn) => fn());
       void unlistenLaunchProblem.then((fn) => fn());
     };
   }, [showToast, loadLibrary]);
@@ -621,7 +608,7 @@ export default function App() {
         .getReplayStatus()
         .then((st) => {
           dlog("captures", "status poll", { active: st.active, buffered: st.buffered_secs, event: st.last_event });
-          setReplayStatus((prev) => (sameJson(prev, st) ? prev : st));
+          setReplayStatus(st);
         })
         .catch((e) => dlog("captures", "status poll failed", e));
     };
@@ -848,7 +835,8 @@ export default function App() {
       setTimeout(() => void loadRunningGames(), 1500);
       const updatedSettings = await api.getSettings();
       setSettings(updatedSettings);
-      if (updatedSettings.minimize_on_launch) {
+      // With the launch screen, Kuro minimizes itself once the game is there.
+      if (updatedSettings.minimize_on_launch && updatedSettings.launch_screen === false) {
         void getCurrentWindow().minimize();
       }
     } catch (err) {
@@ -963,8 +951,10 @@ export default function App() {
       hover_select: patch.hover_select ?? now.hover_select ?? false,
       minimize_on_launch:
         patch.minimize_on_launch ?? now.minimize_on_launch ?? false,
+      launch_screen: patch.launch_screen ?? now.launch_screen ?? true,
       close_to_tray: patch.close_to_tray ?? now.close_to_tray ?? true,
       close_launcher_after_launch: patch.close_launcher_after_launch ?? now.close_launcher_after_launch ?? false,
+      launchers_kept_open: patch.launchers_kept_open ?? now.launchers_kept_open ?? [],
       usage_stats: patch.usage_stats ?? now.usage_stats ?? true,
       process_poll_secs: patch.process_poll_secs ?? now.process_poll_secs ?? 3,
       language: patch.language ?? now.language ?? detectSystemLanguage(),
@@ -1150,6 +1140,7 @@ export default function App() {
 
   const handleToggleReplay = async () => {
     setTogglingReplay(true);
+    const replayStatus = useReplayStore.getState().status;
     try {
       // Turned off in Settings: switching it back on goes through the setting.
       if (!replayStatus.active && settings.capture.clips_enabled === false) {
@@ -1603,6 +1594,7 @@ export default function App() {
   const ThemeNav = devTheme.theme?.components?.NavBar ?? NavBar;
   const ThemeHome = devTheme.theme?.components?.Home;
   const ThemeLibrary = devTheme.theme?.components?.Library;
+  const launchedGame = launchStage ? games.find((g) => g.id === launchStage.id) : undefined;
   const ThemeLaunchOverlay = devTheme.theme?.components?.LaunchOverlay;
   const ThemeOverlay = devTheme.theme?.components?.Overlay;
   const pluginTabs = usePluginRegistry().tabs;
@@ -1751,16 +1743,20 @@ export default function App() {
         {/* Left Navigation Dock */}
         {classic ? (
           <>
-            <ClassicLeftDock
-              activeView={viewMode}
-              activeDownloads={activeDownloads}
-              onSelectView={(mode) => {
-                setDetailsGameId(null);
-                if (mode === "library") setLibraryFilter("all");
-                if (mode === "settings") setSettingsTab("general");
-                setViewMode(mode);
-              }}
-            />
+            <WithDownload>
+              {(download) => (
+                <ClassicLeftDock
+                  activeView={viewMode}
+                  activeDownloads={download?.count ?? 0}
+                  onSelectView={(mode) => {
+                    setDetailsGameId(null);
+                    if (mode === "library") setLibraryFilter("all");
+                    if (mode === "settings") setSettingsTab("general");
+                    setViewMode(mode);
+                  }}
+                />
+              )}
+            </WithDownload>
             {showFriends && (
               <ClassicFriendsDock
                 friends={social?.friends ?? []}
@@ -1770,19 +1766,23 @@ export default function App() {
             )}
           </>
         ) : (
-          <ThemeNav
-            activeView={viewMode}
-            activeDownloads={activeDownloads}
-            onSelectView={(mode) => {
-              setDetailsGameId(null);
-              if (mode === "library") setLibraryFilter("all");
-              if (mode === "settings") setSettingsTab("general");
-              setViewMode(mode);
-            }}
-            onLogoTap={logoTaps.tap}
-            logoGlitch={logoTaps.glitch}
-            pluginTabs={navTabs}
-          />
+          <WithDownload>
+            {(download) => (
+              <ThemeNav
+                activeView={viewMode}
+                activeDownloads={download?.count ?? 0}
+                onSelectView={(mode) => {
+                  setDetailsGameId(null);
+                  if (mode === "library") setLibraryFilter("all");
+                  if (mode === "settings") setSettingsTab("general");
+                  setViewMode(mode);
+                }}
+                onLogoTap={logoTaps.tap}
+                logoGlitch={logoTaps.glitch}
+                pluginTabs={navTabs}
+              />
+            )}
+          </WithDownload>
         )}
 
         {/* Window bar, search and profile menu: the same in both designs */}
@@ -1814,7 +1814,6 @@ export default function App() {
                   }
             }
             downloadsOpen={viewMode === "downloads"}
-            download={download}
           >
             <ProfileMenu
               profile={social?.profile ?? null}
@@ -1893,7 +1892,7 @@ export default function App() {
                   gameDailyMinutes={analytics.game_daily_minutes?.[selectedGame.id]}
                   hasCustomHero={Boolean(settings.custom_heroes?.[selectedGame.id])}
                   onSetHero={(url) => handleSetCustomHero(selectedGame.id, url)}
-                  collections={settings.collections ?? []}
+                  collections={settings.collections ?? NO_COLLECTIONS}
                   onChangeCollections={handleChangeCollections}
                   onHome={!isHiddenFromHome(selectedGame, settings)}
                   onToggleHome={(g, visible) => void setHomeVisibility(g, visible)}
@@ -1980,7 +1979,7 @@ export default function App() {
             <Suspense key="library" fallback={null}>
             <LibraryGrid
               games={sortedGames}
-              uninstalledGames={showUninstalledSteam ? uninstalledSteamGames : []}
+              uninstalledGames={showUninstalledSteam ? uninstalledSteamGames : NO_GAMES}
               showUninstalled={showUninstalledSteam}
               loadingUninstalled={loadingUninstalled}
               onToggleShowUninstalled={handleToggleShowUninstalled}
@@ -1994,7 +1993,7 @@ export default function App() {
               onStopGame={(g) => void handleStop(g)}
               onFocusGame={(g) => void handleFocusGame(g)}
               onToggleFavorite={(g) => void handleToggleFavorite(g)}
-              collections={settings.collections ?? []}
+              collections={settings.collections ?? NO_COLLECTIONS}
               onChangeCollections={handleChangeCollections}
               onOpenSettings={() => {
                 setSettingsTab("general");
@@ -2034,7 +2033,6 @@ export default function App() {
             <Suspense key="captures" fallback={null}>
               <CapturesView
                 captures={captures}
-                replayStatus={replayStatus}
                 togglingReplay={togglingReplay}
                 savingClip={savingClip}
                 takingScreen={takingScreen}
@@ -2128,45 +2126,19 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Startup Loading Screen */}
         <AnimatePresence>
-          {initialLoading && (
-            <motion.div
-              data-tauri-drag-region
-              initial={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-              className="fixed inset-0 z-[120] bg-black flex flex-col items-center justify-center gap-6 select-none"
-            >
-              <motion.div
-                initial={{ opacity: 0, scale: 0.92 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                className="flex items-center justify-center text-white pointer-events-none"
-              >
-                <BrandLogo className="w-14 h-14" />
-              </motion.div>
-
-              <div className="flex flex-col items-center gap-3 pointer-events-none">
-                <div className="w-40 h-[2px] rounded-full bg-white/10 overflow-hidden relative">
-                  <motion.div
-                    className="absolute inset-y-0 w-16 rounded-full bg-white"
-                    initial={{ x: -64 }}
-                    animate={{ x: 160 }}
-                    transition={{
-                      repeat: Infinity,
-                      duration: 1.05,
-                      ease: "easeInOut",
-                    }}
-                  />
-                </div>
-                <span className="text-[11px] uppercase tracking-[0.2em] text-white/45 font-medium">
-                  {bootMessage}
-                </span>
-              </div>
-            </motion.div>
+          {launchStage && launchedGame && (
+            <LaunchScreen
+              key={launchStage.id}
+              game={launchedGame}
+              stage={launchStage}
+              reducedMotion={settings.reduced_motion ?? false}
+            />
           )}
         </AnimatePresence>
+
+        {/* Startup Loading Screen */}
+        <KuroLoader done={!initialLoading} message={bootMessage} reducedMotion={settings.reduced_motion ?? false} />
 
         {/* Automatic Update Notification */}
         <AnimatePresence>
@@ -2243,7 +2215,7 @@ export default function App() {
               gameDailyMinutes={analytics.game_daily_minutes?.[detailsGame.id]}
               hasCustomHero={Boolean(settings.custom_heroes?.[detailsGame.id])}
               onSetHero={(url) => handleSetCustomHero(detailsGame.id, url)}
-              collections={settings.collections ?? []}
+              collections={settings.collections ?? NO_COLLECTIONS}
               onChangeCollections={handleChangeCollections}
               onPlay={(g) => void handlePlay(g)}
               onStop={(g) => void handleStop(g)}
@@ -2266,7 +2238,7 @@ export default function App() {
                 hoverSelect={settings.hover_select ?? false}
                 padEnabled={settings.gamepad_enabled ?? true}
                 games={sortedGames}
-                collections={settings.collections ?? []}
+                collections={settings.collections ?? NO_COLLECTIONS}
                 runningGameIds={runningGameIds}
                 profile={social?.profile ?? null}
                 onPlay={(g) => void handlePlay(g)}
@@ -2280,7 +2252,7 @@ export default function App() {
         </Suspense>
 
         <ConfirmHost />
-        {ThemeLaunchOverlay && <ThemeLaunchOverlay launch={themeLaunch} />}
+        {ThemeLaunchOverlay && !launchStage && <ThemeLaunchOverlay launch={themeLaunch} />}
         {/* Team build (KURO_INTERNAL=1): never in a published Stable or Dev build. */}
         {INTERNAL && (
           <div className="fixed bottom-3 left-3 z-[200] pointer-events-none px-2.5 py-1 rounded-md bg-red-500 text-white text-[10px] font-black tracking-widest">
@@ -2302,7 +2274,7 @@ export default function App() {
         <ThemePicker />
 
         {/* Notification */}
-        <Toast toast={toast} onDismiss={() => setToast(null)} />
+        <ToastHost />
       </div>
     </MotionConfig>
     </DevThemeProvider>

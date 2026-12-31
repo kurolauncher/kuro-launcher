@@ -21,7 +21,7 @@ pub fn lock_settings() -> MutexGuard<'static, ()> {
     EDIT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+pub fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_config_dir()

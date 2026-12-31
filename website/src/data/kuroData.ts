@@ -93,32 +93,22 @@ export const KURO_LINKS = {
 export const ECOSYSTEM_CARDS = [
   {
     id: "steam" as const,
-    category: "Guide · Steam",
-    title: "VDF detection, global achievements & live friends",
     platform: "steam" as const,
   },
   {
     id: "riot" as const,
-    category: "Guide · Riot Games",
-    title: "VALORANT, LoL, TFT, LoR & 2XKO",
     platform: "riot" as const,
   },
   {
     id: "battlenet-epic" as const,
-    category: "Guide · Battle.net & Epic",
-    title: "Overwatch 2, CoD, Diablo IV & Epic",
     platform: "battlenet" as const,
   },
   {
     id: "multi-store" as const,
-    category: "Guide · Multi-Launchers",
-    title: "Ubisoft, EA, GOG, Xbox & local .exe",
     platform: "xbox" as const,
   },
   {
     id: "tauri-rust" as const,
-    category: "Architecture · Rust",
-    title: "Tauri v2 + Rust · Native & ultra-light",
     platform: "rust" as const,
   },
 ];

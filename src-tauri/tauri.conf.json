@@ -23,7 +23,8 @@
         "fullscreen": false,
         "decorations": false,
         "dragDropEnabled": false,
-        "transparent": false
+        "transparent": false,
+        "backgroundColor": "#09090b"
       }
     ],
     "security": {
