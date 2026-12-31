@@ -42,6 +42,8 @@ mod launch_follow;
 mod launch_stage;
 #[cfg(target_os = "windows")]
 mod nvidia;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod ow_banner;
 mod launcher_close;
 #[cfg(target_os = "windows")]
 mod xbox_launch;
