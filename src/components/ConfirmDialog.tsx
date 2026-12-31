@@ -18,6 +18,7 @@ interface ConfirmRequest {
 }
 
 interface Pending extends ConfirmRequest {
+  askedAt: number;
   resolve: (ok: boolean | null) => void;
 }
 
@@ -40,13 +41,17 @@ export function askChoice(request: ConfirmRequest & { decline: string }): Promis
 
 function ask(request: ConfirmRequest): Promise<boolean | null> {
   pending?.resolve(null);
-  return new Promise((resolve) => set({ ...request, resolve }));
+  return new Promise((resolve) => set({ ...request, resolve, askedAt: performance.now() }));
 }
 
 /** Something is already being asked. */
 export const isAsking = () => pending !== null;
 
+/** A question comes up by itself: a click meant for what was there is no answer. */
+const TOO_SOON_MS = 700;
+
 const answer = (ok: boolean | null) => {
+  if (pending?.choice && performance.now() - pending.askedAt < TOO_SOON_MS) return;
   pending?.resolve(ok);
   set(null);
 };
@@ -103,7 +108,7 @@ export function ConfirmHost() {
               <button
                 type="button"
                 autoFocus={!request.choice}
-                data-pad-default
+                data-pad-default={request.choice ? undefined : true}
                 onClick={() => answer(true)}
                 className={`h-10 px-5 rounded-xl text-sm font-bold transition ${
                   request.danger ? "bg-red-500 hover:bg-red-400 text-white" : "bg-white hover:bg-zinc-200 text-zinc-950"
