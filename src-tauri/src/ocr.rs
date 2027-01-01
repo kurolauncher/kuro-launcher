@@ -19,11 +19,30 @@ fn strip_verbatim_prefix(p: &Path) -> String {
     s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
 }
 
+/// Keeps COM open for as long as the program runs. Without it, when the last
+/// thread using COM closes it (WinVerifyTrust does, to read a signature), Windows
+/// unloads the OCR library, even while another thread is running its code: the
+/// program crashes. Call it before any WinRT object is made.
+#[cfg(target_os = "windows")]
+fn keep_com_open() {
+    static OPEN: std::sync::Once = std::sync::Once::new();
+    OPEN.call_once(|| {
+        // Never given back, on purpose.
+        let _ = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() };
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn new_engine() -> windows::core::Result<OcrEngine> {
+    keep_com_open();
+    OcrEngine::TryCreateFromUserProfileLanguages()
+}
+
 // The OCR engine loads its language model on creation: made once per thread
 // (the OCR worker), not once per image.
 #[cfg(target_os = "windows")]
 thread_local! {
-    static OCR_ENGINE: Option<OcrEngine> = OcrEngine::TryCreateFromUserProfileLanguages().ok();
+    static OCR_ENGINE: Option<OcrEngine> = new_engine().ok();
 }
 
 #[cfg(target_os = "windows")]
@@ -33,6 +52,7 @@ fn with_engine<T>(f: impl FnOnce(&OcrEngine) -> Option<T>) -> Option<T> {
 
 #[cfg(target_os = "windows")]
 pub fn ocr_image_file(path: &Path) -> Option<String> {
+    keep_com_open();
     let canon = fs::canonicalize(path).ok()?;
     let clean_path = strip_verbatim_prefix(&canon);
 
@@ -87,6 +107,7 @@ pub struct OcrWord {
 
 #[cfg(target_os = "windows")]
 pub fn ocr_image_words(path: &Path) -> Vec<OcrWord> {
+    keep_com_open();
     let run = || -> Option<Vec<OcrWord>> {
         let canon = fs::canonicalize(path).ok()?;
         let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(strip_verbatim_prefix(&canon)))
@@ -131,6 +152,7 @@ fn gray_bitmap(img: &crate::screen_probe::Gray) -> Option<windows::Graphics::Ima
     if img.w == 0 || img.h == 0 || img.px.len() != (img.w * img.h) as usize {
         return None;
     }
+    keep_com_open();
     let writer = DataWriter::new().ok()?;
     writer.WriteBytes(&img.px).ok()?;
     let buffer = writer.DetachBuffer().ok()?;
@@ -712,8 +734,30 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn test_winrt_ocr_engine_initializes() {
-        let engine = OcrEngine::TryCreateFromUserProfileLanguages();
-        assert!(engine.is_ok());
+        assert!(super::new_engine().is_ok());
+    }
+
+    /// Another thread closes COM while the OCR engine is in use, as
+    /// WinVerifyTrust does. It used to crash the whole program.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_engine_survives_another_thread_closing_com() {
+        use std::sync::mpsc;
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+        let (opened, is_open) = mpsc::channel();
+        let (close, must_close) = mpsc::channel::<()>();
+        let other = std::thread::spawn(move || unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).unwrap();
+            opened.send(()).unwrap();
+            let _ = must_close.recv();
+            CoUninitialize();
+        });
+        is_open.recv().unwrap();
+        let engine = super::new_engine().unwrap();
+        drop(close);
+        other.join().unwrap();
+        assert!(engine.RecognizerLanguage().is_ok());
+        assert!(super::new_engine().is_ok());
     }
 }
 
