@@ -6,7 +6,7 @@ import { useI18n } from "../lib/i18n";
 /** Lines Kuro can put right itself. */
 const FIXABLE = ["game_mode", "windowed", "background_recording"];
 /** Lines with no Windows page to open. */
-const NO_PAGE = ["ram", "recorders", "platform_clock", "uptime", "one_stick", "ram_speed", "slow_disk", "wifi"];
+const NO_PAGE = ["ram", "recorders", "platform_clock", "uptime", "one_stick", "ram_speed", "slow_disk", "wifi", "gpu_power", "gpu_heat"];
 
 /** What in Windows holds games back on this PC, line by line. */
 export function HealthRows({ items, onFixed }: { items: HealthItem[]; onFixed: () => void }) {
@@ -72,6 +72,25 @@ export function HealthRows({ items, onFixed }: { items: HealthItem[]; onFixed: (
           ok
             ? pick(`${a} : récent.`, `${a}: recent.`, `${a}: reciente.`, `${a}: aktuell.`, `${a}: aktualny.`)
             : pick(`${a} : plus de 6 mois. Les jeux récents comptent sur les nouveaux pilotes.`, `${a}: over 6 months old. Recent games rely on new drivers.`, `${a}: más de 6 meses. Los juegos recientes cuentan con los controladores nuevos.`, `${a}: über 6 Monate alt. Neue Spiele setzen auf neue Treiber.`, `${a}: ma ponad 6 miesięcy. Nowe gry liczą na nowe sterowniki.`),
+        ];
+      case "gpu_power": {
+        const app = value.split("/").slice(2).join("/");
+        return [
+          pick(`Carte graphique limitée à ${a} W sur ${b}`, `Graphics card held at ${a} W of ${b}`, `Gráfica limitada a ${a} W de ${b}`, `Grafikkarte auf ${a} von ${b} W begrenzt`, `Karta graficzna ograniczona do ${a} z ${b} W`),
+          app
+            ? pick(`Pendant votre dernière partie. Passez en mode Performance dans ${app}.`, `During your last game. Switch to Performance mode in ${app}.`, `En tu última partida. Cambia al modo Rendimiento en ${app}.`, `In deinem letzten Spiel. Wechsle in ${app} in den Leistungsmodus.`, `W ostatniej grze. Włącz tryb wydajności w ${app}.`)
+            : pick("Pendant votre dernière partie. Activez « Mode Turbo en jeu » plus bas sur cette page.", "During your last game. Turn on \"Turbo mode in games\" further down this page.", "En tu última partida. Activa «Modo Turbo al jugar» más abajo.", "In deinem letzten Spiel. Aktiviere weiter unten „Turbo-Modus im Spiel“.", "W ostatniej grze. Włącz „Tryb Turbo w grze” niżej na tej stronie."),
+        ];
+      }
+      case "gpu_heat":
+        return [
+          pick("Carte graphique trop chaude", "Graphics card too hot", "Gráfica demasiado caliente", "Grafikkarte zu heiß", "Karta graficzna zbyt gorąca"),
+          pick(`La chaleur l'a ralentie ${value} % du temps dans votre dernière partie. Dégagez les aérations et enlevez la poussière.`, `Heat slowed it down ${value}% of the time in your last game. Clear the vents and clean out the dust.`, `El calor la frenó el ${value} % del tiempo en tu última partida. Despeja las rejillas y limpia el polvo.`, `Hitze hat sie in deinem letzten Spiel ${value} % der Zeit gebremst. Halte die Lüftung frei und entferne Staub.`, `Ciepło spowalniało ją przez ${value}% czasu w ostatniej grze. Odsłoń wentylację i usuń kurz.`),
+        ];
+      case "nvidia_app":
+        return [
+          pick("Réglage automatique de la carte graphique", "Automatic graphics card tuning", "Ajuste automático de la gráfica", "Automatische Grafikkarten-Optimierung", "Automatyczne dostrajanie karty"),
+          pick("L'appli NVIDIA teste votre carte et peut gagner quelques images : Système → Performances.", "The NVIDIA app tests your card and can gain a few frames: System → Performance.", "La app de NVIDIA prueba tu gráfica y puede ganar algunos fotogramas: Sistema → Rendimiento.", "Die NVIDIA App testet deine Karte und kann ein paar Bilder gewinnen: System → Leistung.", "Aplikacja NVIDIA testuje kartę i może dodać kilka klatek: System → Wydajność."),
         ];
       case "uptime":
         return [
@@ -170,6 +189,8 @@ export function HealthRows({ items, onFixed }: { items: HealthItem[]; onFixed: (
               >
                 {i.id === "driver"
                   ? pick("Voir les pilotes", "See drivers", "Ver controladores", "Treiber ansehen", "Zobacz sterowniki")
+                  : i.id === "nvidia_app"
+                  ? pick("Ouvrir l'appli NVIDIA", "Open the NVIDIA app", "Abrir la app de NVIDIA", "NVIDIA App öffnen", "Otwórz aplikację NVIDIA")
                   : pick("Ouvrir dans Windows", "Open in Windows", "Abrir en Windows", "In Windows öffnen", "Otwórz w Windows")}
               </button>
             )}

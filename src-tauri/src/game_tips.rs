@@ -1,6 +1,6 @@
 //! Graphics settings worth changing in each game: Kuro reads the settings file
-//! the game saves (never writes to it, never touches the game) and compares it
-//! with what suits this PC. Games whose file can't be read get the advice alone.
+//! the game saves and compares it with what suits this PC. It only writes in it
+//! when the player asks (`game_settings.rs`), and never touches the game itself. Games whose file can't be read get the advice alone.
 //! Games made with Unreal Engine all save the same way: any of them works.
 
 use std::collections::HashMap;
@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+use crate::game_settings::{self, Entry, Format, Kind, Source};
 use crate::models::Game;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +32,8 @@ pub struct Tip {
     change: bool,
     /// Among those that count the most.
     big: bool,
+    /// Kuro can write it in the game's file.
+    write: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -42,6 +45,8 @@ pub struct GameTips {
     goal: Goal,
     /// The game's own file was read.
     read: bool,
+    /// Kuro changed some of them: it can put them back.
+    applied: bool,
     tips: Vec<Tip>,
 }
 
@@ -71,7 +76,7 @@ impl Pc {
 /* Reading settings files */
 
 /// Setting names in lowercase, without what comes before "::" or ".".
-type Saved = HashMap<String, String>;
+pub type Saved = HashMap<String, String>;
 
 /// Unreal writes some of its files in UTF-16.
 fn read_text(path: &Path) -> Option<String> {
@@ -101,7 +106,7 @@ fn subfolders(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// `Name=value` and `Name = "value"`. The first one of a name counts.
-fn ini(text: &str) -> Saved {
+pub fn ini(text: &str) -> Saved {
     let mut out = Saved::new();
     for line in text.lines() {
         let Some((name, value)) = line.split_once('=') else { continue };
@@ -112,7 +117,7 @@ fn ini(text: &str) -> Saved {
 }
 
 /// `"setting.name"  "value"` (Source games).
-fn quoted(text: &str) -> Saved {
+pub fn quoted(text: &str) -> Saved {
     let mut out = Saved::new();
     for line in text.lines() {
         let parts: Vec<&str> = line.split('"').collect();
@@ -125,7 +130,7 @@ fn quoted(text: &str) -> Saved {
 }
 
 /// `<Name value="x" />` and `<name>x</name>` (Rockstar games).
-fn xml(text: &str) -> Saved {
+pub fn xml(text: &str) -> Saved {
     let mut out = Saved::new();
     for line in text.lines() {
         let line = line.trim();
@@ -144,7 +149,7 @@ fn xml(text: &str) -> Saved {
 }
 
 /// `name:value` (Minecraft).
-fn colons(text: &str) -> Saved {
+pub fn colons(text: &str) -> Saved {
     text.lines().filter_map(|l| l.split_once(':')).map(|(n, v)| (n.trim().to_lowercase(), v.trim().trim_matches('"').to_string())).collect()
 }
 
@@ -170,6 +175,8 @@ const LOW_TO_ULTRA: &[&str] = &["low", "medium", "high", "ultra"];
 const LOW_TO_VERY_HIGH: &[&str] = &["low", "medium", "high", "very_high"];
 const OFF_TO_ULTRA: &[&str] = &["off", "low", "medium", "high", "ultra"];
 const UNREAL: &[&str] = &["low", "medium", "high", "epic", "cinematic"];
+const GTA5_LEVELS: &[&str] = &["normal", "high", "very_high", "ultra"];
+const REFLEX: &[&str] = &["off", "on", "on_boost"];
 
 struct Advice<'a> {
     pc: &'a Pc,
@@ -179,7 +186,7 @@ struct Advice<'a> {
 
 impl Advice<'_> {
     fn add(&mut self, id: &'static str, now: Option<String>, best: impl Into<String>, change: bool, big: bool) {
-        self.tips.push(Tip { id, now, best: best.into(), change, big });
+        self.tips.push(Tip { id, now, best: best.into(), change, big, write: false });
     }
 
     fn for_goal<T>(&self, fast: T, nice: T) -> T {
@@ -221,8 +228,7 @@ impl Advice<'_> {
         }
         // Boost keeps the card at full speed: too hot for most laptops.
         let best = if self.pc.laptop || self.goal == Goal::Nice { 1 } else { 2 };
-        let names = ["off", "on", "on_boost"];
-        self.add("reflex", now.map(|n| names[n.min(2)].into()), names[best], now == Some(0), true);
+        self.add("reflex", now.map(|n| REFLEX[n.min(2)].into()), REFLEX[best], now == Some(0), true);
     }
 
     fn fullscreen(&mut self, now: Option<&str>) {
@@ -370,20 +376,19 @@ fn league(a: &mut Advice, v: &Saved) {
 }
 
 fn gta5(a: &mut Advice, v: &Saved) {
-    const NAMES: &[&str] = &["normal", "high", "very_high", "ultra"];
     a.vsync(level(v, "vsync").map(|n| n > 0));
     let samples = |name: &str| level(v, name).map(|n| n.checked_ilog2().unwrap_or(0) as usize);
     const MSAA: &[&str] = &["off", "x2", "x4", "x8"];
     a.at_most("msaa", true, samples("msaa"), MSAA, 0, 0);
     a.at_most("reflection_msaa", true, samples("reflectionmsaa"), MSAA, 0, 0);
-    a.at_most("grass", true, level(v, "grassquality"), NAMES, 0, 1);
+    a.at_most("grass", true, level(v, "grassquality"), GTA5_LEVELS, 0, 1);
     a.switch("far_detail", true, num(v, "maxlodscale").map(|n| n > 0.0), false);
-    a.at_most("shadows", false, level(v, "shadowquality"), NAMES, 0, 2);
+    a.at_most("shadows", false, level(v, "shadowquality"), GTA5_LEVELS, 0, 2);
     if a.goal == Goal::Fast {
         a.switch("long_shadows", false, flag(v, "shadow_longshadows"), false);
     }
-    a.at_most("post", false, level(v, "postfx"), NAMES, 0, 2);
-    a.at_most("reflections", false, level(v, "reflectionquality"), NAMES, 0, 2);
+    a.at_most("post", false, level(v, "postfx"), GTA5_LEVELS, 0, 2);
+    a.at_most("reflections", false, level(v, "reflectionquality"), GTA5_LEVELS, 0, 2);
 }
 
 fn rdr2(a: &mut Advice, v: &Saved) {
@@ -513,6 +518,88 @@ fn marvel_rivals(a: &mut Advice) {
     }
 }
 
+/* Where each game writes what Kuro can set. Left out: the display mode (the
+   resolution goes with it), games that keep their settings online or whose
+   anti-cheat guards the file (VALORANT, League of Legends), RDR2, whose file
+   can be locked on a preset. */
+
+const CS2_VIDEO: &[Entry] = &[
+    ("vsync", &["mat_vsync"], Kind::Flag),
+    ("reflex", &["r_low_latency"], Kind::Level(REFLEX)),
+    ("shadows", &["videocfg_shadow_quality"], Kind::Level(LOW_TO_VERY_HIGH)),
+    ("ao", &["videocfg_ao_detail"], Kind::Level(&["off", "medium", "high"])),
+    ("msaa", &["msaa_samples"], Kind::Samples),
+    ("shaders", &["shaderquality"], Kind::Level(&["low", "high"])),
+    ("particles", &["videocfg_particle_detail"], Kind::Level(LOW_TO_VERY_HIGH)),
+];
+const CS2_MACHINE: &[Entry] = &[("frame_limit", &["fps_max"], Kind::Fps(0))];
+const OVERWATCH: &[Entry] = &[
+    ("vsync", &["verticalsyncenabled"], Kind::Flag),
+    ("reflex", &["reflexmode"], Kind::Level(REFLEX)),
+    // 600 is the most the game takes.
+    ("frame_limit", &["frameratecap"], Kind::Fps(600)),
+    ("reflections", &["localreflections", "sslrdetaillevel"], Kind::Level(OFF_TO_ULTRA)),
+    ("shadows", &["directionalshadowdetail"], Kind::Level(OFF_TO_ULTRA)),
+    ("ao", &["ssaodetail"], Kind::Level(OFF_TO_ULTRA)),
+    ("fog", &["localfogdetail"], Kind::Level(OFF_TO_ULTRA)),
+    ("effects", &["effectsquality"], Kind::Level(OFF_TO_ULTRA)),
+    ("model", &["modelquality"], Kind::Level(OFF_TO_ULTRA)),
+    ("render_scale", &["maxworldscale"], Kind::Amount),
+];
+const FORTNITE: &[Entry] = &[
+    ("vsync", &["busevsync"], Kind::Flag),
+    ("frame_limit", &["frameratelimit"], Kind::Fps(0)),
+    ("reflex", &["latencytweak2"], Kind::Level(REFLEX)),
+    ("nanite", &["busenanite"], Kind::Flag),
+    ("motion_blur", &["bmotionblur"], Kind::Flag),
+    ("shadows", &["sg.shadowquality"], Kind::Level(UNREAL)),
+    ("gi", &["sg.globalilluminationquality"], Kind::Level(UNREAL)),
+    ("reflections", &["sg.reflectionquality"], Kind::Level(UNREAL)),
+    ("view_distance", &["sg.viewdistancequality"], Kind::Level(UNREAL)),
+    ("effects", &["sg.effectsquality"], Kind::Level(UNREAL)),
+    ("post", &["sg.postprocessquality"], Kind::Level(UNREAL)),
+];
+const APEX: &[Entry] = &[
+    ("vsync", &["mat_vsync_mode"], Kind::Flag),
+    ("volumetric", &["volumetric_lighting"], Kind::Flag),
+    ("ao", &["ssao_quality"], Kind::Level(OFF_TO_ULTRA)),
+    ("sun_shadows", &["csm_enabled"], Kind::Flag),
+    ("decals", &["r_decals"], Kind::Flag),
+    ("ragdolls", &["cl_ragdoll_maxcount"], Kind::Flag),
+];
+const GTA5: &[Entry] = &[
+    ("vsync", &["vsync"], Kind::Flag),
+    ("msaa", &["msaa"], Kind::Samples),
+    ("reflection_msaa", &["reflectionmsaa"], Kind::Samples),
+    ("grass", &["grassquality"], Kind::Level(GTA5_LEVELS)),
+    ("far_detail", &["maxlodscale"], Kind::Flag),
+    ("shadows", &["shadowquality"], Kind::Level(GTA5_LEVELS)),
+    ("long_shadows", &["shadow_longshadows"], Kind::Flag),
+    ("post", &["postfx"], Kind::Level(GTA5_LEVELS)),
+    ("reflections", &["reflectionquality"], Kind::Level(GTA5_LEVELS)),
+];
+const MINECRAFT: &[Entry] = &[
+    ("vsync", &["enablevsync"], Kind::Flag),
+    ("frame_limit", &["maxfps"], Kind::Fps(260)),
+    ("render_distance", &["renderdistance"], Kind::Amount),
+    ("simulation_distance", &["simulationdistance"], Kind::Amount),
+    ("entity_shadows", &["entityshadows"], Kind::Flag),
+    ("clouds", &["renderclouds"], Kind::Flag),
+];
+const ROBLOX: &[Entry] = &[("frame_limit", &["frameratecap"], Kind::FpsAmong(&[60, 120, 144, 240]))];
+const ANY_UNREAL: &[Entry] = &[
+    ("vsync", &["busevsync"], Kind::Flag),
+    ("frame_limit", &["frameratelimit"], Kind::Fps(0)),
+    ("gi", &["sg.globalilluminationquality"], Kind::Level(UNREAL)),
+    ("shadows", &["sg.shadowquality"], Kind::Level(UNREAL)),
+    ("reflections", &["sg.reflectionquality"], Kind::Level(UNREAL)),
+    ("effects", &["sg.effectsquality"], Kind::Level(UNREAL)),
+    ("post", &["sg.postprocessquality"], Kind::Level(UNREAL)),
+    ("foliage", &["sg.foliagequality"], Kind::Level(UNREAL)),
+    ("view_distance", &["sg.viewdistancequality"], Kind::Level(UNREAL)),
+    ("textures", &["sg.texturequality"], Kind::Level(UNREAL)),
+];
+
 /* Which game, which file */
 
 struct Folders {
@@ -521,6 +608,8 @@ struct Folders {
     documents: PathBuf,
     home: PathBuf,
     steam: Option<PathBuf>,
+    /// Kuro's own: copies of the files it changed.
+    kept: PathBuf,
 }
 
 /// The settings file of an Unreal game: `<Local>\<project>\Saved\Config\…`.
@@ -545,37 +634,55 @@ fn plain(name: &str) -> String {
     name.to_lowercase().chars().filter(|c| c.is_alphanumeric() || *c == ' ').collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn load(path: Option<PathBuf>, parse: fn(&str) -> Saved) -> Saved {
+fn load(path: Option<PathBuf>, parse: impl Fn(&str) -> Saved) -> Saved {
     path.and_then(|p| read_text(&p)).map(|t| parse(&t)).unwrap_or_default()
 }
 
+/// The advice, and the files it can be written in.
+struct Found {
+    tips: GameTips,
+    sources: Vec<Source>,
+}
+
 /// None: Kuro has nothing to say about this game.
-fn tips_for(game: &Game, goal: Option<Goal>, pc: &Pc, f: &Folders) -> Option<GameTips> {
+fn tips_for(game: &Game, goal: Option<Goal>, pc: &Pc, f: &Folders) -> Option<Found> {
     let (name, appid) = (plain(&game.name), game.appid.as_deref().unwrap_or_default());
     let is = |id: &str, names: &[&str]| (!id.is_empty() && appid == id) || names.contains(&name.as_str());
     let install = game.install_dir.as_deref().map(Path::new);
     let (fast, nice) = (Goal::Fast, Goal::Nice);
     let advice = |default: Goal| Advice { pc, goal: goal.unwrap_or(default), tips: Vec::new() };
-    let done = |a: Advice, menu: &'static str, read: bool| {
+    let done = |a: Advice, menu: &'static str, read: bool, files: Vec<(Option<PathBuf>, Format, &'static [Entry])>| {
         let mut tips = a.tips;
+        let sources: Vec<Source> =
+            files.into_iter().filter_map(|(path, format, table)| Some(Source { path: path?, format, table })).collect();
+        let saved: Vec<(Source, Saved)> = sources.iter().map(|s| (s.clone(), load(Some(s.path.clone()), |t| s.format.parse(t)))).collect();
+        for tip in tips.iter_mut().filter(|t| t.change) {
+            tip.write = game_settings::can_write(&saved, tip.id, &tip.best);
+        }
         // What to change first, the heaviest at the top, then the rest.
         tips.sort_by_key(|t| (!t.change, !t.big));
-        (!tips.is_empty()).then(|| GameTips { game_id: game.id.clone(), name: game.name.clone(), menu, goal: a.goal, read, tips })
+        let applied = game_settings::has_changes(&f.kept, &game.id);
+        (!tips.is_empty()).then(|| Found {
+            tips: GameTips { game_id: game.id.clone(), name: game.name.clone(), menu, goal: a.goal, read, applied, tips },
+            sources,
+        })
     };
 
     if is("730", &["counter strike 2", "counterstrike 2"]) {
         let cfg = newest(subfolders(&f.steam.as_ref()?.join("userdata")).into_iter().map(|u| u.join(r"730\local\cfg\cs2_video.txt")));
         let machine = cfg.as_ref().map(|c| c.with_file_name("cs2_machine_convars.vcfg"));
+        let files = vec![(cfg.clone(), Format::Quoted, CS2_VIDEO), (machine.clone().filter(|m| m.is_file()), Format::Quoted, CS2_MACHINE)];
         let (video, machine) = (load(cfg, quoted), load(machine, quoted));
         let mut a = advice(fast);
         cs2(&mut a, &video, &machine);
-        return done(a, "video", !video.is_empty());
+        return done(a, "video", !video.is_empty(), files);
     }
     if is("2357570", &["overwatch", "overwatch 2"]) {
-        let saved = load(Some(f.documents.join(r"Overwatch\Settings\Settings_v0.ini")), ini);
+        let file = Some(f.documents.join(r"Overwatch\Settings\Settings_v0.ini"));
+        let saved = load(file.clone(), ini);
         let mut a = advice(fast);
         overwatch(&mut a, &saved);
-        return done(a, "video", !saved.is_empty());
+        return done(a, "video", !saved.is_empty(), vec![(file, Format::Ini, OVERWATCH)]);
     }
     if is("", &["valorant"]) {
         let players = subfolders(&f.local.join(r"VALORANT\Saved\Config"));
@@ -589,76 +696,79 @@ fn tips_for(game: &Game, goal: Option<Goal>, pc: &Pc, f: &Folders) -> Option<Gam
         let unreal = load(player.as_ref().map(|p| p.join(r"WindowsClient\GameUserSettings.ini")), ini);
         let mut a = advice(fast);
         valorant(&mut a, &unreal, &riot);
-        return done(a, "video", !riot.is_empty());
+        return done(a, "video", !riot.is_empty(), Vec::new());
     }
     if is("", &["fortnite"]) {
-        let saved = load(unreal_file(f, "FortniteGame"), ini);
+        let file = unreal_file(f, "FortniteGame");
+        let saved = load(file.clone(), ini);
         let mut a = advice(fast);
         fortnite(&mut a, &saved);
-        return done(a, "video", !saved.is_empty());
+        return done(a, "video", !saved.is_empty(), vec![(file, Format::Ini, FORTNITE)]);
     }
     if is("1172470", &["apex legends"]) {
-        let saved = load(Some(f.home.join(r"Saved Games\Respawn\Apex\local\videoconfig.txt")), quoted);
+        let file = Some(f.home.join(r"Saved Games\Respawn\Apex\local\videoconfig.txt"));
+        let saved = load(file.clone(), quoted);
         let mut a = advice(fast);
         apex(&mut a, &saved);
-        return done(a, "video", !saved.is_empty());
+        return done(a, "video", !saved.is_empty(), vec![(file, Format::Quoted, APEX)]);
     }
     if is("", &["league of legends"]) {
         let saved = load(install.and_then(|d| newest([d.join(r"Config\game.cfg"), d.parent()?.join(r"Config\game.cfg")])), ini);
         let mut a = advice(fast);
         league(&mut a, &saved);
-        return done(a, "video", !saved.is_empty());
+        return done(a, "video", !saved.is_empty(), Vec::new());
     }
     if is("271590", &["grand theft auto v", "grand theft auto v legacy", "gta v", "gta 5"]) {
-        let saved = load(Some(f.documents.join(r"Rockstar Games\GTA V\settings.xml")), xml);
+        let file = Some(f.documents.join(r"Rockstar Games\GTA V\settings.xml"));
+        let saved = load(file.clone(), xml);
         let mut a = advice(nice);
         gta5(&mut a, &saved);
-        return done(a, "graphics", !saved.is_empty());
+        return done(a, "graphics", !saved.is_empty(), vec![(file, Format::Xml, GTA5)]);
     }
     if is("1174180", &["red dead redemption 2"]) {
         let saved = load(Some(f.documents.join(r"Rockstar Games\Red Dead Redemption 2\Settings\system.xml")), xml);
         let mut a = advice(nice);
         rdr2(&mut a, &saved);
-        return done(a, "graphics", !saved.is_empty());
+        return done(a, "graphics", !saved.is_empty(), Vec::new());
     }
     if is("", &["minecraft", "minecraft java edition", "minecraft launcher"]) {
-        let saved = load(Some(f.roaming.join(r".minecraft\options.txt")), colons);
+        let file = Some(f.roaming.join(r".minecraft\options.txt"));
+        let saved = load(file.clone(), colons);
         let mut a = advice(fast);
         minecraft(&mut a, &saved);
-        return done(a, "video", !saved.is_empty());
+        return done(a, "video", !saved.is_empty(), vec![(file, Format::Colons, MINECRAFT)]);
     }
     if is("", &["roblox"]) {
         let files = std::fs::read_dir(f.local.join("Roblox")).into_iter().flatten().flatten().map(|e| e.path());
-        let saved = load(
-            newest(files.filter(|p| {
-                let name = p.file_name().unwrap_or_default().to_string_lossy();
-                name.starts_with("GlobalBasicSettings_") && name.ends_with(".xml") && !name.contains("Studio")
-            })),
-            roblox_xml,
-        );
+        let file = newest(files.filter(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("GlobalBasicSettings_") && name.ends_with(".xml") && !name.contains("Studio")
+        }));
+        let saved = load(file.clone(), roblox_xml);
         if !saved.contains_key("frameratecap") {
             return None;
         }
         let mut a = advice(fast);
         roblox(&mut a, &saved);
-        return done(a, "video", true);
+        return done(a, "video", true, vec![(file, Format::Roblox, ROBLOX)]);
     }
     if is("252950", &["rocket league"]) {
         let mut a = advice(fast);
         rocket_league(&mut a);
-        return done(a, "video", false);
+        return done(a, "video", false, Vec::new());
     }
     if is("359550", &["tom clancys rainbow six siege", "rainbow six siege", "tom clancys rainbow six siege x"]) {
         let mut a = advice(fast);
         rainbow_six(&mut a);
-        return done(a, "graphics", false);
+        return done(a, "graphics", false, Vec::new());
     }
     if is("1091500", &["cyberpunk 2077"]) {
         let mut a = advice(nice);
         cyberpunk(&mut a);
-        return done(a, "graphics", false);
+        return done(a, "graphics", false, Vec::new());
     }
-    let saved = load(install.and_then(unreal_project).and_then(|p| unreal_file(f, &p)), ini);
+    let file = install.and_then(unreal_project).and_then(|p| unreal_file(f, &p));
+    let saved = load(file.clone(), ini);
     let marvel = is("2767030", &["marvel rivals"]);
     if saved.is_empty() && !marvel {
         return None;
@@ -678,11 +788,16 @@ fn tips_for(game: &Game, goal: Option<Goal>, pc: &Pc, f: &Folders) -> Option<Gam
     if !marvel && !a.tips.iter().any(|t| t.change || t.id != "frame_limit") {
         return None;
     }
-    done(a, "graphics", !saved.is_empty())
+    let mut found = done(a, "graphics", !saved.is_empty(), vec![(file, Format::Ini, ANY_UNREAL)])?;
+    // These two word their lighting themselves: not the line of the engine.
+    for tip in found.tips.tips.iter_mut().filter(|t| own && t.id == "gi") {
+        tip.write = false;
+    }
+    Some(found)
 }
 
 /// `<int name="FramerateCap">240</int>`.
-fn roblox_xml(text: &str) -> Saved {
+pub fn roblox_xml(text: &str) -> Saved {
     text.lines()
         .filter_map(|l| {
             let (_, rest) = l.split_once("name=\"")?;
@@ -700,6 +815,7 @@ fn folders(app: &AppHandle) -> Option<Folders> {
         documents: p.document_dir().ok()?,
         home: p.home_dir().ok()?,
         steam: crate::steam_local::detect_steam_path(),
+        kept: p.app_config_dir().ok()?.join("game-settings"),
     })
 }
 
@@ -707,7 +823,47 @@ fn folders(app: &AppHandle) -> Option<Folders> {
 #[tauri::command(async)]
 pub fn get_game_tips(app: AppHandle, game_id: String, goal: Option<Goal>) -> Option<GameTips> {
     let game = crate::commands::get_games_cached(&app).into_iter().find(|g| g.id == game_id)?;
-    tips_for(&game, goal, &Pc::read(), &folders(&app)?)
+    tips_for(&game, goal, &Pc::read(), &folders(&app)?).map(|f| f.tips)
+}
+
+fn closed_game(app: &AppHandle, game_id: &str) -> Result<Game, String> {
+    let game = crate::commands::get_games_cached(app)
+        .into_iter()
+        .find(|g| g.id == game_id)
+        .ok_or_else(|| crate::tr!("Jeu introuvable", "Game not found"))?;
+    // It would write its own settings over these when it closes.
+    let folder = game.install_dir.as_deref().map(Path::new);
+    let of_game = |p: &crate::proc_scan::ProcLite| {
+        folder.is_some_and(|d| p.exe.as_deref().is_some_and(|e| e.starts_with(d)))
+            || (plain(&game.name).starts_with("minecraft") && ["javaw.exe", "java.exe"].contains(&p.name.as_str()))
+            || (plain(&game.name) == "roblox" && p.name.starts_with("robloxplayer"))
+    };
+    let open = crate::commands::collect_running_games_and_pids(app).0.iter().any(|id| id == game_id);
+    if open || crate::proc_scan::processes().iter().any(of_game) {
+        return Err(crate::tr!("Fermez d'abord {}.", "Close {} first.", game.name));
+    }
+    Ok(game)
+}
+
+/// Writes the advice the player has just accepted, by its codes.
+#[tauri::command(async)]
+pub fn apply_game_tips(app: AppHandle, game_id: String, goal: Option<Goal>, ids: Vec<String>) -> Result<Option<GameTips>, String> {
+    let game = closed_game(&app, &game_id)?;
+    let (pc, Some(f)) = (Pc::read(), folders(&app)) else { return Ok(None) };
+    let Some(found) = tips_for(&game, goal, &pc, &f) else { return Ok(None) };
+    let chosen: Vec<(&str, &str)> =
+        found.tips.tips.iter().filter(|t| t.write && ids.iter().any(|i| i == t.id)).map(|t| (t.id, t.best.as_str())).collect();
+    game_settings::apply(&f.kept, &game_id, &found.sources, &chosen)?;
+    Ok(tips_for(&game, goal, &pc, &f).map(|f| f.tips))
+}
+
+/// Puts the game's settings back as they were before Kuro.
+#[tauri::command(async)]
+pub fn undo_game_tips(app: AppHandle, game_id: String, goal: Option<Goal>) -> Result<Option<GameTips>, String> {
+    let game = closed_game(&app, &game_id)?;
+    let Some(f) = folders(&app) else { return Ok(None) };
+    game_settings::undo(&f.kept, &game_id)?;
+    Ok(tips_for(&game, goal, &Pc::read(), &f).map(|f| f.tips))
 }
 
 /// Every game Kuro has advice for, those with the most to change first.
@@ -718,7 +874,7 @@ pub fn get_all_game_tips(app: AppHandle, goals: HashMap<String, Goal>) -> Vec<Ga
     let mut out: Vec<GameTips> = crate::commands::get_games_cached(&app)
         .iter()
         .filter(|g| g.install_dir.is_some() || g.exe_path.is_some())
-        .filter_map(|g| tips_for(g, goals.get(&g.id).copied(), &pc, &f))
+        .filter_map(|g| tips_for(g, goals.get(&g.id).copied(), &pc, &f).map(|f| f.tips))
         .collect();
     out.sort_by_key(|g| (std::cmp::Reverse(g.tips.iter().filter(|t| t.change).count()), !g.read, g.name.to_lowercase()));
     out
@@ -749,7 +905,7 @@ mod tests {
     #[test]
     fn a_limit_below_the_screen() {
         let limit = |now: Option<u32>, laptop: bool| with(Goal::Fast, &pc(laptop), |a| a.frame_limit(now)).remove(0);
-        assert_eq!(limit(Some(120), false), Tip { id: "frame_limit", now: Some("fps:120".into()), best: "fps:180".into(), change: true, big: true });
+        assert_eq!(limit(Some(120), false), Tip { id: "frame_limit", now: Some("fps:120".into()), best: "fps:180".into(), change: true, big: true, write: false });
         assert!(!limit(Some(177), false).change && !limit(Some(0), false).change && !limit(Some(400), false).change);
         assert_eq!(limit(Some(0), false).best, "unlimited");
         assert_eq!(limit(Some(0), true).best, "fps:180");
@@ -818,28 +974,74 @@ mod tests {
         assert_eq!(flag(&saved, "busevsync"), Some(true));
     }
 
-    /// What this PC answers. Reads only.
-    #[test]
-    #[ignore]
-    fn this_pc() {
+    fn folders_here() -> Folders {
         let var = |name: &str| PathBuf::from(std::env::var_os(name).unwrap());
-        let f = Folders {
+        Folders {
             local: var("LOCALAPPDATA"),
             roaming: var("APPDATA"),
             documents: var("USERPROFILE").join("Documents"),
             home: var("USERPROFILE"),
             steam: crate::steam_local::detect_steam_path(),
-        };
+            kept: std::env::temp_dir().join("kuro-none"),
+        }
+    }
+
+    /// Every advice of every game here, written in copies of the real files,
+    /// then undone: the copies must come back to the last byte.
+    #[test]
+    #[ignore]
+    fn copies_of_this_pc_there_and_back() {
+        let folder = std::env::temp_dir().join(format!("kuro-copies-{}", std::process::id()));
+        let (f, real) = (folders_here(), Pc::read());
+        let mut written = std::collections::BTreeSet::new();
+        for game in crate::commands::games_on_this_pc() {
+            for (goal, hz, vram_gb) in [(Goal::Fast, 240, 2), (Goal::Nice, 30, 24)] {
+                let pc = Pc { hz, vram_gb, ..real.clone() };
+                let Some(found) = tips_for(&game, Some(goal), &pc, &f) else { continue };
+                let mut sources = Vec::new();
+                for (n, source) in found.sources.iter().enumerate().filter(|(_, s)| s.path.is_file()) {
+                    let place = folder.join(format!("{}-{n}", sources.len()));
+                    std::fs::create_dir_all(&place).unwrap();
+                    let path = place.join(source.path.file_name().unwrap());
+                    std::fs::copy(&source.path, &path).unwrap();
+                    sources.push((source.path.clone(), Source { path, ..source.clone() }));
+                }
+                let copies: Vec<Source> = sources.iter().map(|(_, s)| s.clone()).collect();
+                let all: Vec<(&str, &str)> = found.tips.tips.iter().map(|t| (t.id, t.best.as_str())).collect();
+                let count = game_settings::apply(&folder.join("kuro"), &game.id, &copies, &all).unwrap();
+                for (original, copy) in &sources {
+                    let (before, after) = (read_text(original).unwrap(), read_text(&copy.path).unwrap());
+                    assert_eq!(before.lines().count(), after.lines().count());
+                    for (a, b) in before.lines().zip(after.lines()).filter(|(a, b)| a != b) {
+                        println!("{} {goal:?}: {} -> {}", game.name, a.trim(), b.trim());
+                        written.insert(copy.path.file_name().unwrap().to_owned());
+                    }
+                }
+                assert_eq!(game_settings::undo(&folder.join("kuro"), &game.id), Ok(count));
+                for (original, copy) in &sources {
+                    assert_eq!(std::fs::read(original).unwrap(), std::fs::read(&copy.path).unwrap(), "{}", game.name);
+                }
+            }
+        }
+        println!("files tried: {written:?}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// What this PC answers. Reads only.
+    #[test]
+    #[ignore]
+    fn this_pc() {
+        let f = folders_here();
         let pc = Pc::read();
         println!("{pc:?}");
         for game in crate::commands::games_on_this_pc() {
-            let Some(t) = tips_for(&game, None, &pc, &f) else {
+            let Some(t) = tips_for(&game, None, &pc, &f).map(|f| f.tips) else {
                 println!("-- {} ({})", game.name, game.source);
                 continue;
             };
             println!("== {} ({}) {:?} read={}", t.name, game.source, t.goal, t.read);
             for tip in &t.tips {
-                println!("   {} {}: {} -> {}", if tip.change { "!!" } else { "  " }, tip.id, tip.now.as_deref().unwrap_or("?"), tip.best);
+                println!("   {} {}: {} -> {}", if tip.write { "W!" } else if tip.change { "!!" } else { "  " }, tip.id, tip.now.as_deref().unwrap_or("?"), tip.best);
             }
         }
     }

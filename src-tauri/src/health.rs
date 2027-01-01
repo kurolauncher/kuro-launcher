@@ -180,6 +180,15 @@ pub struct Gpu {
     pub vram_gb: u32,
     /// Date of its driver (year, month, day).
     driver: Option<(i32, u32, u32)>,
+    /// Its version, for an NVIDIA card (591.59).
+    pub nvidia_driver: Option<(u32, u32)>,
+}
+
+/// "32.0.15.9159", as Windows writes 591.59.
+fn nvidia_version(text: &str) -> Option<(u32, u32)> {
+    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+    let number: u32 = digits.get(digits.len().checked_sub(5)?..)?.parse().ok()?;
+    Some((number / 100, number % 100))
 }
 
 /// "12-4-2026": month first.
@@ -201,7 +210,8 @@ pub fn main_gpu() -> Option<Gpu> {
             let name: String = k.get_value("DriverDesc").ok()?;
             let bytes: u64 = k.get_value("HardwareInformation.qwMemorySize").ok()?;
             let driver = k.get_value::<String, _>("DriverDate").ok().and_then(|d| driver_date(&d));
-            Some(Gpu { name, vram_gb: ((bytes + GB / 2) / GB) as u32, driver })
+            let version: Option<String> = k.get_value("DriverVersion").ok().filter(|_| name.to_uppercase().contains("NVIDIA"));
+            Some(Gpu { vram_gb: ((bytes + GB / 2) / GB) as u32, driver, nvidia_driver: version.as_deref().and_then(nvidia_version), name })
         })
         .max_by_key(|g| g.vram_gb)
 }
@@ -346,6 +356,18 @@ pub fn get_gaming_health(app: AppHandle) -> Vec<HealthItem> {
             out.push(item("driver", today() - day_number(date) > OLD_DRIVER_DAYS, format!("{}/{y:04}-{m:02}-{d:02}", gpu.name)));
         }
     }
+    if let Some(last) = crate::laptop_power::last_game() {
+        // On a desktop, a card works at its power limit: nothing to gain.
+        if has_battery() && last.starved() && !crate::storage::load_settings(&app).laptop_power.turbo {
+            out.push(item("gpu_power", true, format!("{}/{}/{}", last.watts, last.most, crate::laptop_power::maker_app().unwrap_or_default())));
+        }
+        if last.too_hot() {
+            out.push(item("gpu_heat", true, last.by_heat.to_string()));
+        }
+    }
+    if crate::nvidia::available() && !has_battery() {
+        out.push(HealthItem { id: "nvidia_app", state: State::Info, value: String::new() });
+    }
     let days = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 86_400_000;
     if days >= LONG_UPTIME_DAYS {
         out.push(item("uptime", true, days.to_string()));
@@ -400,10 +422,22 @@ pub fn fix_gaming_health(id: String) -> Result<(), String> {
     }
 }
 
+/// Its automatic tuning tests the card before keeping a faster clock: Kuro
+/// leaves that to NVIDIA.
+fn open_nvidia_app() -> Result<(), String> {
+    let folder = std::env::var_os("ProgramFiles").map(std::path::PathBuf::from).unwrap_or_default();
+    let exe = folder.join(r"NVIDIA Corporation\NVIDIA app\CEF\NVIDIA App.exe");
+    if exe.is_file() && std::process::Command::new(&exe).spawn().is_ok() {
+        return Ok(());
+    }
+    crate::platform::open_uri("https://www.nvidia.com/software/nvidia-app/")
+}
+
 /// Opens the Windows page of one line.
 #[tauri::command]
 pub fn open_health_page(id: String) -> Result<(), String> {
     let page = match id.as_str() {
+        "nvidia_app" => return open_nvidia_app(),
         "screen" => "ms-settings:display-advanced",
         "game_mode" => "ms-settings:gaming-gamemode",
         "windowed" => "ms-settings:display-advancedgraphics",
@@ -444,6 +478,9 @@ mod tests {
     fn dates() {
         assert_eq!(driver_date("12-4-2026"), Some((2026, 12, 4)));
         assert_eq!(driver_date("2026-12-04"), None);
+        assert_eq!(nvidia_version("32.0.15.9159"), Some((591, 59)));
+        assert_eq!(nvidia_version("32.0.16.2124"), Some((621, 24)));
+        assert_eq!(nvidia_version("1.2"), None);
         assert_eq!(day_number((1970, 1, 2)), 1);
     }
 

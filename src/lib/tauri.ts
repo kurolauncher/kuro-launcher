@@ -190,6 +190,8 @@ export interface GameTip {
   best: string;
   change: boolean;
   big: boolean;
+  /** Kuro can write it in the game's file. */
+  write: boolean;
 }
 
 export interface GameTips {
@@ -198,13 +200,38 @@ export interface GameTips {
   menu: string;
   goal: TipGoal;
   read: boolean;
+  /** Kuro changed some of them: it can put them back. */
+  applied: boolean;
   tips: GameTip[];
 }
 
-/** NVIDIA settings applied while a game runs. */
+/** Settings of the graphics driver applied while a game runs. */
 export interface GameGpu {
   fps_limit: number | null;
   max_power: boolean;
+  /** AMD: frames made by the driver between the game's own. */
+  made_frames: boolean;
+  /** NVIDIA: the newest DLSS in place of the game's. */
+  newest_dlss: boolean;
+}
+
+/** Whether a setting of the driver suits a game. */
+export type GpuOffer = "yes" | "old_driver" | "in_game" | "anti_cheat";
+
+export interface CardPerf {
+  brand: "nvidia" | "amd";
+  chosen: GameGpu;
+  limit: boolean;
+  max_power: boolean;
+  /** Null when the card can't. */
+  made_frames: GpuOffer | null;
+  newest_dlss: GpuOffer | null;
+}
+
+/** Asus laptops: power mode during games, and the one after them. */
+export interface LaptopPower {
+  turbo: boolean;
+  after: "balanced" | "silent";
 }
 
 /** Performance settings of one game (Windows). */
@@ -212,10 +239,9 @@ export interface GamePerf {
   adjust_game: boolean;
   /** Watches the game: its process is then never touched. */
   anti_cheat: string | null;
-  /** Null without an NVIDIA card. */
-  gpu: GameGpu | null;
+  /** Null without an NVIDIA or AMD card. */
+  gpu: CardPerf | null;
   screen_hz: number | null;
-  laptop: boolean;
 }
 
 export interface GameInstallInfo {
@@ -407,8 +433,12 @@ export const api = {
   openStartupPage: () => invoke<void>("open_startup_page"),
   setCloseBeforeGame: (keys: string[]) => invoke<void>("set_close_before_game", { keys }),
   getGameTips: (gameId: string, goal: TipGoal | null) => invoke<GameTips | null>("get_game_tips", { gameId, goal }),
+  applyGameTips: (gameId: string, goal: TipGoal, ids: string[]) => invoke<GameTips | null>("apply_game_tips", { gameId, goal, ids }),
+  undoGameTips: (gameId: string, goal: TipGoal) => invoke<GameTips | null>("undo_game_tips", { gameId, goal }),
   getAllGameTips: (goals: Record<string, TipGoal>) => invoke<GameTips[]>("get_all_game_tips", { goals }),
   getGamePerf: (gameId: string) => invoke<GamePerf>("get_game_perf", { gameId }),
+  getLaptopPower: () => invoke<LaptopPower | null>("get_laptop_power"),
+  setLaptopPower: (power: LaptopPower) => invoke<void>("set_laptop_power", { ...power }),
   setGameGpu: (gameId: string, gpu: GameGpu) => invoke<GameGpu>("set_game_gpu", { gameId, gpu }),
   setGameAdjust: (gameId: string, on: boolean) => invoke<void>("set_game_adjust", { gameId, on }),
   applyWindowsGamingBaseline: () =>
