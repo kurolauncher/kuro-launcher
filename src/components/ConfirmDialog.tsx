@@ -92,7 +92,7 @@ export function ConfirmHost() {
             className="w-full max-w-md rounded-3xl bg-zinc-900 p-6 shadow-[0_32px_80px_rgba(0,0,0,0.8)]"
           >
             <h2 className="text-lg font-bold">{request.title}</h2>
-            <p className="mt-2 text-sm text-white/65 leading-relaxed">{request.text}</p>
+            <p className="mt-2 text-sm text-white/65 leading-relaxed whitespace-pre-line">{request.text}</p>
             <div className="mt-6 flex justify-end gap-2">
               <button
                 type="button"

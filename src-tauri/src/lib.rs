@@ -1,3 +1,5 @@
+#[cfg(target_os = "windows")]
+mod amd;
 mod bench;
 mod build_kind;
 mod capture;
@@ -39,11 +41,15 @@ mod steam_api;
 mod steam_local;
 mod steam_stats;
 #[cfg(target_os = "windows")]
+mod game_settings;
+#[cfg(target_os = "windows")]
 mod game_tips;
 #[cfg(target_os = "windows")]
 mod health;
 #[cfg(target_os = "windows")]
 mod known_apps;
+#[cfg(target_os = "windows")]
+mod laptop_power;
 mod launch_follow;
 mod launch_stage;
 #[cfg(target_os = "windows")]
@@ -155,7 +161,11 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             if let Ok(dir) = tauri::Manager::path(&handle).app_config_dir() {
                 // Loading the driver's profiles takes a moment.
-                std::thread::spawn(move || nvidia::recover(dir.join("nvidia_undo.json")));
+                std::thread::spawn(move || {
+                    laptop_power::recover(dir.join("laptop_power_undo.json"));
+                    nvidia::recover(dir.join("nvidia_undo.json"));
+                    amd::recover(dir.join("amd_undo.json"));
+                });
             }
             let _ = capture::sync_global_shortcuts(&handle, &settings.capture);
             gamepad::apply_settings(settings.gamepad_enabled, settings.gamepad_home_shortcut);
@@ -294,7 +304,15 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             pc_scan::set_close_before_game,
             #[cfg(target_os = "windows")]
+            laptop_power::get_laptop_power,
+            #[cfg(target_os = "windows")]
+            laptop_power::set_laptop_power,
+            #[cfg(target_os = "windows")]
             game_tips::get_game_tips,
+            #[cfg(target_os = "windows")]
+            game_tips::apply_game_tips,
+            #[cfg(target_os = "windows")]
+            game_tips::undo_game_tips,
             #[cfg(target_os = "windows")]
             game_tips::get_all_game_tips,
             game_perf::get_game_perf,
@@ -400,6 +418,12 @@ pub fn run() {
             discord_rpc::disconnect_discord_rpc();
             native_plugins::kill_all();
             let _ = optimizer::restore_after_game();
+            // Kept by the laptop and by AMD for every game: not left behind.
+            #[cfg(target_os = "windows")]
+            {
+                laptop_power::stop();
+                amd::undo();
+            }
         }
     });
 }

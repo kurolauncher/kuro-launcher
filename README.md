@@ -98,7 +98,12 @@ and examples: [docs/plugins](docs/plugins/README.md).
   settings that hold games back. Nothing is closed or changed until you agree, and it can all be undone.
 - **Settings per game** (Windows): reads the graphics settings of your games (Fortnite, VALORANT, CS2, Overwatch,
   Apex, GTA V, any Unreal Engine game…) and lists what to change for your PC, for more frames or better looks.
-  Kuro never writes to game files.
+  For most of them it can make the changes for you: you see the list first, and one click puts everything back.
+  VALORANT, League of Legends and RDR2 get the advice only. Game programs are never modified.
+- **Graphics driver, per game** (Windows): FPS limit (NVIDIA and AMD), newest DLSS (NVIDIA RTX) and generated
+  frames (AMD; on NVIDIA, Kuro opens the NVIDIA app), applied while you play and put back afterwards.
+- **Laptops** (Windows): Turbo mode during games on Asus gaming laptops, and a warning when the graphics card
+  was held back by its power limit or by heat.
 - Presets (Balanced, Competitive, Extreme), per-game profiles and a GPU shader cache cleaner.
 - Kuro itself drops to efficiency mode while you play.
 

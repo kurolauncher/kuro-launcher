@@ -2337,7 +2337,9 @@ pub fn start_background_watcher(app: AppHandle) {
             #[cfg(target_os = "windows")]
             {
                 crate::nvidia::tick(any_game_running);
+                crate::amd::tick(any_game_running);
                 crate::pc_scan::tick(any_game_running);
+                crate::laptop_power::tick(any_game_running, settings.laptop_power);
             }
             crate::launcher_close::tick(
                 settings.close_launcher_after_launch,

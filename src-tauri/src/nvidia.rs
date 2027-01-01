@@ -1,5 +1,6 @@
-//! Per-game FPS limit and "maximum performance" through the NVIDIA driver's
-//! own game profiles (NVAPI), the same ones as the NVIDIA app. The game isn't
+//! Per-game settings through the NVIDIA driver's own game profiles (NVAPI), the
+//! same ones as the NVIDIA app: FPS limit, maximum performance, newest DLSS. The
+//! driver keeps Smooth Motion to the NVIDIA app: it refuses it here (-160). The game isn't
 //! touched. Set just before PLAY, put back after the game: the original values
 //! are noted on disk first, for a crash.
 
@@ -15,6 +16,13 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD
 const FPS_LIMIT: u32 = 0x1083_5002;
 const POWER_MODE: u32 = 0x1057_EB71;
 const PREFER_MAXIMUM: u32 = 1;
+/// The driver's own DLSS in place of the game's, and which of its models.
+const DLSS_OVERRIDE: u32 = 0x10E4_1E01;
+const DLSS_MODEL: u32 = 0x10E4_1DF3;
+const DLSS_NEWEST: u32 = 0x00FF_FFFF;
+/// "K", the first transformer model: the newer ones cost RTX 20 and 30 up to a
+/// fifth of their frames.
+const DLSS_MODEL_K: u32 = 11;
 
 type Handle = *mut c_void;
 type Text = [u16; 2048];
@@ -249,15 +257,54 @@ pub fn recover(file: PathBuf) {
     undo();
 }
 
+/// First driver with Smooth Motion, by RTX generation.
+pub fn has_smooth_motion(series: Option<u32>, driver: Option<(u32, u32)>) -> bool {
+    let first = match series {
+        Some(50..) => (571, 86),
+        Some(40) => (590, 26),
+        _ => return false,
+    };
+    driver.is_some_and(|d| d >= first)
+}
+
+/// What a game gets while it runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Wanted {
+    pub fps: Option<u32>,
+    pub max_power: bool,
+    /// The RTX generation, when the newest DLSS is wanted.
+    pub dlss_for: Option<u32>,
+}
+
+impl Wanted {
+    fn settings(self) -> Vec<(u32, u32)> {
+        let mut out: Vec<(u32, u32)> = self.fps.map(|v| (FPS_LIMIT, v)).into_iter().collect();
+        if self.max_power {
+            out.push((POWER_MODE, PREFER_MAXIMUM));
+        }
+        if let Some(series) = self.dlss_for {
+            out.extend([(DLSS_OVERRIDE, 1), (DLSS_MODEL, if series >= 40 { DLSS_NEWEST } else { DLSS_MODEL_K })]);
+        }
+        out
+    }
+}
+
+/// Whether the driver takes these settings. Tried without saving: nothing stays.
+pub fn accepts(wanted: Wanted) -> bool {
+    let Some(session) = Session::open() else { return false };
+    let Some(profile) = session.new_profile("Kuro - trial", "kuro-trial-that-does-not-exist.exe") else { return false };
+    wanted.settings().into_iter().all(|(id, value)| session.set(profile, id, value))
+}
+
 /// Applies the settings chosen for a game to the programs in its folder.
-pub fn apply(exes: &[String], fps: Option<u32>, max_power: bool) -> bool {
-    let wanted: Vec<(u32, u32)> =
-        fps.map(|v| (FPS_LIMIT, v)).into_iter().chain(max_power.then_some((POWER_MODE, PREFER_MAXIMUM))).collect();
+/// False when the driver refused one of them.
+pub fn apply(exes: &[String], wanted: Wanted) -> bool {
+    let wanted = wanted.settings();
     undo();
     let mut noted = NOTED.lock().unwrap_or_else(|e| e.into_inner());
     // Something could not be put back: its original value must not be lost.
     if wanted.is_empty() || !noted.is_empty() {
-        return false;
+        return wanted.is_empty();
     }
     let Some(session) = Session::open() else { return false };
     let mut profiles: Vec<(Handle, &str, Option<String>)> = Vec::new();
@@ -273,17 +320,26 @@ pub fn apply(exes: &[String], fps: Option<u32>, max_power: bool) -> bool {
         profiles.push((profile, exe, Some(name)));
     }
     let mut changes = Vec::new();
+    let mut refused = false;
     for (profile, exe, created) in &profiles {
         for (id, value) in &wanted {
             let before = session.own_value(*profile, *id);
-            if before != Some(*value) && session.set(*profile, *id, *value) {
+            if before == Some(*value) {
+                continue;
+            }
+            if session.set(*profile, *id, *value) {
                 changes.push(Change { exe: exe.to_string(), created: created.clone(), id: *id, before, applied: *value });
+            } else {
+                refused = true;
             }
         }
     }
     // Nothing reaches the driver before `save`: noted first.
-    if changes.is_empty() || !note(&changes) {
-        return changes.is_empty();
+    if changes.is_empty() {
+        return !refused;
+    }
+    if !note(&changes) {
+        return false;
     }
     if !session.save() {
         note(&[]);
@@ -291,7 +347,7 @@ pub fn apply(exes: &[String], fps: Option<u32>, max_power: bool) -> bool {
     }
     *noted = changes;
     *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), false));
-    true
+    !refused
 }
 
 /// Puts the original values back, unless the player changed them meanwhile.
@@ -381,6 +437,17 @@ mod tests {
     }
 
     #[test]
+    fn what_each_card_gets() {
+        assert!(has_smooth_motion(Some(40), Some((621, 24))) && has_smooth_motion(Some(50), Some((572, 16))));
+        assert!(!has_smooth_motion(Some(40), Some((581, 8))) && !has_smooth_motion(Some(30), Some((621, 24))));
+        assert!(!has_smooth_motion(Some(50), None) && !has_smooth_motion(None, Some((621, 24))));
+        let dlss = |series| Wanted { dlss_for: Some(series), ..Default::default() }.settings();
+        assert_eq!(dlss(40), [(DLSS_OVERRIDE, 1), (DLSS_MODEL, DLSS_NEWEST)]);
+        assert_eq!(dlss(30), [(DLSS_OVERRIDE, 1), (DLSS_MODEL, DLSS_MODEL_K)]);
+        assert!(Wanted::default().settings().is_empty());
+    }
+
+    #[test]
     fn the_big_program_first_and_no_tools() {
         let dir = std::env::temp_dir().join(format!("kuro-programs-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Bin/Win64")).unwrap();
@@ -392,15 +459,34 @@ mod tests {
     }
 
     /// Writes a profile for a program that doesn't exist, then undoes it.
+    /// What the driver answers to each setting, without saving anything.
+    #[test]
+    #[ignore]
+    fn what_the_driver_takes() {
+        println!("driver {:?}", crate::health::main_gpu().map(|g| (g.name, g.nvidia_driver)));
+        let s = Session::open().unwrap();
+        let p = s.new_profile("Kuro - trial", "kuro-trial-that-does-not-exist.exe").unwrap();
+        for (id, value) in [(FPS_LIMIT, 141), (POWER_MODE, 1), (DLSS_OVERRIDE, 1), (DLSS_MODEL, DLSS_NEWEST), (DLSS_MODEL, DLSS_MODEL_K)] {
+            let mut setting = blank::<Setting>();
+            setting.version = version::<Setting>(1);
+            setting.id = id;
+            setting.current[0] = value;
+            println!("{id:#x} = {value:#x}: {}", unsafe { (s.api.set)(s.handle, p, &mut *setting) });
+        }
+    }
+
     #[test]
     #[ignore]
     fn a_profile_comes_and_goes() {
+        assert!(accepts(Wanted { dlss_for: Some(40), ..Default::default() }));
+        assert!(Session::open().unwrap().profile_named("Kuro - trial").is_none());
         let exe = "kuro-test-no-such-game.exe".to_string();
         assert!(Session::open().unwrap().profile_of(&exe).is_none());
-        assert!(apply(&[exe.clone()], Some(141), true));
+        assert!(apply(&[exe.clone()], Wanted { fps: Some(141), max_power: true, dlss_for: Some(40) }));
         let s = Session::open().unwrap();
         let p = s.profile_of(&exe).expect("profile");
         assert_eq!((s.own_value(p, FPS_LIMIT), s.own_value(p, POWER_MODE)), (Some(141), Some(1)));
+        assert_eq!((s.own_value(p, DLSS_OVERRIDE), s.own_value(p, DLSS_MODEL)), (Some(1), Some(DLSS_NEWEST)));
         undo();
         let s = Session::open().unwrap();
         assert!(s.profile_of(&exe).is_none() && s.profile_named("Kuro - kuro-test-no-such-game.exe").is_none());

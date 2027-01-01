@@ -6,6 +6,7 @@ import { api } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 import { askConfirm } from "./ConfirmDialog";
 import { CorbelSwitch } from "./CorbelSwitch";
+import { LaptopPowerCard } from "./LaptopPowerCard";
 import { PcScan } from "./PcScan";
 
 const CALM: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -418,6 +419,8 @@ export function BoostPanel({
           onChange={(next) => void applyBoostPatch({ realtime_boost: next })}
         />
       </div>
+
+      {isWindows && <LaptopPowerCard />}
 
       {/* Advanced */}
       <div className="rounded-2xl bg-white/[0.03] overflow-hidden">

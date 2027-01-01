@@ -426,6 +426,9 @@ pub struct AppSettings {
     /// NVIDIA cards: settings applied while a game runs (nvidia.rs).
     #[serde(default)]
     pub game_gpu: HashMap<String, GameGpu>,
+    /// Asus laptops: the power mode while a game runs.
+    #[serde(default)]
+    pub laptop_power: LaptopPower,
     #[serde(default)]
     pub game_launch_args: HashMap<String, String>,
     /// Optional plugins turned on by the user (see plugins.rs).
@@ -520,6 +523,7 @@ impl Default for AppSettings {
             adjusted_games: Default::default(),
             close_before_game: Default::default(),
             game_gpu: Default::default(),
+            laptop_power: Default::default(),
             game_launch_args: HashMap::new(),
             enabled_plugins: Vec::new(),
             enabled_user_plugins: Vec::new(),
@@ -851,6 +855,24 @@ pub struct BoostStatus {
     pub foreground_boosted_app: Option<String>,
 }
 
+/// Power mode of the laptop once the game is over.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AfterGameMode {
+    #[default]
+    Balanced,
+    Silent,
+}
+
+/// See `AppSettings::laptop_power`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct LaptopPower {
+    #[serde(default)]
+    pub turbo: bool,
+    #[serde(default)]
+    pub after: AfterGameMode,
+}
+
 /// See `AppSettings::game_gpu`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GameGpu {
@@ -859,6 +881,12 @@ pub struct GameGpu {
     pub fps_limit: Option<u32>,
     #[serde(default)]
     pub max_power: bool,
+    /// AMD: frames made by the driver between the game's own (AFMF).
+    #[serde(default)]
+    pub made_frames: bool,
+    /// NVIDIA's newest DLSS in place of the game's.
+    #[serde(default)]
+    pub newest_dlss: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
