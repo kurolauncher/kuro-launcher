@@ -29,6 +29,8 @@ mod models;
 mod ocr;
 mod optimizer;
 mod overlay;
+#[cfg(target_os = "windows")]
+mod pc_scan;
 mod platform;
 mod reel;
 mod plugins;
@@ -37,7 +39,11 @@ mod steam_api;
 mod steam_local;
 mod steam_stats;
 #[cfg(target_os = "windows")]
+mod game_tips;
+#[cfg(target_os = "windows")]
 mod health;
+#[cfg(target_os = "windows")]
+mod known_apps;
 mod launch_follow;
 mod launch_stage;
 #[cfg(target_os = "windows")]
@@ -273,6 +279,24 @@ pub fn run() {
             health::get_gaming_health,
             #[cfg(target_os = "windows")]
             health::open_health_page,
+            #[cfg(target_os = "windows")]
+            health::fix_gaming_health,
+            #[cfg(target_os = "windows")]
+            pc_scan::scan_apps,
+            #[cfg(target_os = "windows")]
+            pc_scan::close_apps,
+            #[cfg(target_os = "windows")]
+            pc_scan::reopen_apps,
+            #[cfg(target_os = "windows")]
+            pc_scan::set_startup_app,
+            #[cfg(target_os = "windows")]
+            pc_scan::open_startup_page,
+            #[cfg(target_os = "windows")]
+            pc_scan::set_close_before_game,
+            #[cfg(target_os = "windows")]
+            game_tips::get_game_tips,
+            #[cfg(target_os = "windows")]
+            game_tips::get_all_game_tips,
             game_perf::get_game_perf,
             game_perf::set_game_adjust,
             game_perf::set_game_gpu,

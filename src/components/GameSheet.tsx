@@ -23,6 +23,7 @@ import { GameAchievements } from "./GameAchievements";
 import { TimeToBeatRow } from "./TimeToBeatRow";
 import { DlssPanel } from "./DlssPanel";
 import { GamePerfCard } from "./GamePerfCard";
+import { GameTipsCard } from "./GameTipsList";
 import { gameImageEditor } from "../plugins/builtin/covers";
 
 /* What is known about one game, shared by its own page (GameDetailsView) and
@@ -211,6 +212,7 @@ export function GameSheet({
             {row(pick("Emplacement", "Location", "Ubicación", "Speicherort", "Lokalizacja"), install?.install_dir ?? game.install_dir)}
           </div>
 
+          <GameTipsCard game={game} />
           <GamePerfCard game={game} />
           <DlssPanel game={game} storeAntiCheat={(details?.categories ?? []).some((c) => /anti-?cheat/i.test(c))} />
 

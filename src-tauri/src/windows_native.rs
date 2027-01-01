@@ -46,6 +46,11 @@ impl Drop for Process {
 /// if the program needs them, or always with `admin`. `args` is passed as is.
 /// None when Windows gives no process to follow. An error when refused.
 pub fn shell_run(program: &str, args: &str, dir: Option<&Path>, admin: bool) -> Result<Option<Process>, String> {
+    shell_run_as(program, args, dir, admin, admin)
+}
+
+/// `quiet`: minimized, and without taking the keyboard from the window in use.
+pub fn shell_run_as(program: &str, args: &str, dir: Option<&Path>, admin: bool, quiet: bool) -> Result<Option<Process>, String> {
     let (file, params) = (wide(program), wide(args));
     let dir = dir.map(|d| wide(&d.to_string_lossy()));
     let mut info = SHELLEXECUTEINFOW {
@@ -55,7 +60,7 @@ pub fn shell_run(program: &str, args: &str, dir: Option<&Path>, admin: bool) -> 
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(params.as_ptr()),
         lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
-        nShow: if admin { SW_SHOWMINNOACTIVE.0 } else { SW_SHOWNORMAL.0 },
+        nShow: if quiet { SW_SHOWMINNOACTIVE.0 } else { SW_SHOWNORMAL.0 },
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut info) }.map_err(|e| e.message())?;
@@ -161,6 +166,36 @@ pub fn file_version(path: &Path) -> Option<String> {
     }
 }
 
+/// (what it is, who made it), from the file's properties.
+pub fn file_texts(path: &Path) -> Option<(String, String)> {
+    let file = wide(&path.to_string_lossy());
+    unsafe {
+        let size = GetFileVersionInfoSizeW(PCWSTR(file.as_ptr()), None);
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        GetFileVersionInfoW(PCWSTR(file.as_ptr()), 0, size, data.as_mut_ptr().cast()).ok()?;
+        let query = |what: &str| -> Option<(*const c_void, usize)> {
+            let (mut found, mut len) = (std::ptr::null_mut::<c_void>(), 0u32);
+            let what = wide(what);
+            let ok = VerQueryValueW(data.as_ptr().cast(), PCWSTR(what.as_ptr()), &mut found, &mut len).as_bool();
+            (ok && !found.is_null() && len > 0).then_some((found.cast_const(), len as usize))
+        };
+        let (lang, _) = query(r"\VarFileInfo\Translation").filter(|(_, len)| *len >= 4)?;
+        let [lang, page] = std::ptr::read_unaligned(lang.cast::<[u16; 2]>());
+        let text = |name: &str| {
+            let (at, len) = query(&format!(r"\StringFileInfo\{lang:04x}{page:04x}\{name}"))?;
+            let text = std::slice::from_raw_parts(at.cast::<u16>(), len);
+            let text = String::from_utf16_lossy(text);
+            Some(text.trim_end_matches('\0').trim().to_string()).filter(|t| !t.is_empty())
+        };
+        // Some leave the description empty or write the name of the file there.
+        let name = text("FileDescription").filter(|d| !d.to_lowercase().ends_with(".exe")).or_else(|| text("ProductName"));
+        Some((name.unwrap_or_default(), text("CompanyName").unwrap_or_default()))
+    }
+}
+
 /// Who signed a file, when its signature is valid.
 pub fn file_signer(path: &Path) -> Option<String> {
     let file_name = wide(&path.to_string_lossy());
@@ -237,6 +272,8 @@ mod tests {
         let system = std::env::var("SystemRoot").unwrap();
         let version = file_version(&Path::new(&system).join(r"System32\kernel32.dll")).unwrap();
         assert_eq!(version.split('.').filter(|n| n.parse::<u32>().is_ok()).count(), 4, "{version}");
+        let (name, company) = file_texts(&Path::new(&system).join(r"explorer.exe")).unwrap();
+        assert!(!name.is_empty() && company.contains("Microsoft"), "{name} {company}");
         // This test program has neither.
         let own = std::env::current_exe().unwrap();
         assert_eq!(file_signer(&own), None);

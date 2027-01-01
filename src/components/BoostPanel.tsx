@@ -6,7 +6,7 @@ import { api } from "../lib/tauri";
 import { useI18n } from "../lib/i18n";
 import { askConfirm } from "./ConfirmDialog";
 import { CorbelSwitch } from "./CorbelSwitch";
-import { HealthCard } from "./HealthCard";
+import { PcScan } from "./PcScan";
 
 const CALM: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -206,6 +206,8 @@ export function BoostPanel({
 
   return (
     <div className="flex flex-col gap-5 pb-6">
+      {isWindows && <PcScan />}
+
       {/* Session status */}
       <div className="rounded-2xl bg-white/[0.04] p-5 flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -353,8 +355,6 @@ export function BoostPanel({
           </div>
         )}
       </div>
-
-      {isWindows && <HealthCard />}
 
       {/* Presets */}
       <div>
