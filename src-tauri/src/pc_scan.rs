@@ -253,7 +253,7 @@ fn group(procs: &[Proc], spared: &Spared) -> Vec<Group> {
         }
         let Some(o) = owner.filter(|o| o.name != "msedgewebview2.exe" && !spared.has(o)) else { continue };
         let known = by_path(&o.path);
-        if known.is_none() && (o.path.starts_with(&windows) || TERMINALS.contains(&o.name.as_str()) || crate::optimizer::is_sensitive_process(&o.name)) {
+        if known.is_none() && (o.path.starts_with(&windows) || TERMINALS.contains(&o.name.as_str()) || o.path.contains(r"\git\usr\bin\") || crate::optimizer::is_sensitive_process(&o.name)) {
             continue;
         }
         if known.is_some_and(|k| k.close == Advice::Keep) {
@@ -962,6 +962,7 @@ mod tests {
             proc(35, 1, r"E:\SteamLibrary\steamapps\common\New Game\new.exe", 1),
             proc(36, 1, r"C:\Program Files\Epic Games\Fortnite\Binaries\EpicWebHelper.exe", 1),
             proc(37, 1, r"C:\Program Files\Git\usr\bin\bash.exe", 1),
+            proc(38, 37, r"C:\Program Files\Git\usr\bin\ls.exe", 2),
             proc(34, 1, r"C:\Users\me\AppData\Local\Discord\app-1\Discord.exe", 1),
         ];
         let groups = group(&procs, &nothing_spared());
