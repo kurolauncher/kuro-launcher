@@ -94,6 +94,11 @@ and examples: [docs/plugins](docs/plugins/README.md).
   stutters (1% lows). It helps most on laptops and on PCs with many apps open.
 - **Measure it yourself:** Settings → Performance → **Test my FPS** runs 30 s without boost and 30 s with it,
   measured by Intel PresentMon, and shows average FPS and 1% lows side by side.
+- **PC scan** (Windows): finds the open apps and startup apps you can do without, and the Windows or hardware
+  settings that hold games back. Nothing is closed or changed until you agree, and it can all be undone.
+- **Settings per game** (Windows): reads the graphics settings of your games (Fortnite, VALORANT, CS2, Overwatch,
+  Apex, GTA V, any Unreal Engine game…) and lists what to change for your PC, for more frames or better looks.
+  Kuro never writes to game files.
 - Presets (Balanced, Competitive, Extreme), per-game profiles and a GPU shader cache cleaner.
 - Kuro itself drops to efficiency mode while you play.
 

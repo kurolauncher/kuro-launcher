@@ -137,6 +137,70 @@ export interface HealthItem {
   value: string;
 }
 
+export type AppKind =
+  | "browser" | "launcher" | "cloud" | "updater" | "peripheral" | "recorder" | "wallpaper" | "chat"
+  | "music" | "assistant" | "optimizer" | "phone" | "tool" | "essential" | "unknown";
+/** "off": useless while playing. "choice": depends on the player. */
+export type AppAdvice = "off" | "choice" | "keep";
+
+export interface RunningApp {
+  key: string;
+  label: string;
+  kind: AppKind;
+  advice: AppAdvice;
+  company: string;
+  ram_mb: number;
+  cpu: number;
+  window: boolean;
+}
+
+export interface StartupApp {
+  id: string;
+  label: string;
+  kind: AppKind;
+  advice: AppAdvice;
+  company: string;
+  enabled: boolean;
+  /** Set for the whole PC: only Windows' own page can change it. */
+  locked: boolean;
+  missing: boolean;
+  ram_mb: number | null;
+}
+
+export interface AppScan {
+  apps: RunningApp[];
+  startup: StartupApp[];
+  spared: number;
+  before_game: string[];
+  /** Closed by Kuro and not reopened yet. */
+  closed: string[];
+}
+
+export interface CloseResult {
+  key: string;
+  label: string;
+  closed: boolean;
+}
+
+export type TipGoal = "fast" | "nice";
+
+export interface GameTip {
+  id: string;
+  now: string | null;
+  best: string;
+  change: boolean;
+  big: boolean;
+}
+
+export interface GameTips {
+  game_id: string;
+  name: string;
+  menu: string;
+  goal: TipGoal;
+  read: boolean;
+  tips: GameTip[];
+}
+
 /** NVIDIA settings applied while a game runs. */
 export interface GameGpu {
   fps_limit: number | null;
@@ -335,6 +399,15 @@ export const api = {
     invoke<AppSettings>("set_game_boost_config", { gameId, profile, launchArgs }),
   getGamingHealth: () => invoke<HealthItem[]>("get_gaming_health"),
   openHealthPage: (id: string) => invoke<void>("open_health_page", { id }),
+  fixGamingHealth: (id: string) => invoke<void>("fix_gaming_health", { id }),
+  scanApps: () => invoke<AppScan>("scan_apps"),
+  closeApps: (keys: string[], force: boolean) => invoke<CloseResult[]>("close_apps", { keys, force }),
+  reopenApps: () => invoke<string[]>("reopen_apps"),
+  setStartupApp: (id: string, on: boolean) => invoke<void>("set_startup_app", { id, on }),
+  openStartupPage: () => invoke<void>("open_startup_page"),
+  setCloseBeforeGame: (keys: string[]) => invoke<void>("set_close_before_game", { keys }),
+  getGameTips: (gameId: string, goal: TipGoal | null) => invoke<GameTips | null>("get_game_tips", { gameId, goal }),
+  getAllGameTips: (goals: Record<string, TipGoal>) => invoke<GameTips[]>("get_all_game_tips", { goals }),
   getGamePerf: (gameId: string) => invoke<GamePerf>("get_game_perf", { gameId }),
   setGameGpu: (gameId: string, gpu: GameGpu) => invoke<GameGpu>("set_game_gpu", { gameId, gpu }),
   setGameAdjust: (gameId: string, on: boolean) => invoke<void>("set_game_adjust", { gameId, on }),

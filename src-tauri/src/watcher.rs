@@ -2335,7 +2335,10 @@ pub fn start_background_watcher(app: AppHandle) {
             // Before the turn is cut short below: these wait for the game to end.
             reel.tick(&app, settings.capture.clips_enabled && settings.capture.reel_auto, any_game_running);
             #[cfg(target_os = "windows")]
-            crate::nvidia::tick(any_game_running);
+            {
+                crate::nvidia::tick(any_game_running);
+                crate::pc_scan::tick(any_game_running);
+            }
             crate::launcher_close::tick(
                 settings.close_launcher_after_launch,
                 &settings.launchers_kept_open,

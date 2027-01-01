@@ -75,6 +75,13 @@ fn library_snapshot(enabled_plugins: &[String], force: bool) -> Arc<LibrarySnaps
     snap
 }
 
+/// Every game found on this PC, for the tests run by hand.
+#[cfg(test)]
+pub fn games_on_this_pc() -> Vec<Game> {
+    let found = library_snapshot(&[], true);
+    found.steam.iter().chain(&found.epic).chain(&found.other).cloned().collect()
+}
+
 /// Cheap signature of what the launchers have installed: modification times of
 /// the files and folders they update when a game is installed or removed. The
 /// watcher compares it every few seconds, so new games show up without a restart.
@@ -619,7 +626,10 @@ fn trigger_launch_boost_if_enabled(
 pub fn launch_game(app: AppHandle, id: String, source: String, exe_path: Option<String>) -> Result<(), String> {
     crate::launcher_close::note_launch();
     #[cfg(target_os = "windows")]
-    crate::game_perf::apply_gpu(&app, &id);
+    {
+        crate::game_perf::apply_gpu(&app, &id);
+        crate::pc_scan::before_game(&app, &load_settings(&app).close_before_game, &source);
+    }
     if load_settings(&app).launch_screen {
         crate::launch_stage::begin(&app, &id, &source);
     }

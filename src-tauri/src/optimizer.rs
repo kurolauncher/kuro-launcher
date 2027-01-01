@@ -356,6 +356,12 @@ fn get_active_power_scheme() -> (String, String) {
     (String::new(), crate::tr!("Équilibré", "Balanced"))
 }
 
+/// The Windows power plan in use.
+#[cfg(target_os = "windows")]
+pub(crate) fn power_scheme_id() -> String {
+    get_active_power_scheme().0
+}
+
 /// Ryzen with two chiplets, only one with 3D V-Cache: AMD's driver needs the
 /// Balanced mode to keep games on the right one.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -622,7 +628,7 @@ fn is_protected_process(proc_name: &str) -> bool {
 /// voice tools, GPU driver services. Throttling them causes crackling audio,
 /// overlay stutter or anti-cheat kicks.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn is_sensitive_process(proc_name: &str) -> bool {
+pub(crate) fn is_sensitive_process(proc_name: &str) -> bool {
     let lower = proc_name.trim().to_ascii_lowercase();
     is_protected_process(&lower)
         || [
@@ -913,6 +919,43 @@ fn apply_background_containment(
             rt.contained_names.insert(names[i].clone());
         }
     }
+}
+
+/// One Windows setting put right for good, at the player's request.
+#[cfg(target_os = "windows")]
+pub(crate) fn fix_windows_setting(id: &str) -> bool {
+    match id {
+        "game_mode" => {
+            apply_game_mode_tweaks(true, false, true);
+            read_windows_gaming_flags().0
+        }
+        "windowed" => {
+            apply_directx_global_directflip(true);
+            read_direct_flip_enabled()
+        }
+        "background_recording" => {
+            journal::set_value(
+                r"Software\Microsoft\Windows\CurrentVersion\GameDVR",
+                "HistoricalCaptureEnabled",
+                RegVal::Dword(0),
+                true,
+            );
+            !records_in_background()
+        }
+        _ => false,
+    }
+}
+
+/// Windows keeps recording games in the background ("Record what happened").
+#[cfg(target_os = "windows")]
+pub(crate) fn records_in_background() -> bool {
+    let value = |name: &str| {
+        RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\GameDVR")
+            .and_then(|k| k.get_value::<u32, _>(name))
+            .ok()
+    };
+    value("HistoricalCaptureEnabled") == Some(1) && value("AppCaptureEnabled") != Some(0)
 }
 
 #[cfg(target_os = "windows")]

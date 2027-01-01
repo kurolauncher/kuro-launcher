@@ -179,7 +179,7 @@ fn close(opened: &HashSet<(u32, u64)>, kept: &BTreeSet<String>, during: bool) {
         let closed = match steam {
             // Steam's own way out: it finishes its cloud saves first.
             Some(exe) => std::process::Command::new(exe).arg("-shutdown").spawn().is_ok(),
-            None => running.iter().filter(|p| ask_to_quit(p.pid)).count() > 0,
+            None => running.iter().filter(|p| ask_to_quit(p.pid, Duration::from_secs(30))).count() > 0,
         };
         let label = store.label;
         crate::capture::record_engine_event(if closed {
@@ -191,13 +191,14 @@ fn close(opened: &HashSet<(u32, u64)>, kept: &BTreeSet<String>, during: bool) {
 }
 
 /// Asks one program to quit, as an installer does (WM_QUERYENDSESSION, then
-/// WM_ENDSESSION). Nothing is forced: false when it refuses.
+/// WM_ENDSESSION). Nothing is forced: false when it refuses, or is still there
+/// after `limit` (30 s at most, Windows' own patience).
 #[cfg(target_os = "windows")]
-fn ask_to_quit(pid: u32) -> bool {
+pub fn ask_to_quit(pid: u32, limit: Duration) -> bool {
     use windows::core::PWSTR;
     use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, FILETIME};
     use windows::Win32::System::RestartManager::{
-        RmEndSession, RmRegisterResources, RmShutdown, RmStartSession, CCH_RM_SESSION_KEY, RM_UNIQUE_PROCESS,
+        RmCancelCurrentTask, RmEndSession, RmRegisterResources, RmShutdown, RmStartSession, CCH_RM_SESSION_KEY, RM_UNIQUE_PROCESS,
     };
     use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
@@ -217,15 +218,28 @@ fn ask_to_quit(pid: u32) -> bool {
             return false;
         }
         let target = [RM_UNIQUE_PROCESS { dwProcessId: pid, ProcessStartTime: created }];
-        let closed = RmRegisterResources(session, None, Some(&target), None) == ERROR_SUCCESS
-            && RmShutdown(session, 0, None) == ERROR_SUCCESS;
+        let done = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+        let closed = std::thread::scope(|s| {
+            s.spawn(|| {
+                let waiting = done.0.lock().unwrap_or_else(|e| e.into_inner());
+                let (over, _) = done.1.wait_timeout_while(waiting, limit, |over| !*over).unwrap_or_else(|e| e.into_inner());
+                if !*over {
+                    let _ = RmCancelCurrentTask(session);
+                }
+            });
+            let closed = RmRegisterResources(session, None, Some(&target), None) == ERROR_SUCCESS
+                && RmShutdown(session, 0, None) == ERROR_SUCCESS;
+            *done.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            done.1.notify_all();
+            closed
+        });
         let _ = RmEndSession(session);
         closed
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn ask_to_quit(_pid: u32) -> bool {
+fn ask_to_quit(_pid: u32, _limit: Duration) -> bool {
     false
 }
 

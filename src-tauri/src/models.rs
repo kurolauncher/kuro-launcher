@@ -420,6 +420,9 @@ pub struct AppSettings {
     /// Games whose own process may get high priority (Windows, no anti-cheat).
     #[serde(default)]
     pub adjusted_games: std::collections::BTreeSet<String>,
+    /// Apps the player asked Kuro to close before each game (pc_scan.rs).
+    #[serde(default)]
+    pub close_before_game: std::collections::BTreeSet<String>,
     /// NVIDIA cards: settings applied while a game runs (nvidia.rs).
     #[serde(default)]
     pub game_gpu: HashMap<String, GameGpu>,
@@ -515,6 +518,7 @@ impl Default for AppSettings {
             boost: BoostSettings::default(),
             game_boost_profiles: HashMap::new(),
             adjusted_games: Default::default(),
+            close_before_game: Default::default(),
             game_gpu: Default::default(),
             game_launch_args: HashMap::new(),
             enabled_plugins: Vec::new(),
