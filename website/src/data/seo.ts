@@ -222,7 +222,7 @@ const SOFTWARE_APP = {
     "Unified library: Steam, Epic Games, Riot Games, Battle.net, Ubisoft Connect, EA App, GOG, Xbox / Microsoft Store, Rockstar Games Launcher, Roblox, RecompLauncher, Prism Launcher and local .exe games",
     "Automatic clips: Fortnite Victory Royale, VALORANT kill feed, Counter-Strike 2, Dota 2 and League of Legends multi-kills",
     "Zero-copy GPU instant replay (NVENC, AMF, Quick Sync)",
-    "Kuro Boost: dedicated GPU, high-performance power plan, background apps held back",
+    "Kuro Boost: dedicated GPU, Best performance power mode, background apps held back",
     "Playtime stats, activity heatmap and monthly Wrapped",
     "Discord Rich Presence and live Steam friends",
     "Signed silent auto-updates",

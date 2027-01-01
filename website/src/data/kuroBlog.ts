@@ -1,6 +1,7 @@
 export type BlogCategory = "all" | "launchers" | "performance" | "product";
 
 export type ArticleId =
+  | "kuro-2-1"
   | "all-games-one-launcher"
   | "valorant-auto-clip"
   | "fortnite-auto-clip"
@@ -47,6 +48,69 @@ export const BLOG_FILTERS: { id: BlogCategory; label: string }[] = [
 
 export const BLOG_ARTICLES: BlogArticle[] = [
   {
+    id: "kuro-2-1",
+    category: "product",
+    categoryLabel: "Product · Kuro 2.1",
+    title: "Kuro 2.1: Kuro Reel, auto-clips for everyone and Gaming Health",
+    date: "Dec 31, 2026",
+    dateIso: "2026-12-31",
+    readTime: "4 min read",
+    summary:
+      "Kuro 2.1 turns your best clips into a vertical video after each session, brings auto-clips to everyone and shows what in Windows holds your games back.",
+    searchKeywords:
+      "kuro launcher 2.1 kuro reel vertical video gaming clips tiktok shorts automatic montage auto clips gaming health fps limit nvidia launch screen",
+    mediaType: "screenshot",
+    screenshotSrc: `${import.meta.env.BASE_URL}screenshots/v2/kuro-replay.webp`,
+    markdown: `## Kuro Reel: your session as a vertical video
+
+Close your game, wait a moment, and Kuro has cut your best moments into a **vertical video of about 30 seconds at most**, in the format TikTok, Shorts and Reels use.
+
+- It keeps the fights with the most kills, in the order you played them.
+- Pick a music file and the cuts land **on its beat**. Without one, you hear the game.
+- The Kuro logo at the top can be turned off.
+- Everything is made on your PC. Nothing is uploaded, and you decide where to post it.
+
+A Reel is cut from automatic clips, so a session without any doesn't make one. You can turn it off in **Settings → Clips → Automatic clips**. If you add music, make sure you have the right to use it where you post.
+
+## Automatic clips for everyone
+
+Automatic clips used to be limited to the Dev version. They are now in the normal one, and a **test button** in the clip settings checks that recording works on your PC before you play.
+
+- **Sound**: recording game sound is more reliable. If you want, Kuro can record the game alone, without Discord or your music.
+- **Separate tracks**: the PC's sound and your microphone can each get their own track, to set their volumes when you edit.
+- **Mouse buttons** can now be used as shortcuts.
+
+Game-only sound and separate tracks are off by default. How detection works in each game is explained in [Medal-style auto-clips](/blog/auto-clips/).
+
+## Performance: see what holds your games back
+
+**Gaming Health** checks the Windows settings that matter for games: Game Mode, free memory and disk space, a second recording app left open, a laptop running on battery. It explains each point and opens the right Windows page when there is one.
+
+- **FPS limit per game**, on NVIDIA cards, set from the game's page.
+- **[Kuro Boost](/blog/boost/) puts everything back**, even after a crash: what it changed is restored the next time Kuro starts.
+
+## Starting a game
+
+- **Launch screen**: Kuro stays in front, full screen, while the store loads behind it, and steps aside when the game is there or when the store needs you.
+- **Launchers closed after the game**: Kuro can close the launchers it opened itself. It asks them to quit and never forces them.
+- **Game picker**: choose which games found on your PC belong in your library.
+
+## Your week, and your settings
+
+- **Weekly recap**: an image of your week in games, ready to copy or save.
+- **Settings backup**: save your settings, collections, added games and playtime to a file, and bring them back on another PC.
+- **Usage stats are now your choice**: Kuro asks once, and sends none unless you say yes. The details are in the [privacy policy](/privacy/).
+
+## What works where
+
+| | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Clips, instant replay | Yes | X11 only, not Wayland | Screenshots only |
+| FPS limit per game | NVIDIA cards | — | — |
+
+> Already using Kuro? It [updates itself](/blog/silent-updates/). Otherwise, download it from the [releases page on GitHub](https://github.com/Kurolauncher/kuro-launcher/releases/latest).`,
+  },
+  {
     id: "all-games-one-launcher",
     category: "launchers",
     categoryLabel: "Guide · All launchers",
@@ -89,7 +153,7 @@ Store-specific details are in the guides for [Steam](/blog/steam/), [Riot Games]
 
 ## Step 3: add games that aren't in any store
 
-Emulators, DRM-free games, mods and indie builds can be added by hand: open **Settings → Local games**, choose **Add an executable (.exe)** and pick the file. Kuro looks the game up on the Steam store by name to fetch its artwork, and you can set your own cover and backdrop.
+Emulators, DRM-free games, mods and indie builds can be added by hand: open **Settings → General → Add games**, choose to add an .exe file and pick the file. Kuro looks the game up on the Steam store by name to fetch its artwork, and you can set your own cover and backdrop.
 
 ## Step 4: organize the library
 
@@ -128,19 +192,23 @@ You finally get the Victory Royale, the screen explodes, and you realize you nev
 
 - Kuro records with your GPU's hardware encoder (NVENC, AMF or Quick Sync), so the replay costs very little FPS. The details are in [GPU instant replay](/blog/replay/).
 - It reads **already recorded** segments with the Windows OCR engine and looks for the **Victory Royale** banner (Victoire Royale in French too).
-- Nothing is injected into Fortnite and nothing touches Easy Anti-Cheat: Kuro only looks at the video it already recorded.
+- Nothing is injected into Fortnite and nothing touches Easy Anti-Cheat: Kuro only looks at the video it already recorded and at the replay files Fortnite saves.
+
+## Your eliminations too
+
+Kuro also reads the **replay file** Fortnite writes for each match. Once the match ends, it cuts your Double Kills, Triple Kills, Multi Kills and long shots from the recording. Turn on **Record Replays** in Fortnite (Settings, Game) for this to work.
 
 ## Setup in 4 steps
 
 1. Fortnite shows up in your Kuro library on its own if it's installed through the **Epic Games Launcher**.
-2. Open **Settings → Captures** and turn on the **instant replay**. The defaults (30 seconds, 60 FPS, H.264) are fine.
-3. Under **Smart Auto-Capture (Medal style)**, enable **Universal Auto-Clip (Windows native OCR)**.
+2. Open **Settings → Clips** and turn on the **instant replay**. The defaults (30 seconds, 60 FPS, H.264) are fine.
+3. Under **Automatic clips**, check that **Universal Auto-Clip (Windows native OCR)** is on.
 4. Launch Fortnite and play. Your wins land in the **Clips** gallery, named after the moment.
 
 ## Tips
 
 - **Want a clip that isn't a win?** Press **F9** to save the last 30 seconds whenever you want, or **F10** to bookmark a moment.
-- **Clips too short?** Raise the replay length in Settings → Captures.
+- **Clips too short?** Raise the replay length in Settings → Clips.
 - **Share it:** every clip can be sent to a Discord channel in one click.
 
 > Kuro also clips automatically in VALORANT, CS2, Dota 2 and League of Legends. See [how to auto clip your VALORANT kills](/blog/valorant-auto-clip/).`,
@@ -178,9 +246,9 @@ The full technical breakdown is in [Medal-style auto-clips](/blog/auto-clips/).
 
 ## Setup in 4 steps
 
-1. **Open Settings → Captures** in Kuro.
+1. **Open Settings → Clips** in Kuro.
 2. **Turn on the instant replay.** The defaults are fine for most PCs: a 30-second buffer at 60 FPS in H.264.
-3. Under **Smart Auto-Capture (Medal style)**, enable **Universal Auto-Clip (Windows native OCR)**.
+3. Under **Automatic clips**, check that **Universal Auto-Clip (Windows native OCR)** is on.
 4. **Launch VALORANT from Kuro** (or just start it: Kuro detects the Riot Client) and play.
 
 Clips only happen **during a match**: menus, agent select and your desktop when you alt-tab are skipped.
@@ -258,12 +326,11 @@ Doing all this before each session is tedious, so [Kuro Boost](/blog/boost/) aut
 | Step | Manual | Kuro Boost |
 | --- | --- | --- |
 | Dedicated GPU | Set per game in Windows settings | Set for every game in your library **before** launch |
-| Power | Switch the power mode by hand | High / Ultimate Performance plan, or Best performance mode on laptops that only allow Balanced |
+| Power | Switch the power mode by hand | Best performance mode during the game, only when plugged in |
 | Background apps | Close them yourself | Lowered priority and efficiency mode for known background apps |
-| The game itself | — | Kept out of Windows efficiency mode and timer coalescing |
 | Afterwards | Switch everything back | Restored automatically when you quit |
 
-Kuro Boost never touches audio, anti-cheat, overlays or voice chat, and only acts while a game is running. Under **Settings → Performance**, it also shows your power plan, Game Mode, HAGS and DirectFlip status and can clear DirectX shader caches.
+Kuro Boost never touches audio, anti-cheat, overlays or voice chat, and only acts while a game is running. Under **Settings → Performance**, **Gaming Health** also checks the Windows settings that matter for games, and Kuro can clear DirectX shader caches.
 
 > Recording your games too? Read [how to record gameplay without losing FPS](/blog/record-gameplay-without-fps-loss/).`,
   },
@@ -368,7 +435,7 @@ Kuro's instant replay is **zero-copy**: frames stay on the graphics card from ca
 
 ## How to set it up in Kuro
 
-1. Open **Settings → Captures** and turn on the instant replay.
+1. Open **Settings → Clips** and turn on the instant replay.
 2. Keep the defaults to start: **30-second buffer, 60 FPS, H.264, native resolution**. Kuro picks your GPU's hardware encoder.
 3. Press **F9** to save the last 30 seconds, **F8** for a screenshot, **F10** to bookmark a moment.
 4. Optional: turn on [auto-clips](/blog/auto-clips/) so kills and highlights are saved without pressing anything.
@@ -504,7 +571,7 @@ Every release is built and tested on Windows, macOS and Linux by the project's C
 | Riot, Battle.net, Ubisoft, EA, Xbox, Rockstar | Yes | — | — |
 | RecompLauncher | Yes | Yes | Yes (incl. Flatpak) |
 | Prism Launcher (Minecraft) | Yes | Yes | Yes (incl. Flatpak & AppImage) |
-| Instant replay & auto-clips | Yes | — | X11 / XWayland |
+| Instant replay & auto-clips | Yes | Screenshots only | X11 only, not Wayland |
 
 ## What changed recently
 
@@ -526,7 +593,7 @@ Every release is built and tested on Windows, macOS and Linux by the project's C
     mediaType: "emblem",
     markdown: `## Updates you don't have to think about
 
-With **Settings → Automatic updates** on (the default), Kuro checks for a new version at startup and every few hours:
+With **automatic updates** on in **Settings → General** (the default), Kuro checks for a new version at startup and every few hours:
 
 1. The update is downloaded in the background.
 2. Its signature is checked against the key built into Kuro, so a tampered file is refused.
@@ -592,7 +659,7 @@ Kuro's visual identity pairs pure black (\`#000000\`) and obsidian tones with bo
     dateIso: "2026-12-10",
     readTime: "3 min read",
     summary:
-      "Kuro Boost sets the dedicated GPU before launch, lifts power limits, holds background apps back and never throttles the game, then restores everything when you quit.",
+      "Kuro Boost sets the dedicated GPU before launch, uses the Best performance power mode, holds background apps back, then restores everything when you quit.",
     searchKeywords: "kuro boost fps gaming laptop dedicated gpu optimus power mode best performance ecoqos background apps anti-cheat priority",
     mediaType: "screenshot",
     screenshotSrc: `${import.meta.env.BASE_URL}screenshots/v2/kuro-boost.webp`,
@@ -601,21 +668,20 @@ Kuro's visual identity pairs pure black (\`#000000\`) and obsidian tones with bo
 A launcher can't invent frames. What it can do is remove what holds your game back. On a gaming laptop or desktop, that comes down to a few things, and Kuro Boost now focuses on them:
 
 1. **The dedicated GPU, set before the game starts.** Windows only reads the "high performance GPU" preference when a program launches, so Kuro assigns it to every game in your library ahead of time instead of mid-session.
-2. **Power limits.** For the duration of the game, Kuro switches to the High or Ultimate Performance plan. Many laptops only allow the Balanced plan: there, Kuro moves the Windows power mode to **Best performance** instead.
+2. **Power limits.** For the duration of the game, Kuro moves the Windows power mode to **Best performance**. It only does so when the PC is plugged in, never on battery.
 3. **Background apps held back.** Browsers, launchers idling in the tray, Spotify, OneDrive and RGB tools get a lower priority and Windows' efficiency mode while you play. Any app you switch back to gets its full speed again right away.
-4. **The game is never throttled.** Kuro opts the game out of Windows' efficiency mode and timer coalescing, so it keeps its pace even on a second monitor.
+4. **An FPS limit per game, if you want one.** On NVIDIA cards, set it from the game's page. Kuro suggests a value just below your screen's refresh rate.
 
 ## What it no longer does
 
-- **No more emptying every process's memory.** Flushing the game's own memory causes stutters when it reads that memory back. Kuro only reclaims memory from known background apps, once at launch and then only when RAM is really short.
-- **Nothing on the desktop.** Boost only runs during a game session (a game from your library, or a fullscreen app in the foreground) and everything is restored when it ends, mouse acceleration included.
+- **No more emptying every process's memory.** Flushing the game's own memory causes stutters when it reads that memory back. Kuro only reclaims memory from known background apps, once, when the game starts.
+- **Nothing on the desktop.** Boost only runs during a game session (a game from your library, or a fullscreen app in the foreground) and everything is restored when it ends, mouse acceleration included. If Kuro is cut off in the middle, it puts things back at its next start.
+- **The game's own process is left alone.** Giving it high priority is a choice you make per game, refused when an anti-cheat watches it.
 - **Audio, anti-cheat, overlays and voice chat are never touched.** Slowing them down causes crackling audio, overlay stutter or anti-cheat kicks.
-
-> Some anti-cheats (BattlEye, Vanguard…) block priority changes on the game. Kuro now says so instead of counting the game as boosted.
 
 ## Windows checks & cache cleaner
 
-Under **Settings → Boost**, Kuro shows the power plan, Game Mode, HAGS and DirectFlip status, and offers a one-click cleaner for temporary files and DirectX shader caches.`,
+Under **Settings → Performance**, **Gaming Health** checks what in Windows holds your games back, from Game Mode to free memory, and explains each point. Kuro also offers a one-click cleaner for temporary files and DirectX shader caches.`,
   },
   {
     id: "replay",
@@ -829,7 +895,7 @@ Alongside Steam, Epic, Riot, and Battle.net, Kuro automatically detects games in
 
 ## Add any local .exe game
 
-Have an indie build, DRM-free install, or standalone game? Click **\`+ .exe\`** in the library toolbar (or open **Settings > Local Games**):
+Have an indie build, DRM-free install, or standalone game? Click **\`+ .exe\`** in the library toolbar (or open **Settings → General → Add games**):
 
 1. Select any \`.exe\` executable on your drive.
 2. Assign a title, custom cover art, and HD backdrop.

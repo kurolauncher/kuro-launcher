@@ -54,7 +54,7 @@ export function HeroSection({
         <div className="max-w-[980px] mx-auto text-center">
           {/* Announcement pill */}
           <a
-            href={getArticleHref("fortnite-auto-clip")}
+            href={getArticleHref("kuro-2-1")}
             className="kuro-enter inline-flex items-center gap-2 rounded-full bg-[#333333] hover:bg-[#3d3d3d] px-[10px] py-[6px] text-[14px] font-medium text-[#f5f5f5] transition-colors mb-7"
           >
             <span

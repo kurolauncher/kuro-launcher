@@ -86,10 +86,10 @@ and examples: [docs/plugins](docs/plugins/README.md).
 - **In-game notification** when a clip is saved, without stealing focus from the game.
 
 ### Boost
-- **What it does:** while a game runs, it gets high CPU priority and the right CPU cores, background apps
-  move to Windows' efficiency mode (EcoQoS), the system timer goes to 0.5 ms and the power plan to high
-  performance. Everything is restored when the game closes. Nothing is injected into games, so it is safe
-  with anti-cheats.
+- **What it does:** while a game runs, background apps get a lower priority and Windows' efficiency mode
+  (EcoQoS), and Windows goes to its "Best performance" power mode when the PC is plugged in. Everything is
+  restored when the game closes, or at Kuro's next start after a crash. The game's own process is left
+  alone unless you choose high priority for it. Nothing is injected into games.
 - **What to expect:** on a clean PC, a few percent of average FPS at most; the clearer gain is fewer
   stutters (1% lows). It helps most on laptops and on PCs with many apps open.
 - **Measure it yourself:** Settings → Performance → **Test my FPS** runs 30 s without boost and 30 s with it,

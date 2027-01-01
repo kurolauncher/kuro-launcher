@@ -2,7 +2,7 @@ import { activePlayers, useLiveStats } from "../data/liveStats";
 import { useI18n } from "../i18n";
 import { RollingNumber } from "./RollingNumber";
 
-/** Live counters under the download button, from Kuro's anonymous usage stats. */
+/** Live counters under the download button, from the usage stats players agreed to share. */
 export function LiveStatsBar() {
   const stats = useLiveStats();
   const { locale, t } = useI18n();

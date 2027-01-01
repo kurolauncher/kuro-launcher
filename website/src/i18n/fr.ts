@@ -22,7 +22,7 @@ export const fr: Messages = {
   },
   hero: {
     badge: "Nouveau",
-    announcement: "Vos victoires Fortnite clippées",
+    announcement: "Kuro 2.1 : vos meilleurs clips en vidéo verticale",
     title: "Découvrez Kuro Launcher",
     subtitle: "Le launcher gratuit pour tous vos jeux PC, avec clips automatiques.",
     native: "Natif en Rust.",
@@ -64,8 +64,8 @@ export const fr: Messages = {
     boost: {
       title: "Kuro Boost automatique",
       paragraphs: [
-        "Avant le lancement d'un jeu, Kuro lui attribue la carte graphique dédiée et active le mode Performances élevées ou optimales (ou Meilleures performances sur les portables limités au mode équilibré). Tout est rétabli quand vous quittez.",
-        "Pendant que vous jouez, les applis en arrière-plan (navigateurs, launchers inactifs, Spotify, OneDrive, logiciels RGB) passent en priorité basse et en mode d'efficacité Windows. Le jeu, le son, l'anti-triche et le chat vocal ne sont jamais touchés. Kuro vérifie aussi le mode d'alimentation, le Mode Jeu, HAGS et DirectFlip, et vide en 1 clic le cache des shaders DirectX et les fichiers temporaires.",
+        "Avant le lancement d'un jeu, Kuro lui attribue la carte graphique dédiée et passe Windows en mode Meilleures performances quand le PC est branché sur secteur. Tout est rétabli quand vous quittez, ou au démarrage suivant si Kuro a été coupé.",
+        "Pendant que vous jouez, les applis en arrière-plan (navigateurs, launchers inactifs, Spotify, OneDrive, logiciels RGB) passent en priorité basse et en mode d'efficacité Windows. Le jeu, le son, l'anti-triche et le chat vocal ne sont jamais touchés. Santé Gaming montre ce qui freine vos jeux dans Windows, et chaque jeu peut avoir sa propre limite de FPS sur les cartes NVIDIA.",
       ],
       cta: "Lire le guide de Kuro Boost",
       alt: "Panneau Kuro Boost avec l'état en direct du processeur, de la mémoire, de l'alimentation et des applis en arrière-plan",
@@ -75,7 +75,7 @@ export const fr: Messages = {
       title: "Replay instantané GPU et clips automatiques",
       paragraphs: [
         "Les dernières secondes de jeu sont gardées en mémoire et encodées directement par votre carte graphique (NVENC / AMF / QuickSync) en H.264, HEVC ou AV1, jusqu'à 60 FPS. Raccourcis globaux (F9 clip, F8 capture, F10 marque-page) et micro avec réduction de bruit.",
-        "Les clips se déclenchent tout seuls sur vos temps forts : succès Steam débloqués, Game State Integration de CS2 et Dota 2, API Live Client de League of Legends et lecture de l'écran par Windows (kills, aces, victoires). Avec une galerie épurée et le partage en 1 clic sur Discord par webhook.",
+        "Les clips se déclenchent tout seuls sur vos temps forts : succès Steam débloqués, Game State Integration de CS2 et Dota 2, API Live Client de League of Legends et lecture de l'écran par Windows (kills, aces, victoires). Quand vous fermez le jeu, Kuro Reel monte les meilleurs en une vidéo verticale, au rythme de votre musique si vous en choisissez une. Les clips fonctionnent sur Windows, et sur Linux avec X11.",
       ],
       cta: "Lire le guide du replay instantané",
       alt: "Galerie de clips Kuro avec clips automatiques, captures et filtres par jeu",
@@ -85,7 +85,7 @@ export const fr: Messages = {
       title: "Statistiques et Wrapped mensuel",
       paragraphs: [
         "Un temps de jeu précis, qui combine les données de Steam et les sessions suivies en direct sur Epic Games, Riot Games, Battle.net et vos jeux .exe.",
-        "Graphiques interactifs : calendrier d'activité, répartition par jeu et par plateforme, records de session, séries de jours, et un récap mensuel (« Wrapped ») avec votre jeu n° 1, l'évolution par rapport au mois précédent, un podium animé, votre créneau favori et votre plus longue session.",
+        "Graphiques interactifs : calendrier d'activité, répartition par jeu et par plateforme, records de session, séries de jours, et un récap mensuel (« Wrapped ») avec votre jeu n° 1, l'évolution par rapport au mois précédent, un podium animé, votre créneau favori et votre plus longue session. Une image récap de votre semaine est aussi prête à partager.",
       ],
       cta: "Lire le guide des statistiques",
       alt: "Récap mensuel Wrapped de Kuro et calendrier d'activité",
@@ -130,7 +130,7 @@ export const fr: Messages = {
       {
         question: "Kuro collecte-t-il des données ?",
         answer:
-          "Kuro ne demande aucun compte, et votre bibliothèque, vos clips et vos réglages restent sur votre PC. Il envoie des statistiques d'utilisation anonymes : un identifiant d'installation aléatoire, la version, le système, le canal de mise à jour, les jeux lancés, le temps de jeu et le nombre de clips. Le serveur ajoute votre pays et n'enregistre jamais votre adresse IP. Vous pouvez désactiver cet envoi dans Paramètres → Système. Les compteurs en direct de ce site viennent de ces statistiques.",
+          "Kuro ne demande aucun compte, et votre bibliothèque, vos clips et vos réglages restent sur votre PC. Il envoie des statistiques d'utilisation seulement si vous dites oui quand il le demande : un identifiant d'installation aléatoire, la version, le système, le canal de mise à jour, les jeux lancés, le temps de jeu et le nombre de clips. Le serveur ajoute votre pays et n'enregistre jamais votre adresse IP. Vous pouvez changer d'avis dans Paramètres → Avancé. Les compteurs en direct de ce site viennent de ces statistiques.",
       },
       {
         question: "Quels launchers et boutiques Kuro prend-il en charge ?",
@@ -140,12 +140,12 @@ export const fr: Messages = {
       {
         question: "Kuro fonctionne-t-il sur Linux et macOS ?",
         answer:
-          "Oui. Kuro fonctionne sur Windows 10/11, macOS et Linux (AppImage, .deb et .rpm). Sur Linux, il trouve les jeux Steam (Proton compris) et ceux installés avec Heroic ou Legendary ; sur macOS, il prend en charge Steam, Epic Games, RecompLauncher et Prism Launcher.",
+          "Oui. Kuro fonctionne sur Windows 10/11, macOS et Linux (AppImage, .deb et .rpm). Sur Linux, il trouve les jeux Steam (Proton compris) et ceux installés avec Heroic ou Legendary ; sur macOS, il prend en charge Steam, Epic Games, RecompLauncher et Prism Launcher. Les clips et le replay instantané fonctionnent sur Windows, et sur Linux avec X11 (pas Wayland) ; sur macOS, Kuro prend seulement des captures d'écran.",
       },
       {
         question: "Comment fonctionnent les clips automatiques de Kuro ?",
         answer:
-          "Kuro garde les dernières secondes de jeu dans une mémoire tampon sur la carte graphique. Quand vous faites un kill, il attend le suivant quelques secondes, puis enregistre un seul clip nommé d'après le meilleur moment : Double, Triple, Quadra Kill ou ACE. Il lit le kill feed de VALORANT, la Game State Integration de CS2 et Dota 2 et l'API Live Client de League of Legends.",
+          "Kuro garde les dernières secondes de jeu dans une mémoire tampon sur la carte graphique. Quand vous faites un kill, il attend le suivant quelques secondes, puis enregistre un seul clip nommé d'après le meilleur moment : Double, Triple, Quadra Kill ou ACE. Il lit le kill feed de VALORANT, la Game State Integration de CS2 et Dota 2 et l'API Live Client de League of Legends, ainsi que les rediffusions enregistrées par Fortnite une fois la partie finie.",
       },
       {
         question: "Kuro peut-il remplacer un logiciel de clips ou d'enregistrement ?",
@@ -155,7 +155,7 @@ export const fr: Messages = {
       {
         question: "Kuro Boost augmente-t-il vraiment les FPS ?",
         answer:
-          "Kuro Boost retire ce qui freine un jeu : il lui attribue la carte graphique dédiée avant le lancement, passe en mode d'alimentation hautes performances, baisse la priorité des applis en arrière-plan et garde le jeu hors du mode d'efficacité de Windows. Tout est rétabli quand vous quittez. Il ne touche jamais à l'anti-triche, au son ni au chat vocal.",
+          "Kuro Boost retire ce qui freine un jeu : il lui attribue la carte graphique dédiée avant le lancement, passe Windows en mode Meilleures performances sur secteur et baisse la priorité des applis en arrière-plan. Tout est rétabli quand vous quittez, ou au démarrage suivant si Kuro a été coupé. Il ne touche jamais à l'anti-triche, au son ni au chat vocal.",
       },
       {
         question: "Combien de RAM Kuro utilise-t-il ?",

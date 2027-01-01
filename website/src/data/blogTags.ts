@@ -179,6 +179,7 @@ export const BLOG_TAGS: BlogTag[] = [
 
 /** Tags of each article. A Record so every new article must be tagged. */
 export const ARTICLE_TAGS: Record<ArticleId, TagId[]> = {
+  "kuro-2-1": ["auto-clips", "instant-replay", "fps-boost", "playtime-stats"],
   "all-games-one-launcher": ["guides", "multi-launcher", "steam", "epic-games", "battle-net"],
   "valorant-auto-clip": ["guides", "valorant", "auto-clips", "instant-replay"],
   "fortnite-auto-clip": ["guides", "auto-clips", "instant-replay", "epic-games"],
